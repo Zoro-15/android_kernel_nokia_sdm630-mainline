@@ -97,6 +97,7 @@ static const struct goodix_chip_data gt9x_chip_data = {
 
 static const struct goodix_chip_id goodix_chip_ids[] = {
 	{ .id = "1151", .data = &gt1x_chip_data },
+	{ .id = "1152", .data = &gt1x_chip_data },
 	{ .id = "1158", .data = &gt1x_chip_data },
 	{ .id = "5663", .data = &gt1x_chip_data },
 	{ .id = "5688", .data = &gt1x_chip_data },
@@ -1021,7 +1022,7 @@ retry_get_irq_gpio:
 	default:
 		if (ts->gpiod_int && ts->gpiod_rst) {
 			ts->reset_controller_at_probe = true;
-			ts->load_cfg_from_disk = true;
+			ts->load_cfg_from_disk = false;
 			ts->irq_pin_access_method = IRQ_PIN_ACCESS_GPIO;
 		}
 	}
@@ -1371,8 +1372,24 @@ reset:
 			ts->reset_controller_at_probe = true;
 			goto reset;
 		}
-		dev_err(&client->dev, "I2C communication failure: %d\n", error);
-		return error;
+		/* Try alternate Goodix slave address (0x5d <-> 0x14) if initial probe fails */
+		if (client->addr == 0x5d || client->addr == 0x14) {
+			u16 alt_addr = (client->addr == 0x5d) ? 0x14 : 0x5d;
+			dev_info(&client->dev, "I2C communication failed at 0x%02x, trying alternate address 0x%02x\n",
+				 client->addr, alt_addr);
+			client->addr = alt_addr;
+			ts->reset_controller_at_probe = true;
+			error = goodix_reset(ts);
+			if (!error)
+				error = goodix_i2c_test(client);
+			if (!error)
+				dev_info(&client->dev, "Successfully detected Goodix touchscreen at alternate address 0x%02x\n",
+					 client->addr);
+		}
+		if (error) {
+			dev_err(&client->dev, "I2C communication failure: %d\n", error);
+			return error;
+		}
 	}
 
 	error = goodix_firmware_check(ts);
@@ -1543,6 +1560,7 @@ MODULE_DEVICE_TABLE(acpi, goodix_acpi_match);
 #ifdef CONFIG_OF
 static const struct of_device_id goodix_of_match[] = {
 	{ .compatible = "goodix,gt1151" },
+	{ .compatible = "goodix,gt1152" },
 	{ .compatible = "goodix,gt1158" },
 	{ .compatible = "goodix,gt5663" },
 	{ .compatible = "goodix,gt5688" },
