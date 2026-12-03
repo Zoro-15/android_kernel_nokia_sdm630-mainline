@@ -15,7 +15,7 @@
 #include <linux/msm-bus.h>
 
 #ifdef CONFIG_FIH_LCM
-#include "../../platform/fih/fih_lcm.h"
+#include "../../../platform/fih/fih_lcm.h"
 #endif
 
 #include "mdss.h"
