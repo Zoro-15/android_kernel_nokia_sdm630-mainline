@@ -177,7 +177,7 @@ jobs:
         run: |
           set -eo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
-          make -j"$(nproc --all)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          make -k -j"$(nproc --all)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             KCFLAGS="-Wno-error" Image.gz-dtb modules 2>&1 | tee build.log
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             INSTALL_MOD_PATH=out/modules_staging INSTALL_MOD_STRIP=1 modules_install
@@ -307,7 +307,7 @@ jobs:
           echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build.log ]; then
-            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | tail -n 50 > build_logs/errors_summary.txt || true
+            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | grep -v "'rustfmt' is not installed" | head -n 200 > build_logs/errors_summary.txt || true
             cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
             gzip -c build.log > build_logs/build.log.gz
           else
