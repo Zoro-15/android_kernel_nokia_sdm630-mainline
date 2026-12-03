@@ -775,6 +775,188 @@
 		qcom,mdss_pan_bpp = <24>;
 		qcom,mdss-fb-map = <&mdss_fb1>;
 	};
+
+	msm_vidc: qcom,vidc@cc00000 {
+		compatible = "qcom,msm-vidc";
+		status = "okay";
+		reg = <0x0cc00000 0xff000>;
+		interrupts = <GIC_SPI 287 IRQ_TYPE_LEVEL_HIGH>;
+		qcom,hfi = "venus";
+		qcom,hfi-version = "3xx";
+		qcom,firmware-name = "qcom/venus-4.4/venus";
+		qcom,sw-power-collapse;
+		qcom,max-secure-instances = <5>;
+		qcom,slave-side-cp;
+		qcom,cp-nonpixel-range = <0x01000000 0x28000000>;
+		qcom,reg-presets = <0x80010 0x001f001f>,
+				   <0x80018 0x00000156>,
+				   <0x8001c 0x00000156>;
+		qcom,max-hw-load = <1036800>;
+		qcom,allowed-clock-rates = <518400000 441600000 404000000
+					    320000000 269330000 133330000>;
+		qcom,dcvs-tbl =
+			<897600 783360 979200 0x3f00000c>,
+			<816000 734400 829440 0x0c000000>,
+			<897600 897600 979200 0x04000004>;
+		qcom,dcvs-limit = <32400 30>,
+				  <32400 24>;
+
+		power-domains = <&mmcc VENUS_GDSC>, <&mmcc VENUS_CORE0_GDSC>;
+		power-domain-names = "venus", "venus-core0";
+		qcom,hw-trigger-domains = "venus-core0";
+
+		memory-region = <&venus_region>;
+
+		clocks = <&mmcc VIDEO_CORE_CLK>,
+			 <&mmcc VIDEO_SUBCORE0_CLK>,
+			 <&mmcc VIDEO_AHB_CLK>,
+			 <&mmcc VIDEO_AXI_CLK>,
+			 <&mmcc THROTTLE_VIDEO_AXI_CLK>,
+			 <&mmcc MNOC_AHB_CLK>,
+			 <&mmcc BIMC_SMMU_AHB_CLK>,
+			 <&mmcc BIMC_SMMU_AXI_CLK>,
+			 <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
+			 <&gcc GCC_MMSS_SYS_NOC_AXI_CLK>;
+		clock-names = "core_clk",
+			      "core0_clk",
+			      "iface_clk",
+			      "bus_clk",
+			      "bus_throttle_clk",
+			      "mnoc_ahb_clk",
+			      "smmu_ahb_clk",
+			      "smmu_axi_clk",
+			      "mmssnoc_axi_clk",
+			      "gcc_mmss_sys_noc_axi_clk";
+		qcom,clock-configs = <0x3 0x3 0x0 0x2 0x0 0x0 0x0 0x0 0x0 0x0>;
+
+		non_secure_cb {
+			compatible = "qcom,msm-vidc,context-bank";
+			label = "venus_ns";
+			iommus = <&mmss_smmu 0x400>,
+				 <&mmss_smmu 0x401>,
+				 <&mmss_smmu 0x40a>,
+				 <&mmss_smmu 0x407>,
+				 <&mmss_smmu 0x40e>,
+				 <&mmss_smmu 0x40f>,
+				 <&mmss_smmu 0x408>,
+				 <&mmss_smmu 0x409>,
+				 <&mmss_smmu 0x40b>,
+				 <&mmss_smmu 0x40c>,
+				 <&mmss_smmu 0x40d>,
+				 <&mmss_smmu 0x410>,
+				 <&mmss_smmu 0x421>,
+				 <&mmss_smmu 0x428>,
+				 <&mmss_smmu 0x429>,
+				 <&mmss_smmu 0x42b>,
+				 <&mmss_smmu 0x42c>,
+				 <&mmss_smmu 0x42d>,
+				 <&mmss_smmu 0x411>,
+				 <&mmss_smmu 0x431>;
+			buffer-types = <0xfff>;
+			virtual-addr-pool = <0x79000000 0x60000000>;
+		};
+
+		bus_cnoc {
+			compatible = "qcom,msm-vidc,bus";
+			label = "cnoc";
+			interconnects = <&gnoc MASTER_APSS_PROC RPM_ACTIVE_TAG
+					 &mnoc SLAVE_VENUS_CFG RPM_ACTIVE_TAG>;
+			qcom,mode = "performance";
+			qcom,bus-range-kbps = <1 1>;
+		};
+
+		venus_bus_ddr {
+			compatible = "qcom,msm-vidc,bus";
+			label = "venus-ddr";
+			interconnects = <&mnoc MASTER_VENUS RPM_ALWAYS_TAG
+					 &bimc SLAVE_EBI RPM_ALWAYS_TAG>;
+			qcom,mode = "venus-ddr";
+			qcom,bus-range-kbps = <1000 2365000>;
+		};
+
+		arm9_bus_ddr {
+			compatible = "qcom,msm-vidc,bus";
+			label = "venus-arm9-ddr";
+			interconnects = <&mnoc MASTER_VENUS RPM_ALWAYS_TAG
+					 &bimc SLAVE_EBI RPM_ALWAYS_TAG>;
+			qcom,mode = "performance";
+			qcom,bus-range-kbps = <1 1>;
+		};
+
+		qcom,clock-freq-tbl {
+			qcom,profile-enc {
+				qcom,codec-mask = <0x55555555>;
+				qcom,cycles-per-mb = <931>;
+				qcom,low-power-mode-factor = <33286>;
+			};
+			qcom,profile-dec {
+				qcom,codec-mask = <0xf3ffffff>;
+				qcom,cycles-per-mb = <355>;
+			};
+			qcom,profile-hevcdec {
+				qcom,codec-mask = <0x0c000000>;
+				qcom,cycles-per-mb = <400>;
+			};
+		};
+	};
+
+	venus-ddr-gov {
+		compatible = "qcom,msm-vidc,governor,table";
+		name = "venus-ddr-gov";
+
+		qcom,bus-freq-table {
+			qcom,profile-enc {
+				qcom,codec-mask = <0x55555555>;
+				qcom,load-busfreq-tbl =
+					<979200 1044000>,
+					<864000 887000>,
+					<489600 666000>,
+					<432000 578000>,
+					<244800 346000>,
+					<216000 293000>,
+					<108000 151000>,
+					<0 0>;
+			};
+			qcom,profile-dec {
+				qcom,codec-mask = <0xffffffff>;
+				qcom,load-busfreq-tbl =
+					<979200 2365000>,
+					<864000 1978000>,
+					<489600 1133000>,
+					<432000 994000>,
+					<244800 580000>,
+					<216000 501000>,
+					<108000 255000>,
+					<0 0>;
+			};
+			qcom,profile-dec-ubwc {
+				qcom,codec-mask = <0xffffffff>;
+				qcom,ubwc-mode;
+				qcom,load-busfreq-tbl =
+					<979200 1892000>,
+					<864000 1554000>,
+					<489600 895000>,
+					<432000 781000>,
+					<244800 460000>,
+					<216000 301000>,
+					<108000 202000>,
+					<0 0>;
+			};
+			qcom,profile-dec-ubwc-10bit {
+				qcom,codec-mask = <0xffffffff>;
+				qcom,ubwc-10bit;
+				qcom,load-busfreq-tbl =
+					<979200 2446336>,
+					<864000 2108416>,
+					<489600 1207296>,
+					<432000 1058816>,
+					<244800 616448>,
+					<216000 534528>,
+					<108000 271360>,
+					<0 0>;
+			};
+		};
+	};
 };
 
 &mmss_smmu {
@@ -1215,9 +1397,7 @@
 };
 
 &venus {
-	firmware-name = "qcom/venus-4.4/venus.mdt";
-
-	status = "okay";
+	status = "disabled";
 };
 
 &wifi {
