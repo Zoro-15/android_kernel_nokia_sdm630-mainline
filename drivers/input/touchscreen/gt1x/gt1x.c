@@ -21,6 +21,7 @@
 #include "gt1x.h"
 #include "gt1x_generic.h" //add by snow
 #include <linux/string.h>
+#include <linux/power_supply.h>
 #include "test_function.h"
 #include "test_params.h"
 
@@ -163,15 +164,23 @@ int gt1x_debug_proc(u8 * buf, int count)
 }
 
 #if GTP_CHARGER_SWITCH
-extern bool hlt_vbus_rising;//add by snow
 u32 gt1x_get_charger_status(void)
 {
-	GTP_DEBUG("[charger_status]:snow hlt_vbus_rising is %d\n",hlt_vbus_rising ? 1 : 0);
-	if (hlt_vbus_rising)
-		return 1;
-	else
+	struct power_supply *psy;
+	union power_supply_propval val = { 0 };
+	int ret;
+
+	psy = power_supply_get_by_name("pmi8998_charger");
+	if (!psy)
+		psy = power_supply_get_by_name("usb");
+	if (!psy)
 		return 0;
-   //#error Need to get charger status of your platform.
+
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_ONLINE, &val);
+	power_supply_put(psy);
+
+	GTP_DEBUG("[charger_status]: online=%d ret=%d\n", val.intval, ret);
+	return (ret == 0 && val.intval) ? 1 : 0;
 }
 #endif
 
