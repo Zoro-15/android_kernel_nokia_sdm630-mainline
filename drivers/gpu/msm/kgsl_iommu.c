@@ -384,11 +384,13 @@ static int _attach_pt(struct kgsl_iommu_pt *iommu_pt,
 	/*
 	 * On sdm630, arm-smmu-qcom binds qcom_adreno_smmu_init_context() on
 	 * iommu_attach_device() and reads dev_get_drvdata(ctx->dev) as
-	 * struct adreno_smmu_priv *, whereas kgsl overwrote pdev drvdata with
-	 * struct kgsl_device * during platform probe. Temporarily expose
-	 * adreno_smmu for the attach call and restore kgsl drvdata after.
+	 * struct adreno_smmu_priv *, whereas kgsl overwrote GPU pdev drvdata
+	 * with struct kgsl_device * during platform probe and child
+	 * gfx3d_user pdev has NULL drvdata. Expose adreno_smmu for the
+	 * attach call and restore GPU pdev drvdata afterwards.
 	 */
-	if (ctx->dev == &device->pdev->dev)
+	if (ctx->dev == &device->pdev->dev ||
+	    ctx->id == KGSL_IOMMU_CONTEXT_USER)
 		dev_set_drvdata(ctx->dev, &adreno_dev->adreno_smmu);
 
 	_iommu_sync_mmu_pc(true);
@@ -2643,6 +2645,15 @@ static int _kgsl_iommu_cb_probe(struct kgsl_device *device,
 			return PTR_ERR(ctx->dev);
 		}
 	}
+
+	/*
+	 * of_dma_configure() triggers iommu_probe_device() and default-domain
+	 * attach on arm-smmu-qcom, which expects struct adreno_smmu_priv *
+	 * in ctx->dev drvdata for SID 0 (gfx3d_user).
+	 */
+	if (ctx->id == KGSL_IOMMU_CONTEXT_USER &&
+	    ctx->dev != &device->pdev->dev)
+		dev_set_drvdata(ctx->dev, &adreno_dev->adreno_smmu);
 
 	return of_dma_configure(ctx->dev, node, true);
 }
