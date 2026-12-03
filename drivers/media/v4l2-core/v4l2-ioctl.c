@@ -2584,6 +2584,9 @@ static int v4l_cropcap(const struct v4l2_ioctl_ops *ops, struct file *file,
 	struct v4l2_selection s = { .type = p->type };
 	int ret = 0;
 
+	if (ops->vidioc_cropcap)
+		return ops->vidioc_cropcap(file, file->private_data, p);
+
 	/* setting trivial pixelaspect */
 	p->pixelaspect.numerator = 1;
 	p->pixelaspect.denominator = 1;

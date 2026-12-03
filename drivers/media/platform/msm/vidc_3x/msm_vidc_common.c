@@ -2952,11 +2952,9 @@ static void msm_vidc_print_running_insts(struct msm_vidc_core *core)
 				temp->state < MSM_VIDC_STOP_DONE) {
 			char properties[4] = "";
 
-			if (is_thumbnail_session(temp))
-				strlcat(properties, "N", sizeof(properties));
-
-			if (msm_comm_turbo_session(temp))
-				strlcat(properties, "T", sizeof(properties));
+			scnprintf(properties, sizeof(properties), "%s%s",
+				  is_thumbnail_session(temp) ? "N" : "",
+				  msm_comm_turbo_session(temp) ? "T" : "");
 
 			dprintk(VIDC_ERR, "%4d|%4d|%4d|%4d|%4s\n",
 					temp->session_type,

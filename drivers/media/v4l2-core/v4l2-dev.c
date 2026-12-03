@@ -579,13 +579,14 @@ static void determine_valid_ioctls(struct video_device *vdev)
 	   and that can't be tested here. If the bit for these control ioctls
 	   is set, then the ioctl is valid. But if it is 0, then it can still
 	   be valid if the filehandle passed the control handler. */
-	if (vdev->ctrl_handler || ops->vidioc_query_ext_ctrl)
+	if (vdev->ctrl_handler || ops->vidioc_query_ext_ctrl ||
+	    ops->vidioc_queryctrl)
 		__set_bit(_IOC_NR(VIDIOC_QUERYCTRL), valid_ioctls);
 	if (vdev->ctrl_handler || ops->vidioc_query_ext_ctrl)
 		__set_bit(_IOC_NR(VIDIOC_QUERY_EXT_CTRL), valid_ioctls);
-	if (vdev->ctrl_handler || ops->vidioc_g_ext_ctrls)
+	if (vdev->ctrl_handler || ops->vidioc_g_ext_ctrls || ops->vidioc_g_ctrl)
 		__set_bit(_IOC_NR(VIDIOC_G_CTRL), valid_ioctls);
-	if (vdev->ctrl_handler || ops->vidioc_s_ext_ctrls)
+	if (vdev->ctrl_handler || ops->vidioc_s_ext_ctrls || ops->vidioc_s_ctrl)
 		__set_bit(_IOC_NR(VIDIOC_S_CTRL), valid_ioctls);
 	if (vdev->ctrl_handler || ops->vidioc_g_ext_ctrls)
 		__set_bit(_IOC_NR(VIDIOC_G_EXT_CTRLS), valid_ioctls);
@@ -651,13 +652,17 @@ static void determine_valid_ioctls(struct video_device *vdev)
 		SET_VALID_IOCTL(ops, VIDIOC_TRY_DECODER_CMD, vidioc_try_decoder_cmd);
 		SET_VALID_IOCTL(ops, VIDIOC_ENUM_FRAMESIZES, vidioc_enum_framesizes);
 		SET_VALID_IOCTL(ops, VIDIOC_ENUM_FRAMEINTERVALS, vidioc_enum_frameintervals);
-		if (ops->vidioc_g_selection &&
-		    !test_bit(_IOC_NR(VIDIOC_G_SELECTION), vdev->valid_ioctls)) {
+		if ((ops->vidioc_g_selection &&
+		     !test_bit(_IOC_NR(VIDIOC_G_SELECTION), vdev->valid_ioctls)) ||
+		    ops->vidioc_g_crop)
 			__set_bit(_IOC_NR(VIDIOC_G_CROP), valid_ioctls);
+		if ((ops->vidioc_g_selection &&
+		     !test_bit(_IOC_NR(VIDIOC_G_SELECTION), vdev->valid_ioctls)) ||
+		    ops->vidioc_cropcap)
 			__set_bit(_IOC_NR(VIDIOC_CROPCAP), valid_ioctls);
-		}
-		if (ops->vidioc_s_selection &&
-		    !test_bit(_IOC_NR(VIDIOC_S_SELECTION), vdev->valid_ioctls))
+		if ((ops->vidioc_s_selection &&
+		     !test_bit(_IOC_NR(VIDIOC_S_SELECTION), vdev->valid_ioctls)) ||
+		    ops->vidioc_s_crop)
 			__set_bit(_IOC_NR(VIDIOC_S_CROP), valid_ioctls);
 		SET_VALID_IOCTL(ops, VIDIOC_G_SELECTION, vidioc_g_selection);
 		SET_VALID_IOCTL(ops, VIDIOC_S_SELECTION, vidioc_s_selection);
