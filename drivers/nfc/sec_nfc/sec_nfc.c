@@ -833,7 +833,6 @@ static int __sec_nfc_remove(struct device *dev)
 }
 
 #ifdef CONFIG_SEC_NFC_IF_I2C
-MODULE_DEVICE_TABLE(i2c, sec_nfc_id_table);
 typedef struct i2c_driver sec_nfc_driver_type;
 #define SEC_NFC_INIT(driver)	i2c_add_driver(driver);
 #define SEC_NFC_EXIT(driver)	i2c_del_driver(driver);
@@ -870,9 +869,9 @@ static struct i2c_device_id sec_nfc_id_table[] = {
 	{ SEC_NFC_DRIVER_NAME, 0 },
 	{ }
 };
+MODULE_DEVICE_TABLE(i2c, sec_nfc_id_table);
 
 #else	/* CONFIG_SEC_NFC_IF_I2C */
-MODULE_DEVICE_TABLE(platform, sec_nfc_id_table);
 typedef struct platform_driver sec_nfc_driver_type;
 #define SEC_NFC_INIT(driver)	platform_driver_register(driver);
 #define SEC_NFC_EXIT(driver)	platform_driver_unregister(driver);
@@ -891,6 +890,7 @@ static struct platform_device_id sec_nfc_id_table[] = {
 	{ SEC_NFC_DRIVER_NAME, 0 },
 	{ }
 };
+MODULE_DEVICE_TABLE(platform, sec_nfc_id_table);
 
 #endif /* CONFIG_SEC_NFC_IF_I2C */
 
