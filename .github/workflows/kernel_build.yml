@@ -1,0 +1,270 @@
+# SPDX-FileCopyrightText: 2026 Zoro-15
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build Nokia 6.1 (PL2) 6.18 Kernel
+
+on:
+  push:
+    branches:
+      - lin24-6.18
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Packaging mode (rom-staging for LineageOS prebuilt staging, diag-boot for Slot-B diagnostic boot.img)'
+        required: true
+        type: choice
+        default: 'rom-staging'
+        options:
+          - rom-staging
+          - diag-boot
+
+permissions:
+  contents: write
+
+env:
+  RUST_VERSION: '1.85.0'
+  BINDGEN_VERSION: '0.71.1'
+  MAX_KERNEL_OFFSET_HEADROOM: '16744448' # ramdisk_offset (0x01000000) - kernel_offset (0x00008000) ~= 15.97 MiB
+  MAX_BOOT_IMAGE_BYTES: '67108864'       # PL2 64 MiB boot partition (BOARD_BOOTIMAGE_PARTITION_SIZE)
+
+jobs:
+  build:
+    name: Build PL2 6.18 Kernel (${{ inputs.mode || 'rom-staging' }})
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Determine Build Mode
+        run: |
+          MODE="${{ inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            MODE="rom-staging"
+          fi
+          echo "BUILD_MODE=$MODE" >> "$GITHUB_ENV"
+          echo "Packaging mode: $MODE"
+
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Build Dependencies (Clang/LLVM & Host Tools)
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            bc bison flex libssl-dev libelf-dev lz4 zstd cpio kmod xz-utils \
+            python3 curl zip rsync clang lld llvm libclang-dev
+          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+
+      - name: Cache bindgen-cli
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/bindgen
+          key: bindgen-${{ runner.os }}-${{ env.BINDGEN_VERSION }}
+
+      - name: Set Up Rust Toolchain (rustc, rust-src, bindgen for ashmem.rs)
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install "${RUST_VERSION}" --profile minimal --component rust-src
+          rustup default "${RUST_VERSION}"
+          rustup override set "${RUST_VERSION}"
+          if ! command -v bindgen >/dev/null 2>&1 || [ "$(bindgen --version | awk '{print $2}')" != "${BINDGEN_VERSION}" ]; then
+            cargo install --locked --version "${BINDGEN_VERSION}" bindgen-cli
+          fi
+          clang --version
+          ld.lld --version
+          rustc --version
+          bindgen --version
+
+      - name: Configure & Verify Rust Availability
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rustavailable
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 sdm660_defconfig
+          grep -q '^CONFIG_RUST=y$' out/.config
+          grep -q '^CONFIG_ASHMEM=y$' out/.config
+          grep -q '^CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y$' out/.config
+          grep -q '^CONFIG_ANDROID_USB_CONFIGFS_UEVENT=y$' out/.config
+          grep -q '^# CONFIG_QCOM_SNS_REG is not set$' out/.config
+
+      - name: Build Kernel (Image.gz-dtb, DTB, and Modules)
+        run: |
+          set -eo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          make -j"$(nproc --all)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            KCFLAGS="-Wno-error" Image.gz-dtb modules 2>&1 | tee build.log
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            INSTALL_MOD_PATH=out/modules_staging INSTALL_MOD_STRIP=1 modules_install
+
+      - name: Package Kernel, DTB, Modules & Check Headroom
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/modules
+
+          IMG_DTB="out/arch/arm64/boot/Image.gz-dtb"
+          DTB="out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb"
+          IMG_GZ="out/arch/arm64/boot/Image.gz"
+
+          test -s "$IMG_DTB" || { echo "ERROR: missing $IMG_DTB" >&2; exit 1; }
+          test -s "$DTB" || { echo "ERROR: missing $DTB" >&2; exit 1; }
+
+          cp "$IMG_DTB" artifacts/Image.gz-dtb
+          cp "$DTB" artifacts/sdm630-nokia-pl2.dtb
+          if [ -s "$IMG_GZ" ]; then
+            cp "$IMG_GZ" artifacts/Image.gz
+          fi
+
+          IMG_BYTES=$(stat -c%s artifacts/Image.gz-dtb)
+          echo "Image.gz-dtb size: ${IMG_BYTES} bytes (limit: ${MAX_KERNEL_OFFSET_HEADROOM} bytes)"
+          if [ "$IMG_BYTES" -gt "$MAX_KERNEL_OFFSET_HEADROOM" ]; then
+            echo "ERROR: Image.gz-dtb (${IMG_BYTES} B) exceeds kernel_offset -> ramdisk_offset headroom (${MAX_KERNEL_OFFSET_HEADROOM} B)" >&2
+            exit 1
+          fi
+
+          MOD_ROOT=$(find out/modules_staging/lib/modules -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)
+          KO_COUNT=0
+          if [ -n "$MOD_ROOT" ] && [ -d "$MOD_ROOT" ]; then
+            while IFS= read -r -d '' ko; do
+              cp "$ko" artifacts/modules/
+              KO_COUNT=$((KO_COUNT + 1))
+            done < <(find "$MOD_ROOT" -name '*.ko' -type f -print0)
+
+            if [ -f "$MOD_ROOT/modules.order" ]; then
+              sed 's|.*/||' "$MOD_ROOT/modules.order" > artifacts/modules.load
+            else
+              : > artifacts/modules.load
+            fi
+          else
+            : > artifacts/modules.load
+          fi
+
+          # Filter modules.load to staged .ko modules and verify integrity
+          : > artifacts/modules.load.checked
+          while IFS= read -r mod; do
+            [ -n "$mod" ] || continue
+            if [ -f "artifacts/modules/$mod" ]; then
+              echo "$mod" >> artifacts/modules.load.checked
+            fi
+          done < artifacts/modules.load
+          mv artifacts/modules.load.checked artifacts/modules.load
+
+          echo "Staged ${KO_COUNT} module(s), $(wc -l < artifacts/modules.load) in modules.load"
+          tar -czf artifacts/pl2-6.18-kernel-staging.tar.gz -C artifacts \
+            Image.gz-dtb sdm630-nokia-pl2.dtb modules modules.load
+
+          {
+            echo "### Nokia 6.1 (PL2) 6.18 Kernel Build Summary"
+            echo "- Mode: \`${BUILD_MODE}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- \`Image.gz-dtb\`: \`${IMG_BYTES}\` / \`${MAX_KERNEL_OFFSET_HEADROOM}\` bytes"
+            echo "- Modules staged: \`${KO_COUNT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package Diagnostic Slot-B boot.img (Boot Header v0)
+        if: env.BUILD_MODE == 'diag-boot'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 -b lineage-22.2 https://github.com/LineageOS/android_system_tools_mkbootimg.git mkbootimg_src
+
+          mkdir -p rd
+          : > rd/placeholder
+          (cd rd && find . | cpio -o -H newc | gzip -9 > ../ramdisk.cpio.gz)
+          rm -rf rd
+
+          CMDLINE="androidboot.hardware=qcom androidboot.boot_devices=soc@0/c0c4000.mmc,soc/c0c4000.sdhci androidboot.usbcontroller=a800000.usb androidboot.selinux=permissive androidboot.force_normal_boot=1 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/lib/firmware earlycon console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel pstore.backend=ramoops clk_ignore_unused pd_ignore_unused cpuidle.off=1"
+
+          python3 mkbootimg_src/mkbootimg.py \
+            --kernel artifacts/Image.gz-dtb \
+            --ramdisk ramdisk.cpio.gz \
+            --base 0x00000000 \
+            --pagesize 4096 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x01000000 \
+            --tags_offset 0x00000100 \
+            --header_version 0 \
+            --cmdline "$CMDLINE" \
+            --os_version 17.0.0 \
+            --os_patch_level 2026-10 \
+            -o artifacts/boot.img
+
+          BOOT_BYTES=$(stat -c%s artifacts/boot.img)
+          test -s artifacts/boot.img || { echo "ERROR: boot.img missing or empty" >&2; exit 1; }
+          if [ "$BOOT_BYTES" -gt "$MAX_BOOT_IMAGE_BYTES" ]; then
+            echo "ERROR: boot.img (${BOOT_BYTES} B) exceeds 64 MiB boot partition (${MAX_BOOT_IMAGE_BYTES} B)" >&2
+            exit 1
+          fi
+          echo "Generated Header v0 diag boot.img: ${BOOT_BYTES} bytes"
+
+      - name: Extract & Display Build Errors
+        if: failure()
+        run: |
+          mkdir -p build_logs
+          echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build.log ]; then
+            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | tail -n 50 > build_logs/errors_summary.txt || true
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+            gzip -c build.log > build_logs/build.log.gz
+          else
+            echo "No build.log found" > build_logs/errors_summary.txt
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Build Failure Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs
+          path: build_logs/
+          retention-days: 1
+
+      - name: Upload Build Artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nokia-PL2-6.18-${{ env.BUILD_MODE }}
+          path: |
+            artifacts/Image.gz-dtb
+            artifacts/sdm630-nokia-pl2.dtb
+            artifacts/modules/
+            artifacts/modules.load
+            artifacts/pl2-6.18-kernel-staging.tar.gz
+            artifacts/boot.img
+            build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Create GitHub Release (diag-boot)
+        uses: softprops/action-gh-release@v2
+        if: success() && env.BUILD_MODE == 'diag-boot'
+        with:
+          tag_name: PL2-6.18-diag-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Diagnostic Boot #${{ github.run_number }}
+          body: |
+            ## Nokia 6.1 (PL2) 6.18 Diagnostic Build #${{ github.run_number }}
+
+            Target: Qualcomm SDM630 (`PL2` / `sdm630`), branch `${{ github.ref_name }}`, commit `${{ github.sha }}`.
+
+            ### Safety Notice
+            - Nokia `aboot` (LK) does not permit unauthenticated RAM-booting. Always flash inactive **Slot B** only while keeping a known-good Slot A intact:
+              `fastboot flash boot_b boot.img`
+            - Boot Header v0 (`base 0x00000000`, `pagesize 4096`, `kernel_offset 0x00008000`, `ramdisk_offset 0x01000000`, `tags_offset 0x00000100`).
+
+            ### Artifacts
+            - `boot.img`: Diagnostic Boot Header v0 image (`androidboot.hardware=qcom`).
+            - `pl2-6.18-kernel-staging.tar.gz`: Bundle for `pl2_618_manifest/scripts/stage-kernel.sh` (`Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules/*.ko`, `modules.load`).
+            - `Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules.load`.
+          files: |
+            artifacts/boot.img
+            artifacts/Image.gz-dtb
+            artifacts/sdm630-nokia-pl2.dtb
+            artifacts/modules.load
+            artifacts/pl2-6.18-kernel-staging.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
