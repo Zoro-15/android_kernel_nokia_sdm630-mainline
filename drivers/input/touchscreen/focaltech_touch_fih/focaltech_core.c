@@ -1170,7 +1170,7 @@ static void fts_ts_late_resume(struct early_suspend *handler)
 }
 #endif
 
-static int read_register_result(void)
+static int read_register_result(int arg)
 {
        pr_info("F@TOUCH %s tp_st_count=%d",__func__,tp_st_count);
        return tp_st_count;
@@ -1216,7 +1216,7 @@ static void fts_fih_tp_enable(int flag)
        return ;
 }
 
-static void fts_fih_tp_rst(void)
+static void fts_fih_tp_rst(int arg)
 {
        
        fts_ts_suspend(fih_device);
