@@ -21,6 +21,7 @@
 #define _GOODIX_GT1X_H_
 #include "gt1x_generic.h"
 #include <linux/gpio.h>
+#include <linux/pinctrl/consumer.h>
 #ifdef GTP_CONFIG_OF
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
