@@ -231,7 +231,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=Nokia 6.1 (PL2) 6.18 Kernel (Slot B) by Zoro-15
+          kernel.string=Nokia 6.1 (PL2) 6.18 Kernel (Slot B, Run #${{ github.run_number }}) by Zoro-15
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -263,14 +263,15 @@ jobs:
           ## end boot install
           EOF
 
+          AK3_ZIP="AnyKernel3-PL2-6.18-run${{ github.run_number }}.zip"
           cp artifacts/Image.gz-dtb anykernel/Image.gz-dtb
-          (cd anykernel && zip -r9 ../artifacts/AnyKernel3.zip . -x README.md)
+          (cd anykernel && zip -r9 "../artifacts/${AK3_ZIP}" . -x README.md)
           rm -rf anykernel
 
-          test -s artifacts/AnyKernel3.zip || { echo "ERROR: AnyKernel3.zip missing or empty" >&2; exit 1; }
-          AK3_BYTES=$(stat -c%s artifacts/AnyKernel3.zip)
-          echo "Generated Slot-B AnyKernel3.zip: ${AK3_BYTES} bytes"
-          echo "- \`AnyKernel3.zip\` (Slot B \`boot_b\`): \`${AK3_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
+          test -s "artifacts/${AK3_ZIP}" || { echo "ERROR: ${AK3_ZIP} missing or empty" >&2; exit 1; }
+          AK3_BYTES=$(stat -c%s "artifacts/${AK3_ZIP}")
+          echo "Generated Slot-B ${AK3_ZIP}: ${AK3_BYTES} bytes"
+          echo "- \`${AK3_ZIP}\` (Slot B \`boot_b\`): \`${AK3_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Extract & Display Build Errors
         if: failure()
@@ -300,14 +301,14 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Nokia-PL2-6.18-build
+          name: Nokia-PL2-6.18-Kernel-run${{ github.run_number }}
           path: |
             artifacts/Image.gz-dtb
             artifacts/sdm630-nokia-pl2.dtb
             artifacts/modules/
             artifacts/modules.load
             artifacts/pl2-6.18-kernel-staging.tar.gz
-            artifacts/AnyKernel3.zip
+            artifacts/*.zip
             build.log
           if-no-files-found: ignore
           retention-days: 7
@@ -317,15 +318,17 @@ jobs:
         if: success()
         with:
           tag_name: PL2-6.18-r${{ github.run_number }}
-          name: Nokia 6.1 (PL2) 6.18 Kernel #${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Kernel (Run #${{ github.run_number }})
+          draft: false
+          prerelease: false
           body: |
-            ## Nokia 6.1 (PL2) 6.18 Kernel Build #${{ github.run_number }}
+            ## Nokia 6.1 (PL2) 6.18 Kernel (Run ${{ github.run_number }})
 
             Target: Qualcomm SDM630 (`PL2` / `sdm630`), branch `${{ github.ref_name }}`, commit `${{ github.sha }}`.
 
             ### Notes
-            - `AnyKernel3.zip` swaps `Image.gz-dtb` on inactive **Slot B (`boot_b`)** only, keeping the existing `boot_b` ramdisk and Slot A untouched.
+            - `AnyKernel3-PL2-6.18-run${{ github.run_number }}.zip` swaps `Image.gz-dtb` on inactive **Slot B (`boot_b`)** only, keeping the existing `boot_b` ramdisk and Slot A untouched.
           files: |
-            artifacts/AnyKernel3.zip
+            artifacts/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
