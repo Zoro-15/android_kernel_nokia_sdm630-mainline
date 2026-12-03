@@ -118,7 +118,28 @@ jobs:
             '^CONFIG_CMDLINE="console=tty0 ignore_loglevel"$' \
             '^CONFIG_CMDLINE_EXTEND=y$' \
             '^# CONFIG_DRM_SIMPLEDRM is not set$' \
-            '^# CONFIG_QCOM_SNS_REG is not set$'; do
+            '^# CONFIG_QCOM_QSEECOM is not set$' \
+            '^# CONFIG_QCOM_SNS_REG is not set$' \
+            '^CONFIG_FIH_INFO=y$' \
+            '^CONFIG_FIH_MFD=y$' \
+            '^CONFIG_FIH_DDR=y$' \
+            '^CONFIG_FIH_APR=y$' \
+            '^CONFIG_ION=y$' \
+            '^CONFIG_ION_LEGACY=y$' \
+            '^CONFIG_ION_SYSTEM_HEAP=y$' \
+            '^CONFIG_ION_CMA_HEAP=y$' \
+            '^CONFIG_QSEECOM=y$' \
+            '^CONFIG_QCOM_FASTRPC=y$' \
+            '^CONFIG_QCOM_SUBSYSTEM_COMPAT=y$' \
+            '^CONFIG_QCOM_SENSORS_SSC=y$' \
+            '^CONFIG_QCOM_Q6V5_MSS=y$' \
+            '^CONFIG_QCOM_Q6V5_PAS=y$' \
+            '^CONFIG_QCOM_SYSMON=y$' \
+            '^CONFIG_QCOM_RMTFS_MEM=y$' \
+            '^CONFIG_QCOM_SOCINFO=y$' \
+            '^CONFIG_CRYPTO_AES_ARM64_CE_BLK=y$' \
+            '^CONFIG_CRYPTO_CTS=y$' \
+            '^CONFIG_CRYPTO_XTS=y$'; do
             if ! grep -q "$opt" out/.config; then
               echo "ERROR: Missing expected config line matching: $opt" >&2
               exit 1
