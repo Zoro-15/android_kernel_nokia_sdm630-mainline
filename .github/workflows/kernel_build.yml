@@ -86,11 +86,18 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 rustavailable
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 sdm660_defconfig
-          grep -q '^CONFIG_RUST=y$' out/.config
-          grep -q '^CONFIG_ASHMEM=y$' out/.config
-          grep -q '^CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y$' out/.config
-          grep -q '^CONFIG_ANDROID_USB_CONFIGFS_UEVENT=y$' out/.config
-          grep -q '^# CONFIG_QCOM_SNS_REG is not set$' out/.config
+          for opt in \
+            '^CONFIG_STAGING=y$' \
+            '^CONFIG_RUST=y$' \
+            '^CONFIG_ASHMEM=y$' \
+            '^CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y$' \
+            '^CONFIG_ANDROID_USB_CONFIGFS_UEVENT=y$' \
+            '^# CONFIG_QCOM_SNS_REG is not set$'; do
+            if ! grep -q "$opt" out/.config; then
+              echo "ERROR: Missing expected config line matching: $opt" >&2
+              exit 1
+            fi
+          done
 
       - name: Build Kernel (Image.gz-dtb, DTB, and Modules)
         run: |
