@@ -15,6 +15,8 @@
 
 #include <linux/bitops.h>
 #include <linux/compiler.h>
+#include <linux/android_kabi.h>
+#include <linux/android_vendor.h>
 
 #include <linux/netfilter/nf_conntrack_common.h>
 #include <linux/netfilter/nf_conntrack_tcp.h>
@@ -119,8 +121,13 @@ struct nf_conn {
 	/* Extensions */
 	struct nf_ct_ext *ext;
 
+	ANDROID_OEM_DATA(1);
+
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
+
+	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_RESERVE(2);
 };
 
 static inline struct nf_conn *
@@ -182,6 +189,11 @@ static inline void nf_ct_put(struct nf_conn *ct)
 {
 	if (ct && refcount_dec_and_test(&ct->ct_general.use))
 		nf_ct_destroy(&ct->ct_general);
+}
+
+static inline bool nf_ct_shared(const struct nf_conn *ct)
+{
+	return refcount_read(&ct->ct_general.use) > 1;
 }
 
 /* load module; enable/disable conntrack in this namespace */

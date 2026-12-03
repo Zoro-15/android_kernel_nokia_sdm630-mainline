@@ -277,10 +277,11 @@ unlocked_inode_to_wb_begin(struct inode *inode, struct wb_lock_cookie *cookie)
 	rcu_read_lock();
 
 	/*
-	 * Paired with store_release in inode_switch_wbs_work_fn() and
+	 * Paired with a release fence in inode_do_switch_wbs() and
 	 * ensures that we see the new wb if we see cleared I_WB_SWITCH.
 	 */
-	cookie->locked = smp_load_acquire(&inode->i_state) & I_WB_SWITCH;
+	cookie->locked = inode->i_state & I_WB_SWITCH;
+	smp_rmb();
 
 	if (unlikely(cookie->locked))
 		xa_lock_irqsave(&inode->i_mapping->i_pages, cookie->flags);
@@ -359,5 +360,8 @@ static inline void wb_blkcg_offline(struct cgroup_subsys_state *css)
 #endif	/* CONFIG_CGROUP_WRITEBACK */
 
 const char *bdi_dev_name(struct backing_dev_info *bdi);
+
+void wb_wakeup(struct bdi_writeback *wb);
+void redirty_tail_locked(struct inode *inode, struct bdi_writeback *wb);
 
 #endif	/* _LINUX_BACKING_DEV_H */

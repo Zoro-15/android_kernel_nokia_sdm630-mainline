@@ -2,7 +2,9 @@
 
 #ifndef __Q6AFE_H__
 #define __Q6AFE_H__
+#include "../common.h"
 
+/* INT0..INT6_MI2S extend port IDs up to 150 (>= LPASS_MAX_PORT) */
 #define AFE_PORT_MAX		151
 
 #define MSM_AFE_PORT_TYPE_RX 0

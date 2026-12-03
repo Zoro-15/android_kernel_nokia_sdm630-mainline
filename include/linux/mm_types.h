@@ -21,6 +21,7 @@
 #include <linux/percpu_counter.h>
 #include <linux/types.h>
 #include <linux/bitmap.h>
+#include <linux/android_kabi.h>
 
 #include <asm/mmu.h>
 
@@ -33,6 +34,7 @@
 struct address_space;
 struct futex_private_hash;
 struct mem_cgroup;
+struct ptshare_desc;
 
 typedef struct {
 	unsigned long f;
@@ -285,6 +287,8 @@ typedef struct {
 	unsigned long val;
 } swp_entry_t;
 
+typedef swp_entry_t softleaf_t;
+
 #if defined(CONFIG_MEMCG) || defined(CONFIG_SLAB_OBJ_EXT)
 /* We have some extra room after the refcount in tail pages. */
 #define NR_PAGES_IN_LARGE_FOLIO
@@ -534,6 +538,7 @@ FOLIO_MATCH(compound_head, _head_3);
  * @pt_mm:            Used for x86 pgds.
  * @pt_frag_refcount: For fragmented page table tracking. Powerpc only.
  * @pt_share_count:   Used for HugeTLB PMD page table share count.
+ * @pt_ptshare_count: Used for PTSHARE PTE table share count.
  * @_pt_pad_2:        Padding to ensure proper alignment.
  * @ptl:              Lock for the page table.
  * @__page_type:      Same as page->page_type. Unused for page tables.
@@ -562,6 +567,9 @@ struct ptdesc {
 		atomic_t pt_frag_refcount;
 #ifdef CONFIG_HUGETLB_PMD_PAGE_TABLE_SHARING
 		atomic_t pt_share_count;
+#endif
+#ifdef CONFIG_PTSHARE
+		atomic_t pt_ptshare_count;
 #endif
 	};
 
@@ -635,6 +643,17 @@ static inline bool ptdesc_pmd_is_shared(struct ptdesc *ptdesc)
 }
 #else
 static inline void ptdesc_pmd_pts_init(struct ptdesc *ptdesc)
+{
+}
+#endif
+
+#ifdef CONFIG_PTSHARE
+static inline void ptdesc_ptshare_init(struct ptdesc *ptdesc)
+{
+	atomic_set(&ptdesc->pt_ptshare_count, 0);
+}
+#else
+static inline void ptdesc_ptshare_init(struct ptdesc *ptdesc)
 {
 }
 #endif
@@ -914,6 +933,22 @@ struct vm_area_struct {
 #ifdef __HAVE_PFNMAP_TRACKING
 	struct pfnmap_track_ctx *pfnmap_track_ctx;
 #endif
+
+	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_RESERVE(2);
+
+#ifdef CONFIG_PTSHARE
+	ANDROID_BACKPORT_USE(1, union {
+		/* For client VMAs: pointer to domain */
+		struct ptshare_desc *__vm_ptshare_desc;
+		/* For shadow VMAs: number of clients */
+		refcount_t __vm_ptshare_refcount;
+	});
+#else
+	ANDROID_BACKPORT_RESERVE(1);
+#endif
+
+	ANDROID_BACKPORT_RESERVE(2);
 } __randomize_layout;
 
 #ifdef CONFIG_NUMA
@@ -1227,6 +1262,20 @@ struct mm_struct {
 #ifdef CONFIG_MM_ID
 		mm_id_t mm_id;
 #endif /* CONFIG_MM_ID */
+
+		struct task_dma_buf_info *dmabuf_info;
+
+		ANDROID_KABI_RESERVE(1);
+
+#ifdef CONFIG_PTSHARE
+		ANDROID_BACKPORT_USE(1, struct ptshare_desc __rcu *ptshare_desc);
+		ANDROID_BACKPORT_USE(2, refcount_t ptshare_vmas);
+#else
+		ANDROID_BACKPORT_RESERVE(1);
+		ANDROID_BACKPORT_RESERVE(2);
+#endif
+		ANDROID_BACKPORT_RESERVE(3);
+		ANDROID_VENDOR_DATA(1);
 	} __randomize_layout;
 
 	/*
@@ -1296,6 +1345,8 @@ struct lru_gen_mm_list {
 	struct list_head fifo;
 	/* protects the list above */
 	spinlock_t lock;
+
+	ANDROID_KABI_RESERVE(1);
 };
 
 #endif /* CONFIG_LRU_GEN */
@@ -1490,6 +1541,7 @@ static inline void mm_set_cpus_allowed(struct mm_struct *mm, const struct cpumas
 struct mmu_gather;
 extern void tlb_gather_mmu(struct mmu_gather *tlb, struct mm_struct *mm);
 extern void tlb_gather_mmu_fullmm(struct mmu_gather *tlb, struct mm_struct *mm);
+void tlb_gather_mmu_vma(struct mmu_gather *tlb, struct vm_area_struct *vma);
 extern void tlb_finish_mmu(struct mmu_gather *tlb);
 
 struct vm_fault;
@@ -1540,6 +1592,7 @@ enum vm_fault_reason {
 	VM_FAULT_DONE_COW       = (__force vm_fault_t)0x001000,
 	VM_FAULT_NEEDDSYNC      = (__force vm_fault_t)0x002000,
 	VM_FAULT_COMPLETED      = (__force vm_fault_t)0x004000,
+	VM_FAULT_NEED_ANONPAGE  = (__force vm_fault_t)0x080000,
 	VM_FAULT_HINDEX_MASK    = (__force vm_fault_t)0x0f0000,
 };
 
@@ -1549,7 +1602,8 @@ enum vm_fault_reason {
 
 #define VM_FAULT_ERROR (VM_FAULT_OOM | VM_FAULT_SIGBUS |	\
 			VM_FAULT_SIGSEGV | VM_FAULT_HWPOISON |	\
-			VM_FAULT_HWPOISON_LARGE | VM_FAULT_FALLBACK)
+			VM_FAULT_HWPOISON_LARGE | VM_FAULT_FALLBACK | \
+			VM_FAULT_NEED_ANONPAGE)
 
 #define VM_FAULT_RESULT_TRACE \
 	{ VM_FAULT_OOM,                 "OOM" },	\
@@ -1564,7 +1618,8 @@ enum vm_fault_reason {
 	{ VM_FAULT_FALLBACK,            "FALLBACK" },	\
 	{ VM_FAULT_DONE_COW,            "DONE_COW" },	\
 	{ VM_FAULT_NEEDDSYNC,           "NEEDDSYNC" },	\
-	{ VM_FAULT_COMPLETED,           "COMPLETED" }
+	{ VM_FAULT_COMPLETED,           "COMPLETED" },  \
+	{ VM_FAULT_NEED_ANONPAGE,       "NEED_ANONPAGE"}
 
 struct vm_special_mapping {
 	const char *name;	/* The name, e.g. "[vdso]". */
@@ -1830,6 +1885,9 @@ enum {
 
 #define MMF_TOPDOWN		31	/* mm searches top down by default */
 #define MMF_TOPDOWN_MASK	BIT(MMF_TOPDOWN)
+
+#define MMF_PTSHARE_CREATOR	32	/* mm created its sharing domain */
+#define MMF_PTSHARE_SHADOW	33	/* mm is the shadow MM of a domain */
 
 #define MMF_INIT_LEGACY_MASK	(MMF_DUMPABLE_MASK | MMF_DUMP_FILTER_MASK |\
 				 MMF_DISABLE_THP_MASK | MMF_HAS_MDWE_MASK |\

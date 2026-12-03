@@ -30,8 +30,12 @@
 #include <linux/srcu.h>
 #include <linux/oom.h>          /* check_stable_address_space */
 #include <linux/pagewalk.h>
+#include <linux/ptshare.h>
 
 #include <linux/uprobes.h>
+
+#undef CREATE_TRACE_POINTS
+#include <trace/hooks/mm.h>
 
 #define UINSNS_PER_PAGE			(PAGE_SIZE/UPROBE_XOL_SLOT_BYTES)
 #define MAX_UPROBE_XOL_SLOTS		UINSNS_PER_PAGE
@@ -138,6 +142,11 @@ static bool valid_vma(struct vm_area_struct *vma, bool is_register)
 
 	if (is_register)
 		flags |= VM_WRITE;
+
+	if (vma_is_ptshare_shadow(vma))
+		return false;
+	if (!is_register && vma_is_ptshare_client(vma))
+		return false;
 
 	return vma->vm_file && (vma->vm_flags & flags) == VM_MAYEXEC;
 }
@@ -431,6 +440,7 @@ static int __uprobe_write(struct vm_area_struct *vma,
 	flush_cache_page(vma, vaddr, pte_pfn(fw->pte));
 	fw->pte = ptep_clear_flush(vma, vaddr, fw->ptep);
 	copy_to_page(fw->page, insn_vaddr, insn, nbytes);
+	trace_android_vh_uprobes_uprobe_write(page_folio(fw->page), folio);
 
 	/*
 	 * When unregistering, we may only zap a PTE if uffd is disabled and
@@ -830,7 +840,7 @@ static struct uprobe *hprobe_expire(struct hprobe *hprobe, bool get)
 		if (try_cmpxchg(&hprobe->state, &hstate, uprobe ? HPROBE_STABLE : HPROBE_GONE)) {
 			/* We won the race, we are the ones to unlock SRCU */
 			__srcu_read_unlock(&uretprobes_srcu, hprobe->srcu_idx);
-			return get ? get_uprobe(uprobe) : uprobe;
+			return get && uprobe ? get_uprobe(uprobe) : uprobe;
 		}
 
 		/*
@@ -1138,7 +1148,7 @@ static bool filter_chain(struct uprobe *uprobe, struct mm_struct *mm)
 	bool ret = false;
 
 	down_read(&uprobe->consumer_rwsem);
-	list_for_each_entry_rcu(uc, &uprobe->consumers, cons_node, rcu_read_lock_trace_held()) {
+	list_for_each_entry(uc, &uprobe->consumers, cons_node) {
 		ret = consumer_filter(uc, mm);
 		if (ret)
 			break;
@@ -1156,6 +1166,10 @@ static int install_breakpoint(struct uprobe *uprobe, struct vm_area_struct *vma,
 	int ret;
 
 	ret = prepare_uprobe(uprobe, vma->vm_file, mm, vaddr);
+	if (ret)
+		return ret;
+
+	ret = ptshare_unshare_vma_locked(vma);
 	if (ret)
 		return ret;
 
@@ -1611,6 +1625,9 @@ int uprobe_mmap(struct vm_area_struct *vma)
 	if (!valid_vma(vma, true))
 		return 0;
 
+	if (vma_is_ptshare_client(vma))
+		return 0;
+
 	inode = file_inode(vma->vm_file);
 	if (!inode)
 		return 0;
@@ -1694,6 +1711,12 @@ static const struct vm_special_mapping xol_mapping = {
 	.mremap = xol_mremap,
 };
 
+unsigned long __weak arch_uprobe_get_xol_area(void)
+{
+	/* Try to map as high as possible, this is only a hint. */
+	return get_unmapped_area(NULL, TASK_SIZE - PAGE_SIZE, PAGE_SIZE, 0, 0);
+}
+
 /* Slot allocation for XOL */
 static int xol_add_vma(struct mm_struct *mm, struct xol_area *area)
 {
@@ -1709,9 +1732,7 @@ static int xol_add_vma(struct mm_struct *mm, struct xol_area *area)
 	}
 
 	if (!area->vaddr) {
-		/* Try to map as high as possible, this is only a hint. */
-		area->vaddr = get_unmapped_area(NULL, TASK_SIZE - PAGE_SIZE,
-						PAGE_SIZE, 0, 0);
+		area->vaddr = arch_uprobe_get_xol_area();
 		if (IS_ERR_VALUE(area->vaddr)) {
 			ret = area->vaddr;
 			goto fail;

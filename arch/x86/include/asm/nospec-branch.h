@@ -12,6 +12,7 @@
 #include <asm/msr-index.h>
 #include <asm/unwind_hints.h>
 #include <asm/percpu.h>
+#include <asm/ptrace-abi.h>
 
 /*
  * Call depth tracking for Intel SKL CPUs to address the RSB underflow
@@ -94,11 +95,16 @@
 	sarq	$5, PER_CPU_VAR(__x86_call_depth);		\
 	CALL_THUNKS_DEBUG_INC_CALLS
 
+#ifdef CONFIG_PKVM_X86
+#define INCREMENT_CALL_DEPTH_PKVM				\
+	sarq	$5, PER_CPU_VAR(__x86_call_depth__pkvm);
+#endif
 #else
 #define CREDIT_CALL_DEPTH
 #define RESET_CALL_DEPTH
 #define RESET_CALL_DEPTH_FROM_CALL
 #define INCREMENT_CALL_DEPTH
+#define INCREMENT_CALL_DEPTH_PKVM
 #endif
 
 /*
@@ -175,6 +181,50 @@
 	__FILL_RETURN_SLOT				\
 	add	$(BITS_PER_LONG/8), %_ASM_SP;		\
 	lfence;
+
+/*
+ * Helper for detecting if an interrupt occurred at an unsafe location within
+ * Safe-RET.  If Safe-RET is interrupted after the CALL or LEA the RSB may get
+ * poisoned by the interrupt handler.
+ *
+ * The Safe-RET sequence is:
+ *
+ * CALL
+ * LEA 8(%RSP), %RSP
+ * RET
+ *
+ * The two CMPs below check whether RIP points to after the CALL or after the
+ * LEA.
+ *
+ * The LFENCE below is to address this particular speculation case:
+ *
+ * 1. Userspace runs and poisons the BTB around the safe-RET routine
+ *
+ * 2. Userspace triggers some kind of exception
+ *
+ * 3. Kernel executes error_entry() and mis-speculates the branch into thinking
+ *    it actually came from kernel space
+ *
+ * 4. The kernel then further mis-speculates that the exception occurred due
+ *    to an interrupted safe-RET
+ *
+ * 5. The handle_interrupted_saferet() routine speculatively executes and
+ *    speculatively does a safe-RET. But this is unsafe since it was never
+ *    untrained.
+ *
+ * The LFENCE fixes this by ensuring step 5 is never reached speculatively.
+ * Note that this LFENCE only occurs if safe-RET was actually interrupted (so
+ * it's outside of the normal path).
+ */
+#define __HANDLE_INTR_SAFERET(name, pt_regs)		\
+	cmpq	$(name), RIP+pt_regs;			\
+	jb	1f;					\
+	cmpq	$(name)+5, RIP+pt_regs;			\
+	ja	1f;					\
+	lfence;						\
+	leaq	pt_regs, %rdi;				\
+	call	handle_interrupted_saferet;		\
+	1:
 
 #ifdef __ASSEMBLER__
 
@@ -293,6 +343,14 @@
 #define UNTRAIN_RET_FROM_CALL \
 	__UNTRAIN_RET X86_FEATURE_ENTRY_IBPB, __stringify(RESET_CALL_DEPTH_FROM_CALL)
 
+.macro HANDLE_INTR_SAFERET pt_regs
+#ifdef CONFIG_MITIGATION_SRSO
+	ALTERNATIVE_2 "", \
+	__stringify(__HANDLE_INTR_SAFERET(srso_safe_ret, \pt_regs)), X86_FEATURE_SRSO, \
+	__stringify(__HANDLE_INTR_SAFERET(srso_alias_safe_ret, \pt_regs)), X86_FEATURE_SRSO_ALIAS
+
+#endif
+.endm
 
 .macro CALL_DEPTH_ACCOUNT
 #ifdef CONFIG_MITIGATION_CALL_DEPTH_TRACKING
@@ -385,6 +443,10 @@ extern void srso_alias_return_thunk(void);
 
 extern void entry_untrain_ret(void);
 extern void write_ibpb(void);
+
+#ifdef CONFIG_BPF_JIT
+extern void bpf_arch_ibpb(void);
+#endif
 
 #ifdef CONFIG_X86_64
 extern void clear_bhb_loop(void);
@@ -490,6 +552,57 @@ static inline void call_depth_return_thunk(void) {}
 # define CALL_NOSPEC "call *%[thunk_target]\n"
 # define THUNK_TARGET(addr) [thunk_target] "rm" (addr)
 #endif
+
+#ifdef CONFIG_PKVM_X86
+#ifdef CONFIG_MITIGATION_RETPOLINE
+#define GEN(reg)								\
+	extern retpoline_thunk_t __x86_indirect_thunk_##reg##__pkvm;
+#include <asm/GEN-for-each-reg.h>
+#undef GEN
+#endif
+
+#ifdef CONFIG_MITIGATION_RETHUNK
+extern void __x86_return_thunk__pkvm(void);
+#else
+static inline void __x86_return_thunk__pkvm(void) {}
+#endif
+
+#ifdef CONFIG_MITIGATION_UNRET_ENTRY
+extern void retbleed_return_thunk__pkvm(void);
+#else
+static inline void retbleed_return_thunk__pkvm(void) {}
+#endif
+
+#ifdef CONFIG_MITIGATION_SRSO
+extern void srso_return_thunk__pkvm(void);
+extern void srso_alias_return_thunk__pkvm(void);
+#else
+static inline void srso_return_thunk__pkvm(void) {}
+static inline void srso_alias_return_thunk__pkvm(void) {}
+#endif
+
+#ifdef CONFIG_MITIGATION_CALL_DEPTH_TRACKING
+extern void call_depth_return_thunk__pkvm(void);
+#define GEN(reg)								\
+	extern retpoline_thunk_t __x86_indirect_call_thunk_##reg##__pkvm;	\
+	extern retpoline_thunk_t __x86_indirect_jump_thunk_##reg##__pkvm;
+#include <asm/GEN-for-each-reg.h>
+#undef GEN
+#else
+static inline void call_depth_return_thunk__pkvm(void) {}
+#endif
+
+#ifdef CONFIG_MITIGATION_ITS
+extern void its_return_thunk__pkvm(void);
+#define GEN(reg)								\
+	extern its_thunk_t __x86_indirect_its_thunk_##reg;			\
+	extern its_thunk_t __x86_indirect_its_thunk_##reg##__pkvm;
+#include <asm/GEN-for-each-reg.h>
+#undef GEN
+#else
+static inline void its_return_thunk__pkvm(void) {}
+#endif
+#endif /* CONFIG_PKVM_X86 */
 
 /* The Spectre V2 mitigation variants */
 enum spectre_v2_mitigation {
@@ -620,6 +733,10 @@ static __always_inline void x86_idle_clear_cpu_buffers(void)
 	if (static_branch_likely(&cpu_buf_idle_clear))
 		x86_clear_cpu_buffers();
 }
+
+void srso_safe_ret(void);
+void srso_alias_safe_ret(void);
+void handle_interrupted_saferet(struct pt_regs *regs);
 
 #endif /* __ASSEMBLER__ */
 

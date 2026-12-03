@@ -16,6 +16,7 @@
 
 #include <linux/skbuff.h>
 #include <linux/win_minmax.h>
+#include <linux/android_kabi.h>
 #include <net/sock.h>
 #include <net/inet_connection_sock.h>
 #include <net/inet_timewait_sock.h>
@@ -178,6 +179,9 @@ struct tcp_request_sock {
 	u8				ao_keyid;
 	u8				ao_rcv_next;
 	bool				used_tcp_ao;
+#endif
+#if IS_ENABLED(CONFIG_IPV6)
+	__be32				syn_flowlabel;
 #endif
 };
 
@@ -525,6 +529,9 @@ struct tcp_sock {
 	 */
 	struct request_sock __rcu *fastopen_rsk;
 	struct saved_syn *saved_syn;
+
+	ANDROID_KABI_RESERVE(1);
+	ANDROID_OEM_DATA(1);
 };
 
 enum tsq_enum {

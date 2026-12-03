@@ -27,7 +27,7 @@
 
 void intel_svm_check(struct intel_iommu *iommu)
 {
-	if (!pasid_supported(iommu))
+	if (!pasid_supported(iommu) || !ecap_smpwc(iommu->ecap))
 		return;
 
 	if (cpu_feature_enabled(X86_FEATURE_GBPAGES) &&
@@ -41,6 +41,12 @@ void intel_svm_check(struct intel_iommu *iommu)
 	    !cap_fl5lp_support(iommu->cap)) {
 		pr_err("%s SVM disabled, incompatible paging mode\n",
 		       iommu->name);
+		return;
+	}
+
+	if (pkvm_enabled()) {
+		pr_info("%s SVM disabled, running virtualized in pKVM hypervisor\n",
+			iommu->name);
 		return;
 	}
 

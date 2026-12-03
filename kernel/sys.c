@@ -80,6 +80,8 @@
 
 #include "uid16.h"
 
+#include <trace/hooks/sys.h>
+
 #ifndef SET_UNALIGN_CTL
 # define SET_UNALIGN_CTL(a, b)	(-EINVAL)
 #endif
@@ -459,6 +461,8 @@ long __sys_setregid(gid_t rgid, gid_t egid)
 	if (retval < 0)
 		goto error;
 
+	trace_android_vh_security_audit_log_setid(4, old->gid.val, new->gid.val);
+
 	return commit_creds(new);
 
 error:
@@ -504,6 +508,8 @@ long __sys_setgid(gid_t gid)
 	retval = security_task_fix_setgid(new, old, LSM_SETID_ID);
 	if (retval < 0)
 		goto error;
+
+	trace_android_vh_security_audit_log_setid(3, old->gid.val, gid);
 
 	return commit_creds(new);
 
@@ -624,6 +630,8 @@ long __sys_setreuid(uid_t ruid, uid_t euid)
 	if (retval < 0)
 		goto error;
 
+	trace_android_vh_security_audit_log_setid(1, old->uid.val, new->uid.val);
+
 	flag_nproc_exceeded(new);
 	return commit_creds(new);
 
@@ -686,6 +694,8 @@ long __sys_setuid(uid_t uid)
 	retval = set_cred_ucounts(new);
 	if (retval < 0)
 		goto error;
+
+	trace_android_vh_security_audit_log_setid(0, old->uid.val, uid);
 
 	flag_nproc_exceeded(new);
 	return commit_creds(new);
@@ -771,6 +781,8 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 	retval = set_cred_ucounts(new);
 	if (retval < 0)
 		goto error;
+
+	trace_android_vh_security_audit_log_setid(2, old->uid.val, new->uid.val);
 
 	flag_nproc_exceeded(new);
 	return commit_creds(new);
@@ -861,6 +873,8 @@ long __sys_setresgid(gid_t rgid, gid_t egid, gid_t sgid)
 	retval = security_task_fix_setgid(new, old, LSM_SETID_RES);
 	if (retval < 0)
 		goto error;
+
+	trace_android_vh_security_audit_log_setid(5, old->gid.val, new->gid.val);
 
 	return commit_creds(new);
 
@@ -1077,6 +1091,9 @@ SYSCALL_DEFINE1(times, struct tms __user *, tbuf)
 #ifdef CONFIG_COMPAT
 static compat_clock_t clock_t_to_compat_clock_t(clock_t x)
 {
+	if (USER_HZ == COMPAT_USER_HZ)
+		return x;
+
 	return compat_jiffies_to_clock_t(clock_t_to_jiffies(x));
 }
 
@@ -2189,7 +2206,7 @@ static int prctl_set_auxv(struct mm_struct *mm, unsigned long addr,
 	BUILD_BUG_ON(sizeof(user_auxv) != sizeof(mm->saved_auxv));
 
 	task_lock(current);
-	memcpy(mm->saved_auxv, user_auxv, len);
+	memcpy(mm->saved_auxv, user_auxv, sizeof(user_auxv));
 	task_unlock(current);
 
 	return 0;
@@ -2873,6 +2890,7 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 		error = -EINVAL;
 		break;
 	}
+	trace_android_vh_syscall_prctl_finished(option, me);
 	return error;
 }
 
