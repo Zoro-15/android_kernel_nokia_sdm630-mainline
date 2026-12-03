@@ -119,6 +119,7 @@ jobs:
             '^CONFIG_SDM_GCC_660=y$' \
             '^CONFIG_SDM_MMCC_660=y$' \
             '^CONFIG_PINCTRL_SDM660=y$' \
+            '^CONFIG_I2C=y$' \
             '^CONFIG_I2C_QUP=y$' \
             '^CONFIG_USB_CONFIGFS_F_FS=y$' \
             '^CONFIG_INPUT_PM8941_PWRKEY=y$' \
@@ -160,6 +161,7 @@ jobs:
             '^CONFIG_QCOM_SOCINFO=y$' \
             '^CONFIG_CRYPTO_AES_ARM64_CE_BLK=y$' \
             '^CONFIG_CRYPTO_CTS=y$' \
+            '^CONFIG_CRYPTO_SHA256=y$' \
             '^CONFIG_CRYPTO_XTS=y$'; do
             if ! grep -q "$opt" out/.config; then
               echo "ERROR: Missing expected config line matching: $opt" >&2
