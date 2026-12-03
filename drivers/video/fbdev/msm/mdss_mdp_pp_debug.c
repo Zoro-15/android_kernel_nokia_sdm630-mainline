@@ -13,8 +13,12 @@
 
 static inline void tab_prefix(char *tab_str, int n)
 {
-	while ((n)--)
-		strlcat((tab_str), "\t", MAX_TAB_BUFFER_SIZE);
+	size_t len = strlen(tab_str);
+
+	while (n-- > 0 && len + 1 < MAX_TAB_BUFFER_SIZE)
+		tab_str[len++] = '\t';
+	if (len < MAX_TAB_BUFFER_SIZE)
+		tab_str[len] = '\0';
 }
 
 enum {
