@@ -111,6 +111,28 @@ jobs:
             '^CONFIG_BATTERY_PMI8998_FG=y$' \
             '^CONFIG_QCOM_SPMI_RRADC=y$' \
             '^CONFIG_QCOM_SPMI_VADC=y$' \
+            '^CONFIG_SPMI=y$' \
+            '^CONFIG_SPMI_MSM_PMIC_ARB=y$' \
+            '^CONFIG_REGULATOR_QCOM_SMD_RPM=y$' \
+            '^CONFIG_REGULATOR_QCOM_SPMI=y$' \
+            '^CONFIG_QCOM_CLK_SMD_RPM=y$' \
+            '^CONFIG_SDM_GCC_660=y$' \
+            '^CONFIG_SDM_MMCC_660=y$' \
+            '^CONFIG_PINCTRL_SDM660=y$' \
+            '^CONFIG_I2C_QUP=y$' \
+            '^CONFIG_USB_CONFIGFS_F_FS=y$' \
+            '^CONFIG_INPUT_PM8941_PWRKEY=y$' \
+            '^CONFIG_BACKLIGHT_QCOM_WLED=y$' \
+            '^CONFIG_QCOM_AOSS_QMP=y$' \
+            '^CONFIG_QCOM_LLCC=y$' \
+            '^CONFIG_QCOM_OCMEM=y$' \
+            '^CONFIG_ZRAM=y$' \
+            '^CONFIG_DM_VERITY=y$' \
+            '^CONFIG_FUSE_FS=y$' \
+            '^CONFIG_CPUSETS_V1=y$' \
+            '^CONFIG_MEMCG_V1=y$' \
+            '^CONFIG_FB_SIMPLE=y$' \
+            '^CONFIG_FRAMEBUFFER_CONSOLE=y$' \
             '^# CONFIG_DRM_SIMPLEDRM is not set$' \
             '^# CONFIG_QCOM_SNS_REG is not set$'; do
             if ! grep -q "$opt" out/.config; then
@@ -196,7 +218,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel
-          rm -rf anykernel/.git anykernel/.github
+          rm -rf anykernel/.git anykernel/.github anykernel/modules anykernel/patch anykernel/ramdisk
 
           cat << 'EOF' > anykernel/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
@@ -214,18 +236,13 @@ jobs:
           device.name1=PL2
           device.name2=Plate2
           device.name3=PL2_sprout
+          device.name4=pl2
           supported.versions=
           supported.patchlevels=
           supported.vendorpatchlevels=
           '; } # end properties
 
           ### AnyKernel install
-          ## boot files attributes
-          boot_attributes() {
-          set_perm_recursive 0 0 755 644 $RAMDISK/*;
-          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
-          } # end attributes
-
           # Pin flashing strictly to inactive Slot B (boot_b) so Slot A stays untouched.
           BLOCK=boot_b;
           IS_SLOT_DEVICE=0;
@@ -235,10 +252,10 @@ jobs:
           # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
 
-          # boot install
-          dump_boot;
+          # boot install (kernel-only swap; keep existing boot_b ramdisk untouched)
+          split_boot;
 
-          write_boot;
+          flash_boot;
           ## end boot install
           EOF
 
