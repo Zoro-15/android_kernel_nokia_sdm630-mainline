@@ -84,10 +84,26 @@ jobs:
             '^CONFIG_EXTCON=y$' \
             '^CONFIG_EXTCON_USB_GPIO=y$' \
             '^CONFIG_KEYBOARD_GPIO=y$' \
-            '^CONFIG_DRM_MSM=y$' \
-            '^CONFIG_DRM_PANEL_FT8716U=y$' \
+            '^CONFIG_QCOM_KGSL=y$' \
+            '^CONFIG_QCOM_KGSL_IOMMU=y$' \
+            '^CONFIG_FB_MSM=y$' \
+            '^CONFIG_FB_MSM_MDSS=y$' \
+            '^CONFIG_MDSS_DSI_PLL_8953=y$' \
+            '^CONFIG_FIH_LCM=y$' \
+            '^CONFIG_FIH_TOUCH=y$' \
+            '^CONFIG_MSM_VIDC_3X_V4L2=y$' \
+            '^CONFIG_MSM_VIDC_3X_GOVERNORS=y$' \
             '^CONFIG_TOUCHSCREEN_GOODIX=y$' \
             '^CONFIG_TOUCHSCREEN_EDT_FT5X06=y$' \
+            '^CONFIG_TOUCHSCREEN_FTS_FIH=y$' \
+            '^CONFIG_TOUCHSCREEN_GX=y$' \
+            '^CONFIG_INPUT_FINGERPRINT=y$' \
+            '^CONFIG_FINGERPRINT_614R=y$' \
+            '^CONFIG_SEC_NFC=y$' \
+            '^CONFIG_SEC_NFC_CLK_REQ=y$' \
+            '^CONFIG_NFC_NQ=y$' \
+            '^CONFIG_LEDS_QPNP_HAPTICS=y$' \
+            '^CONFIG_GENERIC_ADC_THERMAL=y$' \
             '^CONFIG_CHARGER_QCOM_SMB2=y$' \
             '^CONFIG_BATTERY_PMI8998_FG=y$' \
             '^CONFIG_QCOM_SPMI_RRADC=y$' \
@@ -117,7 +133,7 @@ jobs:
             '^# CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER is not set$' \
             '^CONFIG_CMDLINE="console=tty0 ignore_loglevel"$' \
             '^CONFIG_CMDLINE_EXTEND=y$' \
-            '^# CONFIG_DRM_SIMPLEDRM is not set$' \
+            '^# CONFIG_DRM is not set$' \
             '^# CONFIG_QCOM_QSEECOM is not set$' \
             '^# CONFIG_QCOM_SNS_REG is not set$' \
             '^CONFIG_FIH_INFO=y$' \
@@ -145,6 +161,10 @@ jobs:
               exit 1
             fi
           done
+          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS)=' out/.config; then
+            echo "ERROR: Conflicting legacy DRM/Venus/SPMI-haptics option is enabled in out/.config" >&2
+            exit 1
+          fi
 
       - name: Build Kernel (Image.gz-dtb, DTB, and Modules)
         run: |
