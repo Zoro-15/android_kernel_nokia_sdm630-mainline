@@ -108,6 +108,7 @@ jobs:
             '^CONFIG_BATTERY_PMI8998_FG=y$' \
             '^CONFIG_QCOM_SPMI_RRADC=y$' \
             '^CONFIG_QCOM_SPMI_VADC=y$' \
+            '^CONFIG_QCOM_SPMI_ADC5=y$' \
             '^CONFIG_SPMI=y$' \
             '^CONFIG_SPMI_MSM_PMIC_ARB=y$' \
             '^CONFIG_REGULATOR_QCOM_SMD_RPM=y$' \
