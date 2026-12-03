@@ -954,18 +954,18 @@ static int gtp_fb_notifier_callback(struct notifier_block *noti, unsigned long e
 	int *blank;
 
 #if GTP_INCELL_PANEL
-    #ifndef FB_EARLY_EVENT_BLANK
-        #error Need add FB_EARLY_EVENT_BLANK to fbmem.c
-    #endif
-    
+#ifdef FB_EARLY_EVENT_BLANK
 	if (ev_data && ev_data->data && event == FB_EARLY_EVENT_BLANK) {
+#else
+	if (ev_data && ev_data->data && event == FB_EVENT_BLANK) {
+#endif
 		blank = ev_data->data;
-        if (*blank == FB_BLANK_UNBLANK) {
+		if (*blank == FB_BLANK_UNBLANK) {
 			GTP_DEBUG("Resume by fb notifier.");
 			//gt1x_resume();
 			gLcmOnOff = 1;
-        }
-    }
+		}
+	}
 #else
 	if (ev_data && ev_data->data && event == FB_EVENT_BLANK) {
 		blank = ev_data->data;
