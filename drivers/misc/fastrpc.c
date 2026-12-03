@@ -309,6 +309,7 @@ struct fastrpc_user {
 
 	int client_id;
 	int pd;
+	bool pd_attached;
 	bool is_secure_dev;
 	/* Lock for lists */
 	spinlock_t lock;
@@ -1405,6 +1406,7 @@ static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
 	if (err)
 		goto err_invoke;
 
+	fl->pd_attached = true;
 	kfree(args);
 	kfree(name);
 
@@ -1528,6 +1530,7 @@ static int fastrpc_init_create_process_impl(struct fastrpc_user *fl,
 	if (err)
 		goto err_invoke;
 
+	fl->pd_attached = true;
 	kfree(args);
 
 	return 0;
@@ -1713,6 +1716,7 @@ static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 	struct fastrpc_invoke_args args[1];
 	int client_id = fl->client_id;
 	u32 sc;
+	int err;
 
 	args[0].ptr = (u64)(uintptr_t) &client_id;
 	args[0].length = sizeof(client_id);
@@ -1720,8 +1724,12 @@ static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 	sc = FASTRPC_SCALARS(FASTRPC_RMID_INIT_ATTACH, 1, 0);
 	fl->pd = pd;
 
-	return fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
-				       sc, &args[0]);
+	err = fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
+				      sc, &args[0]);
+	if (!err)
+		fl->pd_attached = true;
+
+	return err;
 }
 
 static int fastrpc_invoke(struct fastrpc_user *fl, char __user *argp)
@@ -2439,35 +2447,31 @@ static int fastrpc_caf_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return fastrpc_req_munmap_req(fl, req);
 }
 
-static int fastrpc_caf_init(struct fastrpc_user *fl, char __user *argp,
-			    u32 attrs, u32 siglen)
+static int fastrpc_caf_init_impl(struct fastrpc_user *fl,
+				 const struct caf_ioctl_init *init,
+				 u32 attrs, u32 siglen)
 {
-	struct caf_ioctl_init init;
-
-	if (copy_from_user(&init, argp, sizeof(init)))
-		return -EFAULT;
-
-	switch (init.flags) {
+	switch (init->flags) {
 	case CAF_INIT_ATTACH:
 		return fastrpc_init_attach(fl, ROOT_PD);
 	case CAF_INIT_ATTACH_SENSORS:
 		return fastrpc_init_attach(fl, SENSORS_PD);
 	case CAF_INIT_CREATE: {
 		struct fastrpc_init_create create = {
-			.filelen = init.filelen,
-			.filefd = init.filefd,
+			.filelen = init->filelen,
+			.filefd = init->filefd,
 			.attrs = attrs,
 			.siglen = siglen,
-			.file = init.file,
+			.file = init->file,
 		};
 
 		return fastrpc_init_create_process_impl(fl, create);
 	}
 	case CAF_INIT_CREATE_STATIC: {
 		struct fastrpc_init_create_static create = {
-			.namelen = init.filelen,
-			.memlen = init.memlen,
-			.name = init.file,
+			.namelen = init->filelen,
+			.memlen = init->memlen,
+			.name = init->file,
 		};
 
 		return fastrpc_init_create_static_process_impl(fl, create);
@@ -2477,6 +2481,17 @@ static int fastrpc_caf_init(struct fastrpc_user *fl, char __user *argp,
 	}
 }
 
+static int fastrpc_caf_init(struct fastrpc_user *fl, char __user *argp,
+			    u32 attrs, u32 siglen)
+{
+	struct caf_ioctl_init init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_caf_init_impl(fl, &init, attrs, siglen);
+}
+
 static int fastrpc_caf_init_attrs(struct fastrpc_user *fl, char __user *argp)
 {
 	struct caf_ioctl_init_attrs init_attrs;
@@ -2484,8 +2499,8 @@ static int fastrpc_caf_init_attrs(struct fastrpc_user *fl, char __user *argp)
 	if (copy_from_user(&init_attrs, argp, sizeof(init_attrs)))
 		return -EFAULT;
 
-	return fastrpc_caf_init(fl, (char __user *)&init_attrs.init,
-				init_attrs.attrs, init_attrs.siglen);
+	return fastrpc_caf_init_impl(fl, &init_attrs.init,
+				     init_attrs.attrs, init_attrs.siglen);
 }
 
 static int fastrpc_caf_getinfo(struct fastrpc_user *fl, char __user *argp)
@@ -2508,7 +2523,7 @@ static int fastrpc_caf_getinfo(struct fastrpc_user *fl, char __user *argp)
 		return -ENOTCONN;
 	}
 
-	if (fl->pd != pd)
+	if (!fl->pd_attached || fl->pd != pd)
 		err = fastrpc_init_attach(fl, pd);
 	else
 		err = 0;
