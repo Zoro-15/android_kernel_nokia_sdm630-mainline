@@ -185,17 +185,16 @@ error_no_mem:
 	return rc;
 }
 
-static int mdss_wb_remove(struct platform_device *pdev)
+static void mdss_wb_remove(struct platform_device *pdev)
 {
 	struct mdss_wb_ctrl *wb_ctrl = platform_get_drvdata(pdev);
 
 	if (!wb_ctrl) {
 		pr_err("%s: no driver data\n", __func__);
-		return -ENODEV;
+		return;
 	}
 
 	mdss_wb_dev_uninit(wb_ctrl);
-	return 0;
 }
 
 static const struct of_device_id mdss_wb_match[] = {

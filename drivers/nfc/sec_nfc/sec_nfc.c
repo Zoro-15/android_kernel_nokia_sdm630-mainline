@@ -882,9 +882,9 @@ static int sec_nfc_probe(struct platform_device *pdev)
 	return __sec_nfc_probe(&pdev->dev);
 }
 
-static int sec_nfc_remove(struct platform_device *pdev)
+static void sec_nfc_remove(struct platform_device *pdev)
 {
-	return __sec_nfc_remove(&pdev->dev);
+	__sec_nfc_remove(&pdev->dev);
 }
 
 static struct platform_device_id sec_nfc_id_table[] = {

@@ -656,7 +656,7 @@ exit:
 	return rc;
 }
 
-static int vmem_remove(struct platform_device *pdev)
+static void vmem_remove(struct platform_device *pdev)
 {
 	struct vmem *v = platform_get_drvdata(pdev);
 
@@ -665,8 +665,6 @@ static int vmem_remove(struct platform_device *pdev)
 	__uninit_resources(v, pdev);
 	vmem_debugfs_deinit(v->debugfs_root);
 	vmem = NULL;
-
-	return 0;
 }
 
 static const struct of_device_id vmem_of_match[] = {

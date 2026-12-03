@@ -1294,7 +1294,6 @@ static long nfc_ioctl(struct file *pfile, unsigned int cmd,
 
 static const struct file_operations nfc_dev_fops = {
 	.owner = THIS_MODULE,
-	.llseek = no_llseek,
 	.read  = nfc_read,
 	.write = nfc_write,
 	.open = nfc_open,
