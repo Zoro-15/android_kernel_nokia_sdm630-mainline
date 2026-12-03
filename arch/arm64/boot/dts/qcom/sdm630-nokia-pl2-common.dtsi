@@ -49,6 +49,17 @@
 		regulator-always-on;
 	};
 
+	fp_avdd_vreg: regulator-fp-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "fp_avdd_vreg";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		startup-delay-us = <100>;
+		enable-active-high;
+		gpio = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+		regulator-boot-on;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -802,6 +813,16 @@
 		qcom,mdss_pan_res = <640 640>;
 		qcom,mdss_pan_bpp = <24>;
 		qcom,mdss-fb-map = <&mdss_fb1>;
+	};
+
+	elan: elan {
+		compatible = "elan,elan_fp";
+		status = "okay";
+		interrupt-parent = <&tlmm>;
+		interrupts = <72 0x0>;
+		elan,irq-gpio = <&tlmm 72 0x00>;
+		elan,rst-gpio = <&tlmm 20 0x00>;
+		vdd_io-supply = <&fp_avdd_vreg>;
 	};
 
 	msm_vidc: qcom,vidc@cc00000 {

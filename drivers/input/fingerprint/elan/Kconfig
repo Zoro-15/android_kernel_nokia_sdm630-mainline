@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Configuration for ELAN fingerprint sensor
+#
+
+config FINGERPRINT_614R
+	bool "ELAN 614R Fingerprint Driver"
+	depends on INPUT
+	help
+	  Say Y here to enable the Elan efsa614r TEE fingerprint driver
+	  providing /dev/elan_fp.
