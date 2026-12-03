@@ -30,15 +30,22 @@
 	battery: battery {
 		compatible = "simple-battery";
 
-		charge-full-design-microamp-hours = <4000000>;
+		charge-full-design-microamp-hours = <3000000>;
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4400000>;
+		constant-charge-current-max-microamp = <2000000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
 	};
 	
 	aliases {
+		serial0 = &blsp1_uart2;
+		serial1 = &blsp2_uart1;
+		mmc0 = &sdhc_1;
+		mmc1 = &sdhc_2;
 	};
 	
 	chosen {
+		stdout-path = "serial0:115200n8";
 		bootargs = "";
 		
 		#address-cells = <2>;
@@ -52,6 +59,13 @@
 			height = <1920>;
 			stride = <(1080 * 4)>;
 			format = "a8r8g8b8";
+			display = <&mdss>;
+			clocks = <&mmcc MDSS_AHB_CLK>,
+				 <&mmcc MDSS_AXI_CLK>,
+				 <&mmcc MDSS_MDP_CLK>,
+				 <&mmcc MDSS_BYTE0_CLK>,
+				 <&mmcc MDSS_PCLK0_CLK>;
+			power-domains = <&mmcc MDSS_GDSC>;
 			status = "okay";
 		};
 	};
@@ -69,19 +83,7 @@
 		#address-cells = <0x02>;
 		#size-cells = <0x02>;
 
-		removed_region0@85800000 {
-			reg = <0x00 0x85800000 0x00 0x3700000>;
-			no-map;
-		};
 
-		adsp_region {
-			size = <0x00 0x800000>;
-			reusable;
-			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
-			alignment = <0x00 0x400000>;
-			phandle = <0x10d>;
-			linux,phandle = <0x10d>;
-		};
 
 		dfps_data_mem@9f7ff000 {
 			reg = <0x00 0x9f7ff000 0x00 0x1000>;
@@ -109,22 +111,11 @@
 			no-map;
 		};
 
-		venus_fw_region {
-			size = <0x00 0x800000>;
-			reusable;
-			alloc-ranges = <0x00 0x80000000 0x00 0x20000000>;
-			alignment = <0x00 0x400000>;
-			phandle = <0x11f>;
-			linux,phandle = <0x11f>;
-		};
-
 		secure_region {
 			size = <0x00 0x5c00000>;
 			reusable;
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			alignment = <0x00 0x400000>;
-			phandle = <0x135>;
-			linux,phandle = <0x135>;
 		};
 
 		splash_region@9d400000 {
@@ -133,24 +124,15 @@
 			no-map;
 		};
 
-		linux,cma {
-			size = <0x00 0x2000000>;
-			reusable;
-			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
-			alignment = <0x00 0x400000>;
-			linux,cma-default;
-		};
-
 		qseecom_region {
 			size = <0x00 0x1400000>;
 			reusable;
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			alignment = <0x00 0x400000>;
-			phandle = <0x134>;
-			linux,phandle = <0x134>;
 		};
 
-// [    8.747408] subsys-pil-tz soc:qcom,kgsl-hyp: a508_zap: loading from 0x00000000fd200000 to 0x00000000fd202000
+		/* subsys-pil-tz soc:qcom,kgsl-hyp: a508_zap:
+		 * loading from 0x00000000fd200000 to 0x00000000fd202000 */
 		zap_shader_region: gpu@fd200000 {
 			compatible = "shared-dma-pool";
 			reg = <0x0 0xfd200000 0x0 0x2000>;
@@ -170,7 +152,7 @@
 	gpio-keys {
 		compatible = "gpio-keys";
 
-		pinctrl-0 = <&vol_up_default>;
+		pinctrl-0 = <&vol_down_default>;
 		pinctrl-names = "default";
 
 		key-voldown {
@@ -178,6 +160,7 @@
 			gpios = <&pm660l_gpios 7 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_VOLUMEDOWN>;
 			debounce-interval = <15>;
+			wakeup-source;
 		};
 	};
 };
@@ -187,8 +170,9 @@
 };
 
 &adreno_gpu_zap {
-	firmware-name = "a508_zap.mbn";
+	firmware-name = "a508_zap.mdt";
 	memory-region = <&zap_shader_region>;
+	status = "disabled"; /* Bypass TrustZone -22 authentication stall */
 };
 
 &adsp_pil {
@@ -200,10 +184,10 @@
 
 	/* HCI Bluetooth */
 	bluetooth {
-		compatible = "qcom,wcn3990-bt"; // common for all QCOM
-		vddxo-supply = <&vreg_l9a_1p8>; // downstream: vdd-core-supply
-		vddrf-supply = <&vreg_l6a_1p3>; // vdd-pa-supply
-		vddch0-supply = <&vreg_l19a_3p3>; // vdd-ldo-supply
+		compatible = "qcom,wcn3990-bt";
+		vddxo-supply = <&vreg_l9a_1p8>;
+		vddrf-supply = <&vreg_l6a_1p3>;
+		vddch0-supply = <&vreg_l19a_3p3>;
 		vddio-supply = <&vreg_l13a_1p8>;
 		max-speed = <3200000>;
 	};
@@ -220,10 +204,9 @@
 &blsp_i2c4 {
 	status = "okay";
 
-	touchscreen@38 {
-		compatible = "edt,edt-ft5406";
-		reg = <0x38>;
-		vcc-supply = <&vreg_l11a_1p8>;
+	touchscreen@5d {
+		compatible = "goodix,gt1152", "goodix,gt1151";
+		reg = <0x5d>;
 		pinctrl-0 = <&ts_int_active &ts_rst>;
 		pinctrl-names = "default";
 		interrupt-parent = <&tlmm>;
@@ -238,10 +221,6 @@
 	status = "okay";
 };
 
-//&camss {
-//	status = "okay";
-//};
-
 &mdss {
 	status = "okay";
 };
@@ -255,15 +234,16 @@
 	status = "okay";
 
 	panel@0 {
-		compatible = "focaltech,ft8716u";
+		compatible = "fih,mdss_dsi_r69338_1080p_video", "focaltech,ft8716u";
 		reg = <0>;
 
 		backlight = <&pm660l_wled>;
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
-		disp-te-gpios = <&tlmm 59 GPIO_ACTIVE_HIGH>;
+		iovdd-gpios = <&tlmm 3 GPIO_ACTIVE_HIGH>;
+		boost-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&panel_reset_gpio &panel_te_gpio>;
+		pinctrl-0 = <&panel_reset_gpio &panel_te_gpio &panel_iovdd_gpio &panel_boost_gpio>;
 
 		port {
 			panel_in: endpoint {
@@ -289,9 +269,18 @@
 };
 
 &pm660l_wled {
-	default-brightness = <512>;
-
 	status = "okay";
+
+	label = "pm660l_wled";
+	default-brightness = <2048>;
+	qcom,switching-freq = <800>;
+	qcom,ovp-millivolt = <29600>;
+	qcom,current-boost-limit = <970>;
+	qcom,current-limit-microamp = <17500>;
+	qcom,num-strings = <2>;
+
+	interrupts = <0x3 0xd8 0x2 IRQ_TYPE_EDGE_RISING>;
+	interrupt-names = "short";
 };
 
 &pm660_charger {
@@ -312,7 +301,7 @@
 };
 
 &pm660l_gpios {
-	vol_up_default: vol-up-default-state {
+	vol_down_default: vol-down-default-state {
 		pins = "gpio7";
 		function = PMIC_GPIO_FUNC_NORMAL;
 		bias-pull-up;
@@ -377,7 +366,7 @@
 
 		/* SDHCI 3.3V signal doesn't seem to be supported. */
 		vreg_l2b_2p95: l2 {
-			regulator-min-microvolt = <350000>;
+			regulator-min-microvolt = <1648000>;
 			regulator-max-microvolt = <2696000>; // should be <3100000>, but we set it for lower for sdhci reasons
 			regulator-enable-ramp-delay = <250>;
 			regulator-allow-set-load;
@@ -633,6 +622,7 @@
 &sdhc_2 {
 	vmmc-supply = <&vreg_l5b_2p95>;
 	vqmmc-supply = <&vreg_l2b_2p95>;
+	cd-gpios = <&tlmm 54 GPIO_ACTIVE_LOW>;
 
 	status = "okay";
 };
@@ -667,6 +657,20 @@
 		bias-pull-down;
 	};
 
+	panel_iovdd_gpio: panel-iovdd-gpio-state {
+		pins = "gpio3";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_boost_gpio: panel-boost-gpio-state {
+		pins = "gpio62";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
 	ts_int_active: ts-int-active-state {
 		pins = "gpio67";
 		function = "gpio";
@@ -692,9 +696,8 @@
 	maximum-speed = "high-speed";
 	phys = <&qusb2phy0>;
 	phy-names = "usb2-phy";
-
-	dr_mode = "peripheral";
 	extcon = <&extcon_usb>;
+	dr_mode = "otg";
 };
 
 &venus {
