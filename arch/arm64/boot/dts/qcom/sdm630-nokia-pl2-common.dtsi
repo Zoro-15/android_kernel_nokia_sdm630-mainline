@@ -398,6 +398,48 @@
 	};
 };
 
+&blsp_i2c6 {
+	status = "okay";
+
+	sec-nfc@27 {
+		compatible = "samsung,sec-nfc";
+		reg = <0x27>;
+		sec-nfc,irq-gpio = <&tlmm 28 0x00>;
+		sec-nfc,ven-gpio = <&tlmm 29 0x00>;
+		sec-nfc,firm-gpio = <&tlmm 30 0x00>;
+		sec-nfc,clk_req-gpio = <&pm660_gpios 4 0x00>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <28 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+			     &nfc_clk_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+		clocks = <&rpmcc RPM_SMD_LN_BB_CLK3_PIN>;
+		clock-names = "ref_clk";
+	};
+
+	nq@28 {
+		compatible = "qcom,nq-nci";
+		reg = <0x28>;
+		qcom,nq-irq = <&tlmm 28 0x00>;
+		qcom,nq-ven = <&tlmm 29 0x00>;
+		qcom,nq-firm = <&tlmm 30 0x00>;
+		qcom,nq-clkreq = <&pm660_gpios 4 0x00>;
+		qcom,nq-esepwr = <&tlmm 31 0x00>;
+		interrupt-parent = <&tlmm>;
+		qcom,clk-src = "BBCLK3";
+		interrupts = <28 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+			     &nfc_clk_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+		clocks = <&rpmcc RPM_SMD_LN_BB_CLK3_PIN>;
+		clock-names = "ref_clk";
+	};
+};
+
 &blsp_i2c7 { /* for P/L Sensor */
 	status = "okay";
 };
@@ -1046,6 +1088,15 @@
 	status = "okay";
 };
 
+&pm660_gpios {
+	nfc_clk_default: nfc-clk-default-state {
+		pins = "gpio4";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		input-enable;
+		power-source = <1>;
+	};
+};
+
 &pm660l_gpios {
 	vol_down_default: vol-down-default-state {
 		pins = "gpio7";
@@ -1455,6 +1506,34 @@
 		function = "gpio";
 		bias-disable;
 		input-enable;
+	};
+
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio29", "gpio30", "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio29", "gpio30", "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 };
 

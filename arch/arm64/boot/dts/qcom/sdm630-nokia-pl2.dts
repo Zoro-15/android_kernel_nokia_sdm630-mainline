@@ -15,3 +15,9 @@
 	qcom,msm-id = <0x13e 0x00>;
 	fih,hw-id = <3 2 0>;
 };
+
+&blsp_i2c6 {
+	nq@28 {
+		status = "disabled";
+	};
+};
