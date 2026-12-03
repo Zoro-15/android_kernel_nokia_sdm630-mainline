@@ -92,6 +92,26 @@ jobs:
             '^CONFIG_ASHMEM=y$' \
             '^CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y$' \
             '^CONFIG_ANDROID_USB_CONFIGFS_UEVENT=y$' \
+            '^CONFIG_MMC_SDHCI_MSM=y$' \
+            '^CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y$' \
+            '^CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y$' \
+            '^CONFIG_DM_UEVENT=y$' \
+            '^CONFIG_USB_DWC3=y$' \
+            '^CONFIG_USB_DWC3_QCOM=y$' \
+            '^CONFIG_PHY_QCOM_QUSB2=y$' \
+            '^CONFIG_PHY_QCOM_QMP=y$' \
+            '^CONFIG_EXTCON=y$' \
+            '^CONFIG_EXTCON_USB_GPIO=y$' \
+            '^CONFIG_KEYBOARD_GPIO=y$' \
+            '^CONFIG_DRM_MSM=y$' \
+            '^CONFIG_DRM_PANEL_FT8716U=y$' \
+            '^CONFIG_TOUCHSCREEN_GOODIX=y$' \
+            '^CONFIG_TOUCHSCREEN_EDT_FT5X06=y$' \
+            '^CONFIG_CHARGER_QCOM_SMB2=y$' \
+            '^CONFIG_BATTERY_PMI8998_FG=y$' \
+            '^CONFIG_QCOM_SPMI_RRADC=y$' \
+            '^CONFIG_QCOM_SPMI_VADC=y$' \
+            '^# CONFIG_DRM_SIMPLEDRM is not set$' \
             '^# CONFIG_QCOM_SNS_REG is not set$'; do
             if ! grep -q "$opt" out/.config; then
               echo "ERROR: Missing expected config line matching: $opt" >&2
@@ -172,6 +192,65 @@ jobs:
             echo "- Modules staged: \`${KO_COUNT}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Package AnyKernel3 Zip (Slot B Only)
+        run: |
+          set -euo pipefail
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git anykernel
+          rm -rf anykernel/.git anykernel/.github
+
+          cat << 'EOF' > anykernel/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          ### AnyKernel setup
+          # global properties
+          properties() { '
+          kernel.string=Nokia 6.1 (PL2) 6.18 Kernel (Slot B) by Zoro-15
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=PL2
+          device.name2=Plate2
+          device.name3=PL2_sprout
+          supported.versions=
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; } # end properties
+
+          ### AnyKernel install
+          ## boot files attributes
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          } # end attributes
+
+          # Pin flashing strictly to inactive Slot B (boot_b) so Slot A stays untouched.
+          BLOCK=boot_b;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
+          . tools/ak3-core.sh;
+
+          # boot install
+          dump_boot;
+
+          write_boot;
+          ## end boot install
+          EOF
+
+          cp artifacts/Image.gz-dtb anykernel/Image.gz-dtb
+          (cd anykernel && zip -r9 ../artifacts/AnyKernel3.zip . -x README.md)
+          rm -rf anykernel
+
+          test -s artifacts/AnyKernel3.zip || { echo "ERROR: AnyKernel3.zip missing or empty" >&2; exit 1; }
+          AK3_BYTES=$(stat -c%s artifacts/AnyKernel3.zip)
+          echo "Generated Slot-B AnyKernel3.zip: ${AK3_BYTES} bytes"
+          echo "- \`AnyKernel3.zip\` (Slot B \`boot_b\`): \`${AK3_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Package Diagnostic Slot-B boot.img (Boot Header v0)
         if: env.BUILD_MODE == 'diag-boot'
         run: |
@@ -242,6 +321,7 @@ jobs:
             artifacts/modules/
             artifacts/modules.load
             artifacts/pl2-6.18-kernel-staging.tar.gz
+            artifacts/AnyKernel3.zip
             artifacts/boot.img
             build.log
           if-no-files-found: ignore
@@ -265,10 +345,12 @@ jobs:
 
             ### Artifacts
             - `boot.img`: Diagnostic Boot Header v0 image (`androidboot.hardware=qcom`).
+            - `AnyKernel3.zip`: Slot-B-pinned (`boot_b`) AnyKernel3 flashable `Image.gz-dtb` zip (Slot A untouched).
             - `pl2-6.18-kernel-staging.tar.gz`: Bundle for `pl2_618_manifest/scripts/stage-kernel.sh` (`Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules/*.ko`, `modules.load`).
             - `Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules.load`.
           files: |
             artifacts/boot.img
+            artifacts/AnyKernel3.zip
             artifacts/Image.gz-dtb
             artifacts/sdm630-nokia-pl2.dtb
             artifacts/modules.load
