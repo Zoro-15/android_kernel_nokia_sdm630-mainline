@@ -8,15 +8,6 @@ on:
     branches:
       - lin24-6.18
   workflow_dispatch:
-    inputs:
-      mode:
-        description: 'Packaging mode (rom-staging for LineageOS prebuilt staging, diag-boot for Slot-B diagnostic boot.img)'
-        required: true
-        type: choice
-        default: 'rom-staging'
-        options:
-          - rom-staging
-          - diag-boot
 
 permissions:
   contents: write
@@ -25,23 +16,13 @@ env:
   RUST_VERSION: '1.85.0'
   BINDGEN_VERSION: '0.71.1'
   MAX_KERNEL_OFFSET_HEADROOM: '16744448' # ramdisk_offset (0x01000000) - kernel_offset (0x00008000) ~= 15.97 MiB
-  MAX_BOOT_IMAGE_BYTES: '67108864'       # PL2 64 MiB boot partition (BOARD_BOOTIMAGE_PARTITION_SIZE)
 
 jobs:
   build:
-    name: Build PL2 6.18 Kernel (${{ inputs.mode || 'rom-staging' }})
+    name: Build PL2 6.18 Kernel
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Determine Build Mode
-        run: |
-          MODE="${{ inputs.mode }}"
-          if [ -z "$MODE" ]; then
-            MODE="rom-staging"
-          fi
-          echo "BUILD_MODE=$MODE" >> "$GITHUB_ENV"
-          echo "Packaging mode: $MODE"
-
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
@@ -208,7 +189,6 @@ jobs:
 
           {
             echo "### Nokia 6.1 (PL2) 6.18 Kernel Build Summary"
-            echo "- Mode: \`${BUILD_MODE}\`"
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- \`Image.gz-dtb\`: \`${IMG_BYTES}\` / \`${MAX_KERNEL_OFFSET_HEADROOM}\` bytes"
             echo "- Modules staged: \`${KO_COUNT}\`"
@@ -268,41 +248,6 @@ jobs:
           echo "Generated Slot-B AnyKernel3.zip: ${AK3_BYTES} bytes"
           echo "- \`AnyKernel3.zip\` (Slot B \`boot_b\`): \`${AK3_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Package Diagnostic Slot-B boot.img (Boot Header v0)
-        if: env.BUILD_MODE == 'diag-boot'
-        run: |
-          set -euo pipefail
-          git clone --depth=1 -b lineage-22.2 https://github.com/LineageOS/android_system_tools_mkbootimg.git mkbootimg_src
-
-          mkdir -p rd
-          : > rd/placeholder
-          (cd rd && find . | cpio -o -H newc | gzip -9 > ../ramdisk.cpio.gz)
-          rm -rf rd
-
-          CMDLINE="androidboot.hardware=qcom androidboot.boot_devices=soc@0/c0c4000.mmc,soc/c0c4000.sdhci androidboot.usbcontroller=a800000.usb androidboot.selinux=permissive androidboot.force_normal_boot=1 firmware_class.path=/vendor/firmware_mnt/image,/vendor/firmware,/lib/firmware earlycon console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel pstore.backend=ramoops clk_ignore_unused pd_ignore_unused cpuidle.off=1"
-
-          python3 mkbootimg_src/mkbootimg.py \
-            --kernel artifacts/Image.gz-dtb \
-            --ramdisk ramdisk.cpio.gz \
-            --base 0x00000000 \
-            --pagesize 4096 \
-            --kernel_offset 0x00008000 \
-            --ramdisk_offset 0x01000000 \
-            --tags_offset 0x00000100 \
-            --header_version 0 \
-            --cmdline "$CMDLINE" \
-            --os_version 17.0.0 \
-            --os_patch_level 2026-10 \
-            -o artifacts/boot.img
-
-          BOOT_BYTES=$(stat -c%s artifacts/boot.img)
-          test -s artifacts/boot.img || { echo "ERROR: boot.img missing or empty" >&2; exit 1; }
-          if [ "$BOOT_BYTES" -gt "$MAX_BOOT_IMAGE_BYTES" ]; then
-            echo "ERROR: boot.img (${BOOT_BYTES} B) exceeds 64 MiB boot partition (${MAX_BOOT_IMAGE_BYTES} B)" >&2
-            exit 1
-          fi
-          echo "Generated Header v0 diag boot.img: ${BOOT_BYTES} bytes"
-
       - name: Extract & Display Build Errors
         if: failure()
         run: |
@@ -331,7 +276,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Nokia-PL2-6.18-${{ env.BUILD_MODE }}
+          name: Nokia-PL2-6.18-build
           path: |
             artifacts/Image.gz-dtb
             artifacts/sdm630-nokia-pl2.dtb
@@ -339,38 +284,24 @@ jobs:
             artifacts/modules.load
             artifacts/pl2-6.18-kernel-staging.tar.gz
             artifacts/AnyKernel3.zip
-            artifacts/boot.img
             build.log
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Create GitHub Release (diag-boot)
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
-        if: success() && env.BUILD_MODE == 'diag-boot'
+        if: success()
         with:
-          tag_name: PL2-6.18-diag-v${{ github.run_number }}
-          name: Nokia 6.1 (PL2) 6.18 Diagnostic Boot #${{ github.run_number }}
+          tag_name: PL2-6.18-r${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Kernel #${{ github.run_number }}
           body: |
-            ## Nokia 6.1 (PL2) 6.18 Diagnostic Build #${{ github.run_number }}
+            ## Nokia 6.1 (PL2) 6.18 Kernel Build #${{ github.run_number }}
 
             Target: Qualcomm SDM630 (`PL2` / `sdm630`), branch `${{ github.ref_name }}`, commit `${{ github.sha }}`.
 
-            ### Safety Notice
-            - Nokia `aboot` (LK) does not permit unauthenticated RAM-booting. Always flash inactive **Slot B** only while keeping a known-good Slot A intact:
-              `fastboot flash boot_b boot.img`
-            - Boot Header v0 (`base 0x00000000`, `pagesize 4096`, `kernel_offset 0x00008000`, `ramdisk_offset 0x01000000`, `tags_offset 0x00000100`).
-
-            ### Artifacts
-            - `boot.img`: Diagnostic Boot Header v0 image (`androidboot.hardware=qcom`).
-            - `AnyKernel3.zip`: Slot-B-pinned (`boot_b`) AnyKernel3 flashable `Image.gz-dtb` zip (Slot A untouched).
-            - `pl2-6.18-kernel-staging.tar.gz`: Bundle for `pl2_618_manifest/scripts/stage-kernel.sh` (`Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules/*.ko`, `modules.load`).
-            - `Image.gz-dtb`, `sdm630-nokia-pl2.dtb`, `modules.load`.
+            ### Notes
+            - `AnyKernel3.zip` swaps `Image.gz-dtb` on inactive **Slot B (`boot_b`)** only, keeping the existing `boot_b` ramdisk and Slot A untouched.
           files: |
-            artifacts/boot.img
             artifacts/AnyKernel3.zip
-            artifacts/Image.gz-dtb
-            artifacts/sdm630-nokia-pl2.dtb
-            artifacts/modules.load
-            artifacts/pl2-6.18-kernel-staging.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
