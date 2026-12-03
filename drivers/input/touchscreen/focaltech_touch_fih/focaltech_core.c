@@ -1697,6 +1697,23 @@ static struct i2c_driver fts_ts_driver =
     .id_table = fts_ts_id,
 };
 
+static int fts_get_lcm_id(void)
+{
+	struct device_node *np;
+	int gpio;
+
+	np = of_find_compatible_node(NULL, NULL, "focaltech,fts");
+	if (!np)
+		return -ENODEV;
+
+	gpio = of_get_named_gpio(np, "fih,lcm-id-gpios", 0);
+	of_node_put(np);
+	if (!gpio_is_valid(gpio))
+		return -ENODEV;
+
+	return gpio_get_value(gpio);
+}
+
 /*****************************************************************************
 *  Name: fts_ts_init
 *  Brief:
@@ -1709,8 +1726,8 @@ static int __init fts_ts_init(void)
     int ret = 0;
 	if (strstr(saved_command_line, "androidboot.device=TAS") == NULL) {
 		if (strstr(saved_command_line, "androidboot.device=PL2") != NULL)
-	    { 
-	        if (gpio_get_value(12) == 1)
+	    {
+	        if (fts_get_lcm_id() == 1)
 	        {
 	                FTS_INFO("[snow] lcm is hlt exit fts init ");
 	                return 0;

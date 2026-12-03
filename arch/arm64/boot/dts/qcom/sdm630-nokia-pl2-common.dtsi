@@ -396,6 +396,7 @@
 		focaltech,max-touch-number = <10>;
 		focaltech,display-coords = <0 0 1080 1920>;
 		focaltech,device-model = "PL2";
+		fih,lcm-id-gpios = <&tlmm 12 0>;
 	};
 
 	goodix_ts@14 {

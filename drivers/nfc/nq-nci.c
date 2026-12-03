@@ -4,6 +4,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/reboot.h>
@@ -2246,6 +2247,12 @@ static int nfcc_reboot(struct notifier_block *notifier, unsigned long val,
  */
 static int __init nqx_dev_init(void)
 {
+	if (strstr(saved_command_line, "androidboot.nfc=sec") != NULL) {
+		pr_info("%s: androidboot.nfc=sec detected, skipping nq-nci\n",
+			__func__);
+		return 0;
+	}
+
 	return i2c_add_driver(&nqx);
 }
 module_init(nqx_dev_init);
