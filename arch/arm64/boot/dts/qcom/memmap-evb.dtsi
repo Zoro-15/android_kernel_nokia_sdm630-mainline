@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * FIH PL2 / SDM630 reserved-memory map for Linux 6.18.
+ */
+
+/delete-node/ &qseecom_mem;
+/delete-node/ &zap_shader_region;
+
+/ {
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		dfps_data_mem@9f7ff000 {
+			reg = <0x00 0x9f7ff000 0x00 0x1000>;
+			label = "dfps_data_mem";
+		};
+
+		fih_nv: fih_nv@AC000000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x00 0xac000000 0x00 0x800000>;
+		};
+
+		fih_mem: fih_mem@AC800000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x00 0xac800000 0x00 0x300000>;
+		};
+
+		pstore_region: pstore_region@ACB00000 {
+			reg = <0x00 0xacb00000 0x00 0x200000>;
+			compatible = "ramoops";
+			record-size = <4096>;
+			console-size = <262144>;
+			ftrace-size = <4096>;
+			pmsg-size = <4096>;
+			ecc-size = <0>;
+			status = "okay";
+		};
+
+		cont_splash_mem: splash_region@9d400000 {
+			reg = <0x00 0x9d400000 0x00 0x2300000>;
+			label = "cont_splash_mem";
+			no-map;
+		};
+
+		secure_region: secure_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
+			reusable;
+			alignment = <0x00 0x400000>;
+			size = <0x00 0x5c00000>;
+		};
+
+		qseecom_mem: qseecom_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
+			reusable;
+			alignment = <0x00 0x400000>;
+			size = <0x00 0x1400000>;
+		};
+
+		qseecom_ta_mem: qseecom_ta_region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
+			reusable;
+			alignment = <0x00 0x400000>;
+			size = <0x00 0x1000000>;
+		};
+
+		/* subsys-pil-tz soc:qcom,kgsl-hyp: a508_zap:
+		 * loading from 0x00000000fd200000 to 0x00000000fd202000
+		 */
+		zap_shader_region: gpu@fd200000 {
+			compatible = "shared-dma-pool";
+			reg = <0x0 0xfd200000 0x0 0x2000>;
+			no-map;
+			status = "okay";
+		};
+	};
+};

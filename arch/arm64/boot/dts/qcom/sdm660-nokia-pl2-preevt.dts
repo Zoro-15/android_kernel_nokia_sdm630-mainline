@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 2022, Alexander Richards
+ */
+
+/dts-v1/;
+
+#include "sdm660.dtsi"
+#include "sdm630-nokia-pl2-common.dtsi"
+
+/ {
+	model = "HMD Global Nokia 6.1 (SDM660 preEVT)";
+	compatible = "nokia,6.1", "qcom,sdm660";
+
+	qcom,msm-id = <0x13d 0x00>;
+	fih,hw-id = <3 0 0>;
+};

@@ -29,14 +29,19 @@ $(obj)/Image.gz: $(obj)/Image FORCE
 	$(call if_changed,gzip)
 
 $(obj)/Image.gz-dtb: $(obj)/Image.gz FORCE
-	@DTB=$$(find $(obj)/dts -name "*sdm630-nokia-pl2*.dtb" 2>/dev/null | head -n 1); \
-	if [ -n "$$DTB" ] && [ -f "$$DTB" ]; then \
-		cat $(obj)/Image.gz "$$DTB" > $@; \
-		echo "  CAT     $@"; \
-	else \
-		echo "ERROR: Could not find sdm630-nokia-pl2.dtb under $(obj)/dts" >&2; \
-		exit 1; \
-	fi
+	@DTBS="$(obj)/dts/qcom/sdm630-nokia-pl2.dtb \
+	       $(obj)/dts/qcom/sdm630-nokia-pl2-preevt.dtb \
+	       $(obj)/dts/qcom/sdm630-nokia-pl2-evt1.5.dtb \
+	       $(obj)/dts/qcom/sdm630-nokia-pl2-evt1.5-cd.dtb \
+	       $(obj)/dts/qcom/sdm660-nokia-pl2-preevt.dtb"; \
+	for dtb in $$DTBS; do \
+		if [ ! -f "$$dtb" ]; then \
+			echo "ERROR: Could not find $$dtb" >&2; \
+			exit 1; \
+		fi; \
+	done; \
+	cat $(obj)/Image.gz $$DTBS > $@; \
+	echo "  CAT     $@"
 
 $(obj)/Image.lz4: $(obj)/Image FORCE
 	$(call if_changed,lz4)
