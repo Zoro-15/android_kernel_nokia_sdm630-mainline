@@ -28,6 +28,7 @@
 #define SDSP_DOMAIN_ID (2)
 #define CDSP_DOMAIN_ID (3)
 #define GDSP_DOMAIN_ID (4)
+#define FASTRPC_DEV_MAX		5 /* adsp, mdsp, sdsp, cdsp, gdsp */
 #define FASTRPC_MAX_SESSIONS	14
 #define FASTRPC_MAX_VMIDS	16
 #define FASTRPC_ALIGN		128
@@ -102,6 +103,14 @@
 #define SENSORS_PD	(2)
 
 #define miscdev_to_fdevice(d) container_of(d, struct fastrpc_device, miscdev)
+
+static const char *const devnames[FASTRPC_DEV_MAX] = {
+	"adsprpc-smd",	/* adsp -- must match CAF DEVICE_NAME */
+	"fastrpc-mdsp",
+	"fastrpc-sdsp",
+	"fastrpc-cdsp",
+	"fastrpc-cdsp1",
+};
 
 struct fastrpc_phy_page {
 	dma_addr_t addr;	/* dma address */
@@ -1313,10 +1322,9 @@ static bool is_session_rejected(struct fastrpc_user *fl, bool unsigned_pd_reques
 	return false;
 }
 
-static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
-					      char __user *argp)
+static int fastrpc_init_create_static_process_impl(struct fastrpc_user *fl,
+						   struct fastrpc_init_create_static init)
 {
-	struct fastrpc_init_create_static init;
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_channel_ctx *cctx = fl->cctx;
@@ -1341,11 +1349,6 @@ static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_STATIC_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.namelen > INIT_FILE_NAMELEN_MAX) {
 		err = -EINVAL;
@@ -1419,10 +1422,20 @@ err:
 	return err;
 }
 
-static int fastrpc_init_create_process(struct fastrpc_user *fl,
-					char __user *argp)
+static int fastrpc_init_create_static_process(struct fastrpc_user *fl,
+					      char __user *argp)
 {
-	struct fastrpc_init_create init;
+	struct fastrpc_init_create_static init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_static_process_impl(fl, init);
+}
+
+static int fastrpc_init_create_process_impl(struct fastrpc_user *fl,
+					    struct fastrpc_init_create init)
+{
 	struct fastrpc_invoke_args *args;
 	struct fastrpc_phy_page pages[1];
 	struct fastrpc_map *map = NULL;
@@ -1443,11 +1456,6 @@ static int fastrpc_init_create_process(struct fastrpc_user *fl,
 	args = kcalloc(FASTRPC_CREATE_PROCESS_NARGS, sizeof(*args), GFP_KERNEL);
 	if (!args)
 		return -ENOMEM;
-
-	if (copy_from_user(&init, argp, sizeof(init))) {
-		err = -EFAULT;
-		goto err;
-	}
 
 	if (init.attrs & FASTRPC_MODE_UNSIGNED_MODULE)
 		unsigned_module = true;
@@ -1533,6 +1541,17 @@ err:
 	kfree(args);
 
 	return err;
+}
+
+static int fastrpc_init_create_process(struct fastrpc_user *fl,
+					char __user *argp)
+{
+	struct fastrpc_init_create init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	return fastrpc_init_create_process_impl(fl, init);
 }
 
 static struct fastrpc_session_ctx *fastrpc_session_alloc(
@@ -1802,6 +1821,37 @@ done:
 	return 0;
 }
 
+static int fastrpc_get_dsp_info_impl(struct fastrpc_user *fl,
+				     struct fastrpc_ioctl_capability *cap)
+{
+	int err = 0;
+
+	cap->capability = 0;
+
+	if (cap->domain >= FASTRPC_DEV_MAX) {
+		dev_err(&fl->cctx->rpdev->dev, "Error: Invalid domain id:%d, err:%d\n",
+			cap->domain, err);
+		return -ECHRNG;
+	}
+
+	if (cap->domain == MDSP_DOMAIN_ID) {
+		dev_err(&fl->cctx->rpdev->dev, "Error: modem not supported %d\n", err);
+		return -ECHRNG;
+	}
+
+	if (cap->attribute_id >= FASTRPC_MAX_DSP_ATTRIBUTES) {
+		dev_err(&fl->cctx->rpdev->dev, "Error: invalid attribute: %d, err: %d\n",
+			cap->attribute_id, err);
+		return -EOVERFLOW;
+	}
+
+	err = fastrpc_get_info_from_kernel(cap, fl);
+	if (err)
+		return err;
+
+	return 0;
+}
+
 static int fastrpc_get_dsp_info(struct fastrpc_user *fl, char __user *argp)
 {
 	struct fastrpc_ioctl_capability cap = {0};
@@ -1810,15 +1860,7 @@ static int fastrpc_get_dsp_info(struct fastrpc_user *fl, char __user *argp)
 	if (copy_from_user(&cap, argp, sizeof(cap)))
 		return  -EFAULT;
 
-	cap.capability = 0;
-
-	if (cap.attribute_id >= FASTRPC_MAX_DSP_ATTRIBUTES) {
-		dev_err(&fl->cctx->rpdev->dev, "Error: invalid attribute: %d, err: %d\n",
-			cap.attribute_id, err);
-		return -EOVERFLOW;
-	}
-
-	err = fastrpc_get_info_from_kernel(&cap, fl);
+	err = fastrpc_get_dsp_info_impl(fl, &cap);
 	if (err)
 		return err;
 
@@ -1856,15 +1898,12 @@ static int fastrpc_req_munmap_impl(struct fastrpc_user *fl, struct fastrpc_buf *
 	return err;
 }
 
-static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap_req(struct fastrpc_user *fl,
+				  struct fastrpc_req_munmap req)
 {
 	struct fastrpc_buf *buf = NULL, *iter, *b;
-	struct fastrpc_req_munmap req;
 	struct device *dev = fl->sctx->dev;
 	int err;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
 
 	spin_lock(&fl->lock);
 	list_for_each_entry_safe(iter, b, &fl->mmaps, node) {
@@ -1892,33 +1931,40 @@ static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
 	return err;
 }
 
-static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+static int fastrpc_req_munmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_munmap req;
+
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	return fastrpc_req_munmap_req(fl, req);
+}
+
+static int fastrpc_req_mmap_req(struct fastrpc_user *fl,
+				struct fastrpc_req_mmap *req)
 {
 	struct fastrpc_invoke_args args[3] = { [0 ... 2] = { 0 } };
 	struct fastrpc_buf *buf = NULL;
 	struct fastrpc_mmap_req_msg req_msg;
 	struct fastrpc_mmap_rsp_msg rsp_msg;
 	struct fastrpc_phy_page pages;
-	struct fastrpc_req_mmap req;
 	struct device *dev = fl->sctx->dev;
 	int err;
 	u32 sc;
 
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
-
-	if (req.flags != ADSP_MMAP_ADD_PAGES) {
-		dev_err(dev, "flag not supported 0x%x\n", req.flags);
+	if (req->flags != ADSP_MMAP_ADD_PAGES) {
+		dev_err(dev, "flag not supported 0x%x\n", req->flags);
 
 		return -EINVAL;
 	}
 
-	if (req.vaddrin) {
+	if (req->vaddrin) {
 		dev_err(dev, "adding user allocated pages is not supported\n");
 		return -EINVAL;
 	}
 
-	err = fastrpc_buf_alloc(fl, dev, req.size, &buf);
+	err = fastrpc_buf_alloc(fl, dev, req->size, &buf);
 
 	if (err) {
 		dev_err(dev, "failed to allocate buffer\n");
@@ -1926,8 +1972,8 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	}
 
 	req_msg.client_id = fl->client_id;
-	req_msg.flags = req.flags;
-	req_msg.vaddr = req.vaddrin;
+	req_msg.flags = req->flags;
+	req_msg.vaddr = req->vaddrin;
 	req_msg.num = sizeof(pages);
 
 	args[0].ptr = (u64) (uintptr_t) &req_msg;
@@ -1955,26 +2001,39 @@ static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
 	buf->raddr = (uintptr_t) rsp_msg.vaddr;
 
 	/* let the client know the address to use */
-	req.vaddrout = rsp_msg.vaddr;
+	req->vaddrout = rsp_msg.vaddr;
 
 	spin_lock(&fl->lock);
 	list_add_tail(&buf->node, &fl->mmaps);
 	spin_unlock(&fl->lock);
 
-	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
-		err = -EFAULT;
-		goto err_assign;
-	}
-
 	dev_dbg(dev, "mmap\t\tpt 0x%09lx OK [len 0x%08llx]\n",
 		buf->raddr, buf->size);
 
 	return 0;
+}
 
-err_assign:
-	fastrpc_req_munmap_impl(fl, buf);
+static int fastrpc_req_mmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_req_mmap req;
+	int err;
 
-	return err;
+	if (copy_from_user(&req, argp, sizeof(req)))
+		return -EFAULT;
+
+	err = fastrpc_req_mmap_req(fl, &req);
+	if (err)
+		return err;
+
+	if (copy_to_user((void __user *)argp, &req, sizeof(req))) {
+		fastrpc_req_munmap_req(fl, (struct fastrpc_req_munmap) {
+			.vaddrout = req.vaddrout,
+			.size = req.size,
+		});
+		return -EFAULT;
+	}
+
+	return 0;
 }
 
 static int fastrpc_req_mem_unmap_impl(struct fastrpc_user *fl, struct fastrpc_mem_unmap *req)
@@ -2108,12 +2167,486 @@ err_invoke:
 	return err;
 }
 
+static int fastrpc_control(struct fastrpc_user *fl, char __user *argp)
+{
+	struct fastrpc_ioctl_control cp;
+	int err = 0;
+
+	if (copy_from_user(&cp, argp, sizeof(cp)))
+		return -EFAULT;
+
+	switch (cp.req) {
+	case FASTRPC_CONTROL_KALLOC:
+		cp.kalloc.kalloc_support = 1;
+		if (copy_to_user(argp, &cp, sizeof(cp)))
+			return -EFAULT;
+		break;
+	case FASTRPC_CONTROL_DSPPROCESS_CLEAN:
+		(void)fastrpc_release_current_dsp_process(fl);
+		break;
+	case FASTRPC_CONTROL_LATENCY:
+	case FASTRPC_CONTROL_SMMU:
+	case FASTRPC_CONTROL_WAKELOCK:
+	case FASTRPC_CONTROL_PM:
+		err = -EOPNOTSUPP;
+		break;
+	default:
+		err = -EINVAL;
+		break;
+	}
+
+	return err;
+}
+
+/* CAF (adsprpc) ABI compatibility */
+struct caf_remote_arg {
+	__u64 pv;
+	__u64 len;
+};
+
+struct caf_ioctl_invoke {
+	__u32 handle;
+	__u32 sc;
+	__u64 pra;
+};
+
+struct caf_ioctl_mmap {
+	__s32 fd;
+	__u32 flags;
+	__u64 vaddrin;
+	__u64 size;
+	__u64 vaddrout;
+};
+
+struct caf_ioctl_munmap {
+	__u64 vaddrout;
+	__u64 size;
+};
+
+struct caf_ioctl_init {
+	__u32 flags;
+	__u64 file;
+	__u32 filelen;
+	__s32 filefd;
+	__u64 mem;
+	__u32 memlen;
+	__s32 memfd;
+};
+
+struct caf_ioctl_init_attrs {
+	struct caf_ioctl_init init;
+	__s32 attrs;
+	__u32 siglen;
+};
+
+struct caf_ioctl_invoke_fd {
+	struct caf_ioctl_invoke inv;
+	__u64 fds;
+};
+
+struct caf_ioctl_invoke_attrs {
+	struct caf_ioctl_invoke inv;
+	__u64 fds;
+	__u64 attrs;
+};
+
+struct caf_ioctl_invoke_crc {
+	struct caf_ioctl_invoke inv;
+	__u64 fds;
+	__u64 attrs;
+	__u64 crc;
+};
+
+struct caf_ioctl_perf {
+	__u64 data;
+	__u32 numkeys;
+	__u64 keys;
+};
+
+struct caf_ioctl_munmap_fd {
+	__s32 fd;
+	__u32 flags;
+	__u64 va;
+	__s64 len;
+};
+
+#define CAF_MAX_DSP_ATTRIBUTES 7
+
+struct caf_ioctl_dsp_capabilities {
+	__u32 domain;
+	__u32 dsp_attributes[CAF_MAX_DSP_ATTRIBUTES];
+};
+
+struct caf_ioctl_capability {
+	__u32 domain;
+	__u32 attribute_id;
+	__u32 capability;
+};
+
+struct caf_ioctl_unknown_18 { __u8 payload[24]; };
+struct caf_ioctl_unknown_19 { __u8 payload[64]; };
+struct caf_ioctl_unknown_20 { __u8 payload[48]; };
+struct caf_ioctl_unknown_21 { __u8 payload[56]; };
+
+#define CAF_IOCTL_INVOKE	_IOWR('R', 1, struct caf_ioctl_invoke)
+#define CAF_IOCTL_MMAP		_IOWR('R', 2, struct caf_ioctl_mmap)
+#define CAF_IOCTL_MUNMAP	_IOWR('R', 3, struct caf_ioctl_munmap)
+#define CAF_IOCTL_INVOKE_FD	_IOWR('R', 4, struct caf_ioctl_invoke_fd)
+#define CAF_IOCTL_SETMODE	_IOWR('R', 5, __u32)
+#define CAF_IOCTL_INIT		_IOWR('R', 6, struct caf_ioctl_init)
+#define CAF_IOCTL_INVOKE_ATTRS	_IOWR('R', 7, struct caf_ioctl_invoke_attrs)
+#define CAF_IOCTL_GETINFO	_IOWR('R', 8, __u32)
+#define CAF_IOCTL_GETPERF	_IOWR('R', 9, struct caf_ioctl_perf)
+#define CAF_IOCTL_INIT_ATTRS	_IOWR('R', 10, struct caf_ioctl_init_attrs)
+#define CAF_IOCTL_INVOKE_CRC	_IOWR('R', 11, struct caf_ioctl_invoke_crc)
+#define CAF_IOCTL_MUNMAP_FD	_IOWR('R', 13, struct caf_ioctl_munmap_fd)
+#define CAF_IOCTL_MMAP_64	_IOWR('R', 14, struct caf_ioctl_mmap)
+#define CAF_IOCTL_MUNMAP_64	_IOWR('R', 15, struct caf_ioctl_munmap)
+#define CAF_IOCTL_GET_DSP_CAPABILITIES \
+	_IOWR('R', 16, struct caf_ioctl_dsp_capabilities)
+#define CAF_IOCTL_GET_DSP_INFO	_IOWR('R', 17, struct caf_ioctl_capability)
+#define CAF_IOCTL_UNKNOWN_18	_IOWR('R', 18, struct caf_ioctl_unknown_18)
+#define CAF_IOCTL_UNKNOWN_19	_IOWR('R', 19, struct caf_ioctl_unknown_19)
+#define CAF_IOCTL_UNKNOWN_20	_IOWR('R', 20, struct caf_ioctl_unknown_20)
+#define CAF_IOCTL_UNKNOWN_21	_IOWR('R', 21, struct caf_ioctl_unknown_21)
+
+static_assert(CAF_IOCTL_INVOKE == 0xc0105201, "CAF INVOKE ABI mismatch");
+static_assert(CAF_IOCTL_MMAP == 0xc0205202, "CAF MMAP ABI mismatch");
+static_assert(CAF_IOCTL_MUNMAP == 0xc0105203, "CAF MUNMAP ABI mismatch");
+static_assert(CAF_IOCTL_INVOKE_FD == 0xc0185204, "CAF INVOKE_FD ABI mismatch");
+static_assert(CAF_IOCTL_SETMODE == 0xc0045205, "CAF SETMODE ABI mismatch");
+static_assert(CAF_IOCTL_INIT == 0xc0285206, "CAF INIT ABI mismatch");
+static_assert(CAF_IOCTL_INVOKE_ATTRS == 0xc0205207,
+	      "CAF INVOKE_ATTRS ABI mismatch");
+static_assert(CAF_IOCTL_GETINFO == 0xc0045208, "CAF GETINFO ABI mismatch");
+static_assert(CAF_IOCTL_GETPERF == 0xc0185209, "CAF GETPERF ABI mismatch");
+static_assert(CAF_IOCTL_INIT_ATTRS == 0xc030520a,
+	      "CAF INIT_ATTRS ABI mismatch");
+static_assert(CAF_IOCTL_INVOKE_CRC == 0xc028520b,
+	      "CAF INVOKE_CRC ABI mismatch");
+static_assert(CAF_IOCTL_MUNMAP_FD == 0xc018520d,
+	      "CAF MUNMAP_FD ABI mismatch");
+static_assert(CAF_IOCTL_GET_DSP_CAPABILITIES == 0xc0205210,
+	      "CAF GET_DSP_CAPABILITIES ABI mismatch");
+static_assert(CAF_IOCTL_GET_DSP_INFO == 0xc00c5211,
+	      "CAF GET_DSP_INFO ABI mismatch");
+static_assert(CAF_IOCTL_UNKNOWN_18 == 0xc0185212, "CAF ioctl 18 ABI mismatch");
+static_assert(CAF_IOCTL_UNKNOWN_19 == 0xc0405213, "CAF ioctl 19 ABI mismatch");
+static_assert(CAF_IOCTL_UNKNOWN_20 == 0xc0305214, "CAF ioctl 20 ABI mismatch");
+static_assert(CAF_IOCTL_UNKNOWN_21 == 0xc0385215, "CAF ioctl 21 ABI mismatch");
+
+#define CAF_ATTR_PERF_CAPABILITY	256
+#define CAF_ATTR_KERNEL_ERROR_CODE_V1	257
+#define CAF_ATTR_USERSPACE_ALLOCATION	258
+#define CAF_ATTR_DSPSIGNAL		259
+
+#define CAF_INIT_ATTACH		0
+#define CAF_INIT_CREATE		1
+#define CAF_INIT_CREATE_STATIC	2
+#define CAF_INIT_ATTACH_SENSORS 3
+
+static int fastrpc_caf_invoke(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_invoke inv;
+	struct fastrpc_invoke_args *args = NULL;
+	u32 nscalars;
+	int err;
+
+	if (copy_from_user(&inv, argp, sizeof(inv)))
+		return -EFAULT;
+
+	nscalars = REMOTE_SCALARS_LENGTH(inv.sc);
+	if (nscalars) {
+		struct caf_remote_arg *cargs;
+		u32 i;
+
+		cargs = kcalloc(nscalars, sizeof(*cargs), GFP_KERNEL);
+		if (!cargs)
+			return -ENOMEM;
+
+		args = kcalloc(nscalars, sizeof(*args), GFP_KERNEL);
+		if (!args) {
+			kfree(cargs);
+			return -ENOMEM;
+		}
+
+		if (copy_from_user(cargs, u64_to_user_ptr(inv.pra),
+				   nscalars * sizeof(*cargs))) {
+			kfree(cargs);
+			err = -EFAULT;
+			goto out;
+		}
+
+		for (i = 0; i < nscalars; i++) {
+			args[i].ptr = cargs[i].pv;
+			args[i].length = cargs[i].len;
+			args[i].fd = -1;
+			args[i].attr = 0;
+		}
+
+		kfree(cargs);
+	}
+
+	err = fastrpc_internal_invoke(fl, false, inv.handle, inv.sc, args);
+out:
+	kfree(args);
+
+	return err;
+}
+
+static int fastrpc_caf_req_mmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_mmap caf;
+	struct fastrpc_req_mmap req;
+	int err;
+
+	if (copy_from_user(&caf, argp, sizeof(caf)))
+		return -EFAULT;
+
+	req.fd = caf.fd;
+	req.flags = caf.flags;
+	req.vaddrin = caf.vaddrin;
+	req.size = caf.size;
+	req.vaddrout = 0;
+
+	err = fastrpc_req_mmap_req(fl, &req);
+	if (err)
+		return err;
+
+	caf.vaddrout = req.vaddrout;
+	if (copy_to_user(argp, &caf, sizeof(caf))) {
+		fastrpc_req_munmap_req(fl, (struct fastrpc_req_munmap) {
+			.vaddrout = req.vaddrout,
+			.size = req.size,
+		});
+		err = -EFAULT;
+	}
+
+	return err;
+}
+
+static int fastrpc_caf_req_munmap(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_munmap caf;
+	struct fastrpc_req_munmap req;
+
+	if (copy_from_user(&caf, argp, sizeof(caf)))
+		return -EFAULT;
+
+	req.vaddrout = caf.vaddrout;
+	req.size = caf.size;
+
+	return fastrpc_req_munmap_req(fl, req);
+}
+
+static int fastrpc_caf_init(struct fastrpc_user *fl, char __user *argp,
+			    u32 attrs, u32 siglen)
+{
+	struct caf_ioctl_init init;
+
+	if (copy_from_user(&init, argp, sizeof(init)))
+		return -EFAULT;
+
+	switch (init.flags) {
+	case CAF_INIT_ATTACH:
+		return fastrpc_init_attach(fl, ROOT_PD);
+	case CAF_INIT_ATTACH_SENSORS:
+		return fastrpc_init_attach(fl, SENSORS_PD);
+	case CAF_INIT_CREATE: {
+		struct fastrpc_init_create create = {
+			.filelen = init.filelen,
+			.filefd = init.filefd,
+			.attrs = attrs,
+			.siglen = siglen,
+			.file = init.file,
+		};
+
+		return fastrpc_init_create_process_impl(fl, create);
+	}
+	case CAF_INIT_CREATE_STATIC: {
+		struct fastrpc_init_create_static create = {
+			.namelen = init.filelen,
+			.memlen = init.memlen,
+			.name = init.file,
+		};
+
+		return fastrpc_init_create_static_process_impl(fl, create);
+	}
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int fastrpc_caf_init_attrs(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_init_attrs init_attrs;
+
+	if (copy_from_user(&init_attrs, argp, sizeof(init_attrs)))
+		return -EFAULT;
+
+	return fastrpc_caf_init(fl, (char __user *)&init_attrs.init,
+				init_attrs.attrs, init_attrs.siglen);
+}
+
+static int fastrpc_caf_getinfo(struct fastrpc_user *fl, char __user *argp)
+{
+	uint32_t info;
+	int pd;
+	int err;
+
+	if (copy_from_user(&info, argp, sizeof(info)))
+		return -EFAULT;
+
+	switch (info) {
+	case 0:
+		pd = ROOT_PD;
+		break;
+	case 2:
+		pd = SENSORS_PD;
+		break;
+	default:
+		return -ENOTCONN;
+	}
+
+	if (fl->pd != pd)
+		err = fastrpc_init_attach(fl, pd);
+	else
+		err = 0;
+	if (err)
+		return err;
+
+	info = 1;
+	if (copy_to_user(argp, &info, sizeof(info)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int fastrpc_caf_get_dsp_info(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_dsp_capabilities caf;
+	struct fastrpc_ioctl_capability cap;
+	int err;
+
+	if (copy_from_user(&caf, argp, sizeof(caf)))
+		return -EFAULT;
+
+	memset(&cap, 0, sizeof(cap));
+	cap.domain = caf.domain;
+	cap.attribute_id = caf.dsp_attributes[0];
+
+	err = fastrpc_get_dsp_info_impl(fl, &cap);
+	if (err)
+		return err;
+
+	caf.dsp_attributes[0] = cap.capability;
+	if (copy_to_user(argp, &caf, sizeof(caf)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int fastrpc_caf_get_dsp_capability(struct fastrpc_user *fl, char __user *argp)
+{
+	struct caf_ioctl_capability caf;
+	struct fastrpc_ioctl_capability cap;
+	int err;
+
+	if (copy_from_user(&caf, argp, sizeof(caf)))
+		return -EFAULT;
+
+	switch (caf.attribute_id) {
+	case CAF_ATTR_PERF_CAPABILITY:
+		caf.capability = 0;
+		break;
+	case CAF_ATTR_KERNEL_ERROR_CODE_V1:
+	case CAF_ATTR_USERSPACE_ALLOCATION:
+		caf.capability = 1;
+		break;
+	case CAF_ATTR_DSPSIGNAL:
+		caf.capability = 0;
+		break;
+	default:
+		if (caf.attribute_id >= FASTRPC_MAX_DSP_ATTRIBUTES)
+			return -EOVERFLOW;
+		memset(&cap, 0, sizeof(cap));
+		cap.domain = caf.domain;
+		cap.attribute_id = caf.attribute_id;
+		err = fastrpc_get_dsp_info_impl(fl, &cap);
+		if (err)
+			return err;
+		caf.capability = cap.capability;
+		break;
+	}
+
+	if (copy_to_user(argp, &caf, sizeof(caf)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int fastrpc_caf_ioctl(struct fastrpc_user *fl, unsigned int cmd,
+			     char __user *argp, bool *matched)
+{
+	struct device *dev = &fl->cctx->rpdev->dev;
+
+	switch (cmd) {
+	case CAF_IOCTL_INVOKE:
+		*matched = true;
+		return fastrpc_caf_invoke(fl, argp);
+	case CAF_IOCTL_MMAP:
+	case CAF_IOCTL_MMAP_64:
+		*matched = true;
+		return fastrpc_caf_req_mmap(fl, argp);
+	case CAF_IOCTL_MUNMAP:
+	case CAF_IOCTL_MUNMAP_64:
+		*matched = true;
+		return fastrpc_caf_req_munmap(fl, argp);
+	case CAF_IOCTL_INIT:
+		*matched = true;
+		return fastrpc_caf_init(fl, argp, 0, 0);
+	case CAF_IOCTL_INIT_ATTRS:
+		*matched = true;
+		return fastrpc_caf_init_attrs(fl, argp);
+	case CAF_IOCTL_GET_DSP_CAPABILITIES:
+		*matched = true;
+		return fastrpc_caf_get_dsp_info(fl, argp);
+	case CAF_IOCTL_GET_DSP_INFO:
+		*matched = true;
+		return fastrpc_caf_get_dsp_capability(fl, argp);
+	case CAF_IOCTL_GETINFO:
+		*matched = true;
+		return fastrpc_caf_getinfo(fl, argp);
+	case CAF_IOCTL_INVOKE_FD:
+	case CAF_IOCTL_SETMODE:
+	case CAF_IOCTL_INVOKE_ATTRS:
+	case CAF_IOCTL_GETPERF:
+	case CAF_IOCTL_INVOKE_CRC:
+	case CAF_IOCTL_MUNMAP_FD:
+	case CAF_IOCTL_UNKNOWN_18:
+	case CAF_IOCTL_UNKNOWN_19:
+	case CAF_IOCTL_UNKNOWN_20:
+	case CAF_IOCTL_UNKNOWN_21:
+		*matched = true;
+		dev_err_ratelimited(dev, "CAF ioctl %u is not implemented\n",
+				    _IOC_NR(cmd));
+		return -EOPNOTSUPP;
+	default:
+		return 0;
+	}
+}
+
 static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
 				 unsigned long arg)
 {
 	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
 	char __user *argp = (char __user *)arg;
+	bool caf_matched = false;
 	int err;
+
+	err = fastrpc_caf_ioctl(fl, cmd, argp, &caf_matched);
+	if (caf_matched)
+		return err;
 
 	switch (cmd) {
 	case FASTRPC_IOCTL_INVOKE:
@@ -2145,6 +2678,9 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int cmd,
 		break;
 	case FASTRPC_IOCTL_MEM_UNMAP:
 		err = fastrpc_req_mem_unmap(fl, argp);
+		break;
+	case FASTRPC_IOCTL_CONTROL:
+		err = fastrpc_control(fl, argp);
 		break;
 	case FASTRPC_IOCTL_GET_DSP_INFO:
 		err = fastrpc_get_dsp_info(fl, argp);
@@ -2260,7 +2796,7 @@ static int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ct
 	fdev->cctx = cctx;
 	fdev->miscdev.minor = MISC_DYNAMIC_MINOR;
 	fdev->miscdev.fops = &fastrpc_fops;
-	fdev->miscdev.name = devm_kasprintf(dev, GFP_KERNEL, "fastrpc-%s%s",
+	fdev->miscdev.name = devm_kasprintf(dev, GFP_KERNEL, "%s%s",
 					    domain, is_secured ? "-secure" : "");
 	if (!fdev->miscdev.name)
 		return -ENOMEM;
@@ -2388,7 +2924,7 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	case SDSP_DOMAIN_ID:
 		/* Unsigned PD offloading is only supported on CDSP and GDSP */
 		data->unsigned_support = false;
-		err = fastrpc_device_register(rdev, data, secure_dsp, domain);
+		err = fastrpc_device_register(rdev, data, secure_dsp, devnames[domain_id]);
 		if (err)
 			goto err_free_data;
 		break;
@@ -2396,11 +2932,11 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 	case GDSP_DOMAIN_ID:
 		data->unsigned_support = true;
 		/* Create both device nodes so that we can allow both Signed and Unsigned PD */
-		err = fastrpc_device_register(rdev, data, true, domain);
+		err = fastrpc_device_register(rdev, data, true, devnames[domain_id]);
 		if (err)
 			goto err_free_data;
 
-		err = fastrpc_device_register(rdev, data, false, domain);
+		err = fastrpc_device_register(rdev, data, false, devnames[domain_id]);
 		if (err)
 			goto err_deregister_fdev;
 		break;
