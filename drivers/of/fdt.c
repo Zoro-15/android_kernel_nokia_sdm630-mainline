@@ -1167,9 +1167,11 @@ int __init early_init_dt_scan_chosen(char *cmdline)
 handle_cmdline:
 #ifdef CONFIG_CMDLINE_DROP_DANGEROUS_ANDROID_OPTIONS
 	/* Quick hack - replace first character with '_' */
+#ifndef CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT
 	cmdline2 = strstr((const char *)cmdline, "skip_initramfs");
 	if (cmdline2)
 		*cmdline2 = '_';
+#endif
 	cmdline2 = strstr((const char *)cmdline, "root=");
 	if (cmdline2)
 		*cmdline2 = '_';
