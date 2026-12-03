@@ -66,6 +66,7 @@ static const struct msm_bus_icc_map {
 } icc_map[] = {
 	{ MSM_BUS_MASTER_GRAPHICS_3D,	MSM_BUS_SLAVE_EBI_CH0,	"gpu-ddr" },
 	{ MSM_BUS_MASTER_MDP_PORT0,	MSM_BUS_SLAVE_EBI_CH0,	"mdp-ddr" },
+	{ MSM_BUS_MASTER_MDP_PORT1,	MSM_BUS_SLAVE_EBI_CH0,	"mdp1-ddr" },
 	{ MSM_BUS_MASTER_AMPSS_M0,	MSM_BUS_SLAVE_EBI_CH0,	"apps-ddr" },
 	{ MSM_BUS_MASTER_AMPSS_M0,	MSM_BUS_SLAVE_DISPLAY_CFG, "display-cfg" },
 };
