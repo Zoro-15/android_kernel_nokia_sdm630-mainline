@@ -1424,4 +1424,7 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
 
+source "drivers/input/touchscreen/focaltech_touch_fih/Kconfig"
+source "drivers/input/touchscreen/gt1x/Kconfig"
+
 endif

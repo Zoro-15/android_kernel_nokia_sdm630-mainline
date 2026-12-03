@@ -21,5 +21,6 @@ struct fih_touch_cb {
 
 extern struct fih_touch_cb touch_cb;
 extern int tp_probe_success;
+extern int gdouble_tap_enable;
 
 #endif /* __FIH_TOUCH_H */

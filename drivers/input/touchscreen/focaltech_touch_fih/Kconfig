@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Focaltech Touchscreen driver configuration
+#
+
+config TOUCHSCREEN_FTS_FIH
+	bool "Focaltech Touchscreen (FIH PL2)"
+	depends on I2C
+	select FIH_TOUCH
+	help
+	  Say Y here if you have Focaltech touch panel.
+	  If unsure, say N.
+
+config TOUCHSCREEN_FTS_FIH_TESTS
+	bool "Focaltech Touchscreen selftest"
+	depends on TOUCHSCREEN_FTS_FIH
+	help
+	  Say Y here if you want Focaltech touchscreen selftest support.
+
+config TOUCHSCREEN_FTS_FIH_DIRECTORY
+	string "Focaltech ts directory name"
+	default "focaltech_touch_fih"
+	depends on TOUCHSCREEN_FTS_FIH

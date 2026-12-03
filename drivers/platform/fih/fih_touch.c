@@ -22,6 +22,7 @@
 
 struct fih_touch_cb touch_cb;
 int tp_probe_success;
+int gdouble_tap_enable;
 
 static char fih_touch[32] = "unknown";
 
