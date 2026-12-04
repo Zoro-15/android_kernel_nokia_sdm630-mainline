@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build Nokia 6.1 (PL2) Mainline Kernel & Boot Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - qcom-sdm660-6.18.y
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Mainline Kernel & Assemble Boot Image
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            bc bison flex libssl-dev libelf-dev lz4 cpio python3 curl zip gcc-aarch64-linux-gnu
+
+      - name: Build Kernel (Image.gz & sdm630-nokia-pl2.dtb)
+        run: |
+          set -e -x -o pipefail
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export KCFLAGS="-Wno-error"
+
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
+
+          make -j"$(nproc --all)" O=out \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error" \
+            Image.gz qcom/sdm630-nokia-pl2.dtb 2>&1 | tee build.log
+
+      - name: Assemble Image.gz-dtb and Prepare Artifacts
+        run: |
+          mkdir -p artifacts
+
+          if [ ! -f out/arch/arm64/boot/Image.gz ]; then
+            echo "ERROR: out/arch/arm64/boot/Image.gz not found!" && exit 1
+          fi
+          if [ ! -f out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb ]; then
+            echo "ERROR: out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb not found!" && exit 1
+          fi
+
+          cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb > artifacts/Image.gz-dtb
+
+          cp out/arch/arm64/boot/Image.gz artifacts/Image.gz
+          cp out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb artifacts/sdm630-nokia-pl2.dtb
+
+          echo "Uncompressed Image size: $(stat -c%s out/arch/arm64/boot/Image) bytes"
+          echo "Image.gz-dtb size: $(stat -c%s artifacts/Image.gz-dtb) bytes"
+          ls -lh artifacts/
+
+      - name: Package AnyKernel3 Flashable Package
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          sed -i 's/device.name1=.*/device.name1=PL2/g' AnyKernel3/anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=PL2_sprout/g' AnyKernel3/anykernel.sh
+          sed -i 's/device.name3=.*/device.name3=B2N/g' AnyKernel3/anykernel.sh
+          sed -i 's/device.name4=.*/device.name4=B2N_sprout/g' AnyKernel3/anykernel.sh
+          sed -i 's/device.name5=.*/device.name5=Plate2/g' AnyKernel3/anykernel.sh
+
+          cp artifacts/Image.gz-dtb AnyKernel3/Image.gz-dtb
+          cp artifacts/sdm630-nokia-pl2.dtb AnyKernel3/dtb || true
+
+          (cd AnyKernel3 && zip -r9 ../artifacts/Nokia_PL2_Mainline-Kernel.zip . -x '.git*' README.md)
+
+      - name: Package Flashable boot.img with mkbootimg (Header v0)
+        run: |
+          curl -sL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-18.1/mkbootimg.py -o mkbootimg.py
+
+          if [ -f "prebuilts/ramdisk.cpio" ]; then
+            echo "Using prebuilt ramdisk from prebuilts/ramdisk.cpio..."
+            cp prebuilts/ramdisk.cpio ramdisk.cpio
+          elif [ -f "prebuilts/boot.img" ]; then
+            echo "Found prebuilts/boot.img, extracting ramdisk..."
+            curl -sL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-18.1/unpack_bootimg.py -o unpack_bootimg.py
+            python3 unpack_bootimg.py --boot_img prebuilts/boot.img --out unpacked_boot
+            cp unpacked_boot/ramdisk ramdisk.cpio
+          fi
+
+          if [ ! -f "ramdisk.cpio" ] || [ ! -s "ramdisk.cpio" ]; then
+            echo "ERROR: ramdisk.cpio not found or empty!" && exit 1
+          fi
+
+          CMDLINE="androidboot.hardware=qcom androidboot.boot_devices=soc/c0c4000.sdhci androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel clk_ignore_unused pd_ignore_unused cpuidle.off=1 firmware_class.path=/vendor/firmware/"
+
+          python3 mkbootimg.py \
+            --kernel artifacts/Image.gz-dtb \
+            --ramdisk ramdisk.cpio \
+            --base 0x00000000 \
+            --pagesize 4096 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x01000000 \
+            --tags_offset 0x00000100 \
+            --header_version 0 \
+            --cmdline "$CMDLINE" \
+            --os_version 10.0.0 \
+            --os_patch_level 2026-10 \
+            -o artifacts/boot.img
+
+          if [ ! -s "artifacts/boot.img" ]; then
+            echo "ERROR: Failed to produce artifacts/boot.img!" && exit 1
+          fi
+
+          echo "Generated flashable boot.img:"
+          ls -lh artifacts/boot.img
+
+      - name: Extract & Display Build Errors
+        if: failure()
+        run: |
+          mkdir -p build_logs
+          echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build.log ]; then
+            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | tail -n 50 > build_logs/errors_summary.txt || true
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+            gzip -c build.log > build_logs/build.log.gz
+          else
+            echo "No build.log found" > build_logs/errors_summary.txt
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Build Log Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs
+          path: build_logs/
+
+      - name: Upload Artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nokia-PL2-6.18-Artifacts
+          path: |
+            artifacts/boot.img
+            artifacts/Image.gz-dtb
+            artifacts/Image.gz
+            artifacts/sdm630-nokia-pl2.dtb
+            artifacts/Nokia_PL2_Mainline-Kernel.zip
+            build.log
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: success()
+        with:
+          tag_name: PL2-6.18-mainline-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Kernel & Boot Image #${{ github.run_number }}
+          body: |
+            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }}
+
+            Target: Qualcomm Snapdragon 630 (`sdm630`) - Nokia 6.1 (`PL2`).
+            Kernel: `qcom-sdm660-6.18.y` (commit `${{ github.sha }}`).
+
+            ### Artifacts Included:
+            - **`boot.img`**: Flashable Android Boot Image (Header v0, CloverOS 4.1 ramdisk).
+            - **`Image.gz-dtb`**: Kernel binary with appended `sdm630-nokia-pl2.dtb`.
+            - **`Image.gz`**: Standalone compressed ARM64 kernel binary.
+            - **`sdm630-nokia-pl2.dtb`**: Standalone compiled Device Tree Blob.
+            - **`Nokia_PL2_Mainline-Kernel.zip`**: AnyKernel3 flashable package.
+          files: |
+            artifacts/boot.img
+            artifacts/Image.gz-dtb
+            artifacts/Image.gz
+            artifacts/sdm630-nokia-pl2.dtb
+            artifacts/Nokia_PL2_Mainline-Kernel.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
