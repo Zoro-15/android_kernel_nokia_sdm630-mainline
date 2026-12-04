@@ -38,7 +38,7 @@ jobs:
 
           make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
 
-          make -j"$(nproc --all)" O=out \
+          make -k -j"$(nproc --all)" O=out \
             ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             KCFLAGS="-Wno-error" \
@@ -126,7 +126,7 @@ jobs:
           echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build.log ]; then
-            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | tail -n 50 > build_logs/errors_summary.txt || true
+            grep -iE "error:|fatal error:|recipe for target.*failed" build.log | head -n 200 > build_logs/errors_summary.txt || true
             cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
             gzip -c build.log > build_logs/build.log.gz
           else
