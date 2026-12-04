@@ -98,6 +98,8 @@ jobs:
 
           CMDLINE="androidboot.hardware=qcom androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel panic=10 clk_ignore_unused pd_ignore_unused cpuidle.off=1 firmware_class.path=/vendor/firmware/"
 
+          BOOT_IMG="artifacts/bootrun${{ github.run_number }}-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img"
+
           python3 mkbootimg.py \
             --kernel artifacts/Image.gz-dtb \
             --ramdisk ramdisk.cpio \
@@ -110,14 +112,14 @@ jobs:
             --cmdline "$CMDLINE" \
             --os_version 17.0.0 \
             --os_patch_level 2026-11 \
-            -o artifacts/boot.img
+            -o "$BOOT_IMG"
 
-          if [ ! -s "artifacts/boot.img" ]; then
-            echo "ERROR: Failed to produce artifacts/boot.img!" && exit 1
+          if [ ! -s "$BOOT_IMG" ]; then
+            echo "ERROR: Failed to produce $BOOT_IMG!" && exit 1
           fi
 
-          echo "Generated flashable boot.img:"
-          ls -lh artifacts/boot.img
+          echo "Generated flashable $BOOT_IMG:"
+          ls -lh "$BOOT_IMG"
 
       - name: Extract & Display Build Errors
         if: failure()
@@ -148,7 +150,7 @@ jobs:
         with:
           name: Nokia-PL2-6.18-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}-Artifacts
           path: |
-            artifacts/boot.img
+            artifacts/bootrun*.img
             artifacts/Image.gz-dtb
             artifacts/Image.gz
             artifacts/sdm630-nokia-pl2.dtb
@@ -170,13 +172,13 @@ jobs:
             Boot Mode: **${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}** (`${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
 
             ### Artifacts Included:
-            - **`boot.img`**: Flashable ${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
+            - **`bootrun${{ github.run_number }}-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img`**: Flashable ${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
             - **`Image.gz-dtb`**: Kernel binary with appended `sdm630-nokia-pl2.dtb`.
             - **`Image.gz`**: Standalone compressed ARM64 kernel binary.
             - **`sdm630-nokia-pl2.dtb`**: Standalone compiled Device Tree Blob.
             - **`Nokia_PL2_Mainline-Kernel.zip`**: AnyKernel3 flashable package.
           files: |
-            artifacts/boot.img
+            artifacts/bootrun*.img
             artifacts/Image.gz-dtb
             artifacts/Image.gz
             artifacts/sdm630-nokia-pl2.dtb
