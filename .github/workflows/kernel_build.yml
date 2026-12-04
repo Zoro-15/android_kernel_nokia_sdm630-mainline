@@ -147,7 +147,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Nokia-PL2-6.18-Artifacts
+          name: Nokia-PL2-6.18-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}-Artifacts
           path: |
             artifacts/boot.img
             artifacts/Image.gz-dtb
@@ -160,16 +160,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: PL2-6.18-mainline-v${{ github.run_number }}
-          name: Nokia 6.1 (PL2) 6.18 Kernel & Boot Image #${{ github.run_number }}
+          tag_name: PL2-6.18-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 [${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}] Kernel & Boot Image #${{ github.run_number }}
           body: |
-            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }}
+            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }} (${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }})
 
             Target: Qualcomm Snapdragon 630 (`sdm630`) - Nokia 6.1 (`PL2`).
-            Kernel: `qcom-sdm660-6.18.y` (commit `${{ github.sha }}`).
+            Repo: `${{ github.repository }}`
+            Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            Boot Mode: **${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}** (`${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
 
             ### Artifacts Included:
-            - **`boot.img`**: Flashable Android Boot Image (Header v0, CloverOS 4.1 ramdisk).
+            - **`boot.img`**: Flashable ${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
             - **`Image.gz-dtb`**: Kernel binary with appended `sdm630-nokia-pl2.dtb`.
             - **`Image.gz`**: Standalone compressed ARM64 kernel binary.
             - **`sdm630-nokia-pl2.dtb`**: Standalone compiled Device Tree Blob.
