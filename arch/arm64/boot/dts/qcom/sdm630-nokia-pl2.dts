@@ -10,6 +10,7 @@
 #include "pm660l.dtsi"
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 
+/delete-node/ &qseecom_mem;
 /delete-node/ &zap_shader_region;
 
 / {
@@ -146,13 +147,20 @@
 			linux,cma-default;
 		};
 
-		qseecom_region {
+		qseecom_mem: qseecom_region {
+			compatible = "shared-dma-pool";
 			size = <0x00 0x1400000>;
 			reusable;
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
 			alignment = <0x00 0x400000>;
-			phandle = <0x134>;
-			linux,phandle = <0x134>;
+		};
+
+		qseecom_ta_mem: qseecom_ta_region {
+			compatible = "shared-dma-pool";
+			size = <0x00 0x1000000>;
+			reusable;
+			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
+			alignment = <0x00 0x400000>;
 		};
 
 // [    8.747408] subsys-pil-tz soc:qcom,kgsl-hyp: a508_zap: loading from 0x00000000fd200000 to 0x00000000fd202000
@@ -161,6 +169,44 @@
 			reg = <0x0 0xfd200000 0x0 0x2000>;
 			no-map;
 		};
+	};
+
+	ion {
+		compatible = "qcom,msm-ion";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		heap@1b {
+			reg = <27>;
+			memory-region = <&qseecom_mem>;
+			qcom,ion-heap-type = "DMA";
+		};
+
+		heap@13 {
+			reg = <19>;
+			memory-region = <&qseecom_ta_mem>;
+			qcom,ion-heap-type = "DMA";
+		};
+
+		heap@19 {
+			reg = <25>;
+			qcom,ion-heap-type = "SYSTEM";
+		};
+	};
+
+	qcom_seecom: qseecom@86d00000 {
+		compatible = "qcom,qseecom";
+		reg = <0x86d00000 0x2200000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,support-fde;
+		qcom,secure_align_mask = <0xfff>;
+		qcom,retention;
+		qcom,global_pt;
 	};
 	
 	/*
