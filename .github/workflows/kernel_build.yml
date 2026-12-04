@@ -159,6 +159,7 @@ jobs:
             build.log
 
       - name: Create GitHub Release
+        id: release
         uses: softprops/action-gh-release@v2
         if: success()
         with:
@@ -186,3 +187,13 @@ jobs:
             artifacts/Nokia_PL2_Mainline-Kernel.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Release Link to Job Summary
+        if: success()
+        run: |
+          {
+            echo "### GitHub Release"
+            echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
+            echo "- **Branch / Mode:** \`${{ github.ref_name }}\` (${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }})"
+            echo "- **Boot Image:** \`bootrun${{ github.run_number }}_${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img\`"
+          } >> "$GITHUB_STEP_SUMMARY"
