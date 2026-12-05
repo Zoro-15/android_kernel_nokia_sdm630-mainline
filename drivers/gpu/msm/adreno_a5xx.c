@@ -1846,9 +1846,18 @@ static int a5xx_microcode_load(struct adreno_device *adreno_dev)
 		ptr = adreno_zap_subsystem_get(&device->pdev->dev,
 				a5xx_core->zap_name);
 
-		/* Return error if the zap shader cannot be loaded */
-		if (IS_ERR_OR_NULL(ptr))
-			return (ptr == NULL) ? -ENODEV : PTR_ERR(ptr);
+		/* Fall back to unsecure mode if zap is disabled or unsupported */
+		if (IS_ERR_OR_NULL(ptr)) {
+			int err = (ptr == NULL) ? -ENODEV : PTR_ERR(ptr);
+
+			if (err == -ENODEV || err == -EOPNOTSUPP) {
+				dev_warn_once(device->dev,
+					"zap unavailable (%d), using unsecure mode\n",
+					err);
+				return 0;
+			}
+			return err;
+		}
 		adreno_dev->zap_loaded = 1;
 	}
 

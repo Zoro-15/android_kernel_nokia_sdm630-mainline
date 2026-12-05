@@ -64,8 +64,8 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 
 	if (!qcom_scm_is_available() ||
 	    !qcom_scm_pas_supported(ADRENO_ZAP_PAS_ID)) {
-		dev_err(dev, "zap: SCM PAS %d not supported\n",
-			ADRENO_ZAP_PAS_ID);
+		dev_warn_once(dev, "zap: SCM PAS %d not supported\n",
+			      ADRENO_ZAP_PAS_ID);
 		return ERR_PTR(-EOPNOTSUPP);
 	}
 
