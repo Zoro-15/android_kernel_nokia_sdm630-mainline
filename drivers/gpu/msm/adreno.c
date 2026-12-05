@@ -807,7 +807,7 @@ adreno_get_soc_hw_revision_node(struct adreno_device *adreno_dev,
 	struct device_node *node, *child;
 	unsigned int rev;
 
-	node = of_find_node_by_name(pdev->dev.of_node, "qcom,soc-hw-revisions");
+	node = of_get_child_by_name(pdev->dev.of_node, "qcom,soc-hw-revisions");
 	if (node == NULL)
 		return NULL;
 
@@ -956,7 +956,7 @@ static void adreno_of_get_ca_aware_properties(struct adreno_device *adreno_dev,
 			&pwrscale->ctxt_aware_busy_penalty))
 			pwrscale->ctxt_aware_busy_penalty = 12000;
 
-		node = of_find_node_by_name(parent, "qcom,gpu-pwrlevel-bins");
+		node = of_get_child_by_name(parent, "qcom,gpu-pwrlevel-bins");
 		if (node == NULL) {
 			adreno_of_get_ca_target_pwrlevel(adreno_dev, parent);
 			return;
@@ -1124,7 +1124,7 @@ static int adreno_of_get_legacy_pwrlevels(struct adreno_device *adreno_dev,
 	struct device_node *node;
 	int ret;
 
-	node = of_find_node_by_name(parent, "qcom,gpu-pwrlevels");
+	node = of_get_child_by_name(parent, "qcom,gpu-pwrlevels");
 
 	if (node == NULL) {
 		dev_err(KGSL_DEVICE(adreno_dev)->dev,
@@ -1151,7 +1151,7 @@ static int adreno_of_get_pwrlevels(struct adreno_device *adreno_dev,
 	struct device_node *node, *child;
 	unsigned int bin = 0;
 
-	node = of_find_node_by_name(parent, "qcom,gpu-pwrlevel-bins");
+	node = of_get_child_by_name(parent, "qcom,gpu-pwrlevel-bins");
 	if (node == NULL)
 		return adreno_of_get_legacy_pwrlevels(adreno_dev, parent);
 
@@ -1193,7 +1193,7 @@ l3_pwrlevel_probe(struct kgsl_device *device, struct device_node *node)
 {
 	struct device_node *pwrlevel_node, *child;
 
-	pwrlevel_node = of_find_node_by_name(node, "qcom,l3-pwrlevels");
+	pwrlevel_node = of_get_child_by_name(node, "qcom,l3-pwrlevels");
 
 	if (pwrlevel_node == NULL)
 		return;
@@ -1587,8 +1587,6 @@ static int adreno_probe(struct platform_device *pdev)
 		return status;
 	}
 
-	pr_info("kgsl-trace: adreno_cx_dbgc_probe\n");
-	msleep(50);
 	/* Probe for the optional CX_DBGC block */
 	adreno_cx_dbgc_probe(device);
 
@@ -1624,8 +1622,6 @@ static int adreno_probe(struct platform_device *pdev)
 	if (status)
 		goto out;
 
-	pr_info("kgsl-trace: adreno_ringbuffer_probe\n");
-	msleep(50);
 	status = adreno_ringbuffer_probe(adreno_dev);
 	if (status)
 		goto out;
@@ -4308,7 +4304,7 @@ int __init kgsl_3d_init(void)
 	return ret;
 }
 
-void __exit kgsl_3d_exit(void)
+void kgsl_3d_exit(void)
 {
 	platform_driver_unregister(&adreno_platform_driver);
 	platform_driver_unregister(&kgsl_bus_platform_driver);

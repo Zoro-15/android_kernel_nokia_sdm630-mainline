@@ -7,7 +7,6 @@
 #include <uapi/linux/sched/types.h>
 #include <linux/ctype.h>
 #include <linux/debugfs.h>
-#include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/fdtable.h>
 #include <linux/io.h>
@@ -1401,11 +1400,11 @@ struct msm_bus_scale_pdata *kgsl_get_bus_scale_table(struct kgsl_device *device)
 	snprintf(str, sizeof(str), "qcom,gpu-bus-table-ddr%d",
 		of_fdt_get_ddrtype());
 
-	child = of_find_compatible_node(parent, NULL, str);
+	child = of_get_compatible_child(parent, str);
 
 	/* Go with the first bus table node */
 	if (child == NULL)
-		child = of_find_compatible_node(parent, NULL,
+		child = of_get_compatible_child(parent,
 			"qcom,gpu-bus-table");
 
 	if (child) {
@@ -5346,16 +5345,11 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	kgsl_device_debugfs_init(device);
 
-	pr_info("kgsl-trace: before kgsl_pwrctrl_init\n");
-	msleep(50);
 	status = kgsl_pwrctrl_init(device);
 	if (status) {
 		dev_err(device->dev, "kgsl_pwrctrl_init failed: %d\n", status);
 		goto error;
 	}
-
-	pr_info("kgsl-trace: after kgsl_pwrctrl_init\n");
-	msleep(50);
 
 	device->events_worker = kthread_create_worker(0, "kgsl-events");
 
@@ -5398,15 +5392,11 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	timer_setup(&device->idle_timer, kgsl_timer, 0);
 
-	pr_info("kgsl-trace: before kgsl_mmu_probe\n");
-	msleep(50);
 	status = kgsl_mmu_probe(device);
 	if (status != 0) {
 		dev_err(device->dev, "kgsl_mmu_probe failed: %d\n", status);
 		goto error_pwrctrl_close;
 	}
-	pr_info("kgsl-trace: after kgsl_mmu_probe\n");
-	msleep(50);
 
 	/* Check to see if our device can perform DMA correctly */
 	status = dma_set_coherent_mask(&device->pdev->dev, KGSL_DMA_BIT_MASK);
@@ -5447,8 +5437,6 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	/* Initialize common sysfs entries */
 	kgsl_pwrctrl_init_sysfs(device);
-	pr_info("kgsl-trace: kgsl_device_platform_probe done\n");
-	msleep(50);
 
 	return 0;
 
@@ -5500,7 +5488,7 @@ _flush_mem_workqueue(struct work_struct *work)
 }
 
 int __init kgsl_3d_init(void);
-void __exit kgsl_3d_exit(void);
+void kgsl_3d_exit(void);
 static bool kgsl_3d_registered;
 
 static void kgsl_core_exit(void)

@@ -152,6 +152,7 @@ struct kgsl_iommu_pt {
 	u64 ttbr0;
 	u32 contextidr;
 	bool attached;
+	bool is_default_domain;
 
 	struct rb_root rbtree;
 
