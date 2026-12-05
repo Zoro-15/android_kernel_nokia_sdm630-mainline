@@ -9,7 +9,6 @@
 #include <linux/msm_kgsl.h>
 #include <linux/of_device.h>
 #include <linux/cpu.h>
-#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/pm_runtime.h>
@@ -2432,8 +2431,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	if (bus_scale_table == NULL)
 		return -EINVAL;
 
-	pr_info("kgsl-trace: pwrctrl _get_clocks\n");
-	msleep(50);
 	result = _get_clocks(device);
 	if (result)
 		goto error_cleanup_clks;
@@ -2472,8 +2469,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	kgsl_pwrctrl_disable_unused_opp(device, &pdev->dev);
 
-	pr_info("kgsl-trace: pwrctrl set_rate\n");
-	msleep(50);
 	kgsl_clk_set_rate(device, pwr->num_pwrlevels - 1);
 
 	freq = clk_round_rate(pwr->grp_clks[6], KGSL_RBBMTIMER_CLK_FREQ);
@@ -2483,8 +2478,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	_isense_clk_set_rate(pwr, pwr->num_pwrlevels - 1);
 
-	pr_info("kgsl-trace: pwrctrl get_regulators\n");
-	msleep(50);
 	result = get_regulators(device);
 	if (result)
 		goto error_cleanup_regulators;
@@ -2498,11 +2491,7 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 				device->pdev->dev.of_node,
 				"qcom,l2pc-update-queue");
 
-	pr_info("kgsl-trace: pwrctrl pm_runtime_enable\n");
-	msleep(50);
 	pm_runtime_enable(&pdev->dev);
-	pr_info("kgsl-trace: pwrctrl after pm_runtime_enable\n");
-	msleep(50);
 
 	gpu_cfg_node =
 		of_get_child_by_name(device->pdev->dev.of_node,
@@ -2520,10 +2509,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 			goto error_disable_pm;
 		}
 	}
-
-	pr_info("kgsl-trace: pwrctrl before gpubw\n");
-	msleep(50);
-
 
 	/* Check if gpu bandwidth vote device is defined in dts */
 	if (pwr->bus_control)
@@ -2546,8 +2531,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		 * is not enabled and gpu bus voting is to be done
 		 * from the driver.
 		 */
-		pr_info("kgsl-trace: pwrctrl msm_bus_scale_register_client\n");
-		msleep(50);
 		pwr->pcl = msm_bus_scale_register_client(bus_scale_table);
 		if (pwr->pcl == 0) {
 			result = -EINVAL;
@@ -2555,8 +2538,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		}
 	}
 
-	pr_info("kgsl-trace: pwrctrl bus_ib loop\n");
-	msleep(50);
 	pwr->bus_ib = kzalloc(bus_scale_table->num_usecases *
 		sizeof(*pwr->bus_ib), GFP_KERNEL);
 	if (pwr->bus_ib == NULL) {
@@ -2611,8 +2592,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	if (result)
 		goto error_cleanup_bus_ib;
 
-	pr_info("kgsl-trace: pwrctrl cooling_pwr_limit\n");
-	msleep(50);
 	pwr->cooling_pwr_limit = kgsl_pwr_limits_add(KGSL_DEVICE_3D0);
 	if (IS_ERR_OR_NULL(pwr->cooling_pwr_limit)) {
 		dev_err(device->dev, "Failed to add cooling power limit\n");
