@@ -5423,8 +5423,12 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	dma_set_max_seg_size(device->dev, KGSL_DMA_BIT_MASK);
 
 	/* Initialize the memory pools */
+	pr_info("kgsl-trace: before kgsl_init_page_pools\n");
+	msleep(50);
 	kgsl_init_page_pools(device);
 
+	pr_info("kgsl-trace: before kgsl_reclaim_init\n");
+	msleep(50);
 	status = kgsl_reclaim_init(device);
 	if (status) {
 		dev_err(device->dev, "kgsl_reclaim_init failed: %d\n", status);
@@ -5438,14 +5442,20 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	 * adreno_start() and _slumber() vote through these; see
 	 * kgsl_pwrctrl_cpu_latency_init() for why they are per CPU.
 	 */
+	pr_info("kgsl-trace: before kgsl_pwrctrl_cpu_latency_init\n");
+	msleep(50);
 	status = kgsl_pwrctrl_cpu_latency_init(device);
 	if (status)
 		goto error_close_mmu;
 
 	/* Initialize the snapshot engine */
+	pr_info("kgsl-trace: before kgsl_device_snapshot_init\n");
+	msleep(50);
 	kgsl_device_snapshot_init(device);
 
 	/* Initialize common sysfs entries */
+	pr_info("kgsl-trace: before kgsl_pwrctrl_init_sysfs\n");
+	msleep(50);
 	kgsl_pwrctrl_init_sysfs(device);
 	pr_info("kgsl-trace: kgsl_device_platform_probe done\n");
 	msleep(50);

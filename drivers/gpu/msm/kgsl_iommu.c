@@ -1252,8 +1252,9 @@ static int _init_global_pt(struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 	if (ret)
 		goto done;
 
-	iommu_set_fault_handler(iommu_pt->domain,
-				kgsl_iommu_fault_handler, pt);
+	if (!iommu_pt->is_default_domain)
+		iommu_set_fault_handler(iommu_pt->domain,
+					kgsl_iommu_fault_handler, pt);
 
 	/*
 	 * 6.12 removed DOMAIN_ATTR_CONTEXT_BANK. The GPU is always
