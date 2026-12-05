@@ -191,6 +191,7 @@ jobs:
             artifacts/Image.gz
             artifacts/sdm630-nokia-pl2.dtb
             artifacts/Nokia_PL2_Mainline-Kernel.zip
+            artifacts/*.ko
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
