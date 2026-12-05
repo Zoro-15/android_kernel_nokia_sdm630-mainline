@@ -11,6 +11,7 @@
 #include <linux/cpu.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -2490,6 +2491,13 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	pwr->l2pc_update_queue = of_property_read_bool(
 				device->pdev->dev.of_node,
 				"qcom,l2pc-update-queue");
+
+	if (!pdev->dev.pm_domain) {
+		result = devm_pm_domain_attach_list(&pdev->dev, NULL,
+						    &pwr->pd_list);
+		if (result < 0)
+			return result;
+	}
 
 	pm_runtime_enable(&pdev->dev);
 
