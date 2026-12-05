@@ -1129,8 +1129,7 @@ _alloc_pt(struct device *dev, struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 		return ERR_PTR(-ENOMEM);
 
 	existing = iommu_get_domain_for_dev(dev);
-	if (existing && (pt->name == KGSL_MMU_GLOBAL_PT ||
-			 pt->name == KGSL_MMU_DEFAULT_PT)) {
+	if (existing && pt->name == KGSL_MMU_GLOBAL_PT) {
 		iommu_pt->domain = existing;
 		iommu_pt->attached = true;
 		iommu_pt->is_default_domain = true;
