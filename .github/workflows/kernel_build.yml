@@ -62,7 +62,11 @@ jobs:
           cp out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb artifacts/sdm630-nokia-pl2.dtb
 
           echo "Uncompressed Image size: $(stat -c%s out/arch/arm64/boot/Image) bytes"
-          echo "Image.gz-dtb size: $(stat -c%s artifacts/Image.gz-dtb) bytes"
+          IMG_SIZE=$(stat -c%s artifacts/Image.gz-dtb)
+          echo "Image.gz-dtb size: $IMG_SIZE bytes (max 16744448)"
+          if [ "$IMG_SIZE" -gt 16744448 ]; then
+            echo "ERROR: Image.gz-dtb ($IMG_SIZE bytes) exceeds 16744448-byte headroom before ramdisk_offset 0x01000000!" && exit 1
+          fi
           ls -lh artifacts/
 
       - name: Package AnyKernel3 Flashable Package
