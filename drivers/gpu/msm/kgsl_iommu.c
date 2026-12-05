@@ -1118,6 +1118,7 @@ static struct kgsl_iommu_pt *
 _alloc_pt(struct device *dev, struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 {
 	struct kgsl_iommu_pt *iommu_pt;
+	struct iommu_domain *existing;
 	const struct bus_type *bus = kgsl_mmu_get_bus(dev);
 
 	if (bus == NULL)
@@ -1127,12 +1128,20 @@ _alloc_pt(struct device *dev, struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 	if (iommu_pt == NULL)
 		return ERR_PTR(-ENOMEM);
 
-	iommu_pt->domain = iommu_paging_domain_alloc(dev);
-	if (IS_ERR(iommu_pt->domain)) {
-		int ret = PTR_ERR(iommu_pt->domain);
+	existing = iommu_get_domain_for_dev(dev);
+	if (existing && (pt->name == KGSL_MMU_GLOBAL_PT ||
+			 pt->name == KGSL_MMU_DEFAULT_PT)) {
+		iommu_pt->domain = existing;
+		iommu_pt->attached = true;
+		iommu_pt->is_default_domain = true;
+	} else {
+		iommu_pt->domain = iommu_paging_domain_alloc(dev);
+		if (IS_ERR(iommu_pt->domain)) {
+			int ret = PTR_ERR(iommu_pt->domain);
 
-		kfree(iommu_pt);
-		return ERR_PTR(ret);
+			kfree(iommu_pt);
+			return ERR_PTR(ret);
+		}
 	}
 
 	pt->pt_ops = &iommu_pt_ops;
@@ -1159,10 +1168,12 @@ static void _free_pt(struct kgsl_iommu_context *ctx, struct kgsl_pagetable *pt)
 	if (iommu_pt == NULL)
 		return;
 
-	_detach_pt(iommu_pt, ctx);
+	if (!iommu_pt->is_default_domain) {
+		_detach_pt(iommu_pt, ctx);
 
-	if (iommu_pt->domain != NULL)
-		iommu_domain_free(iommu_pt->domain);
+		if (iommu_pt->domain != NULL)
+			iommu_domain_free(iommu_pt->domain);
+	}
 	kfree(iommu_pt);
 }
 
