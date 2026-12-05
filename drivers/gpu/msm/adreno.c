@@ -1587,6 +1587,8 @@ static int adreno_probe(struct platform_device *pdev)
 		return status;
 	}
 
+	pr_info("kgsl-trace: adreno_cx_dbgc_probe\n");
+	msleep(50);
 	/* Probe for the optional CX_DBGC block */
 	adreno_cx_dbgc_probe(device);
 
@@ -1622,6 +1624,8 @@ static int adreno_probe(struct platform_device *pdev)
 	if (status)
 		goto out;
 
+	pr_info("kgsl-trace: adreno_ringbuffer_probe\n");
+	msleep(50);
 	status = adreno_ringbuffer_probe(adreno_dev);
 	if (status)
 		goto out;

@@ -5345,11 +5345,16 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	kgsl_device_debugfs_init(device);
 
+	pr_info("kgsl-trace: before kgsl_pwrctrl_init\n");
+	msleep(50);
 	status = kgsl_pwrctrl_init(device);
 	if (status) {
 		dev_err(device->dev, "kgsl_pwrctrl_init failed: %d\n", status);
 		goto error;
 	}
+
+	pr_info("kgsl-trace: after kgsl_pwrctrl_init\n");
+	msleep(50);
 
 	device->events_worker = kthread_create_worker(0, "kgsl-events");
 
@@ -5392,11 +5397,15 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	timer_setup(&device->idle_timer, kgsl_timer, 0);
 
+	pr_info("kgsl-trace: before kgsl_mmu_probe\n");
+	msleep(50);
 	status = kgsl_mmu_probe(device);
 	if (status != 0) {
 		dev_err(device->dev, "kgsl_mmu_probe failed: %d\n", status);
 		goto error_pwrctrl_close;
 	}
+	pr_info("kgsl-trace: after kgsl_mmu_probe\n");
+	msleep(50);
 
 	/* Check to see if our device can perform DMA correctly */
 	status = dma_set_coherent_mask(&device->pdev->dev, KGSL_DMA_BIT_MASK);
@@ -5437,6 +5446,8 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	/* Initialize common sysfs entries */
 	kgsl_pwrctrl_init_sysfs(device);
+	pr_info("kgsl-trace: kgsl_device_platform_probe done\n");
+	msleep(50);
 
 	return 0;
 

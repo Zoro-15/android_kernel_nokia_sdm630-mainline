@@ -2719,6 +2719,8 @@ static int _kgsl_iommu_probe(struct kgsl_device *device,
 		device->mmu.secure_align_mask = 0xfff;
 
 	/* Fill out the rest of the devices in the node */
+	pr_info("kgsl-trace: iommu of_platform_populate\n");
+	msleep(50);
 	ret = of_platform_populate(node, NULL, NULL, iommu_dev);
 	if (ret)
 		return ret;
@@ -2727,6 +2729,8 @@ static int _kgsl_iommu_probe(struct kgsl_device *device,
 		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))
 			continue;
 
+		pr_info("kgsl-trace: iommu cb_probe %s\n", child->name);
+		msleep(50);
 		ret = _kgsl_iommu_cb_probe(device, iommu, child);
 		if (ret) {
 			dev_err(device->dev, "dt: ctx probe %s failed: %d\n",
