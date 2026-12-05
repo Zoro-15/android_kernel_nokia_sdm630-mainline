@@ -2431,6 +2431,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	if (bus_scale_table == NULL)
 		return -EINVAL;
 
+	pr_info("kgsl-trace: pwrctrl _get_clocks\n");
+	msleep(50);
 	result = _get_clocks(device);
 	if (result)
 		goto error_cleanup_clks;
@@ -2469,6 +2471,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	kgsl_pwrctrl_disable_unused_opp(device, &pdev->dev);
 
+	pr_info("kgsl-trace: pwrctrl set_rate\n");
+	msleep(50);
 	kgsl_clk_set_rate(device, pwr->num_pwrlevels - 1);
 
 	freq = clk_round_rate(pwr->grp_clks[6], KGSL_RBBMTIMER_CLK_FREQ);
@@ -2478,6 +2482,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	_isense_clk_set_rate(pwr, pwr->num_pwrlevels - 1);
 
+	pr_info("kgsl-trace: pwrctrl get_regulators\n");
+	msleep(50);
 	result = get_regulators(device);
 	if (result)
 		goto error_cleanup_regulators;
