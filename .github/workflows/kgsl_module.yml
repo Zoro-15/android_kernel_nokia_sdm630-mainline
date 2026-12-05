@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build PL2 KGSL Module Only
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - kgsl-branch
+
+permissions:
+  contents: write
+
+jobs:
+  build-kgsl:
+    name: Build msm_kgsl.ko
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            bc bison flex libssl-dev libelf-dev python3 gcc-aarch64-linux-gnu
+
+      - name: Build msm_kgsl.ko
+        run: |
+          set -e -x -o pipefail
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export KCFLAGS="-Wno-error"
+
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
+
+          make -j"$(nproc --all)" O=out \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error" \
+            modules_prepare
+
+          make -j"$(nproc --all)" O=out \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error" \
+            KBUILD_MODPOST_WARN=1 \
+            M=drivers/gpu/msm modules 2>&1 | tee build.log
+
+      - name: Prepare Release Module
+        run: |
+          mkdir -p artifacts
+          MOD_FILE="artifacts/msm_kgsl_run${{ github.run_number }}.ko"
+          if [ ! -f out/drivers/gpu/msm/msm_kgsl.ko ]; then
+            echo "ERROR: out/drivers/gpu/msm/msm_kgsl.ko not found!" && exit 1
+          fi
+          cp out/drivers/gpu/msm/msm_kgsl.ko "$MOD_FILE"
+          ls -lh "$MOD_FILE"
+
+      - name: Extract & Display Build Errors
+        if: failure()
+        run: |
+          mkdir -p build_logs
+          echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build.log ]; then
+            grep -iE "warning|error|fatal error:|recipe for target.*failed" build.log | head -n 200 > build_logs/errors_summary.txt || true
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+            gzip -c build.log > build_logs/build.log.gz
+          else
+            echo "No build.log found" > build_logs/errors_summary.txt
+            cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Build Log Artifacts on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kgsl-build-failure-logs
+          path: build_logs/
+
+      - name: Upload Module Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nokia-PL2-KGSL-Module
+          path: |
+            artifacts/msm_kgsl_run*.ko
+            build.log
+
+      - name: Create GitHub Release
+        id: release
+        uses: softprops/action-gh-release@v2
+        if: success()
+        with:
+          tag_name: kgsl-mod-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) KGSL Module #${{ github.run_number }}
+          body: |
+            ## Nokia 6.1 (PL2) KGSL Module CI Build #${{ github.run_number }}
+
+            Repo: `${{ github.repository }}`
+            Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+
+            ### Asset Included:
+            - **`msm_kgsl_run${{ github.run_number }}.ko`**
+          files: |
+            artifacts/msm_kgsl_run*.ko
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Release Link to Job Summary
+        if: success()
+        run: |
+          {
+            echo "### GitHub Release"
+            echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
+            echo "- **Module:** \`msm_kgsl_run${{ github.run_number }}.ko\`"
+          } >> "$GITHUB_STEP_SUMMARY"
