@@ -2501,13 +2501,16 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	pr_info("kgsl-trace: pwrctrl pm_runtime_enable\n");
 	msleep(50);
 	pm_runtime_enable(&pdev->dev);
+	pr_info("kgsl-trace: pwrctrl after pm_runtime_enable\n");
+	msleep(50);
 
 	gpu_cfg_node =
-		of_find_node_by_name(device->pdev->dev.of_node,
+		of_get_child_by_name(device->pdev->dev.of_node,
 			"qcom,cpu-to-gpu-cfg-path");
 	if (gpu_cfg_node) {
 		gpu_cfg_table =
 			msm_bus_pdata_from_node(device->pdev, gpu_cfg_node);
+		of_node_put(gpu_cfg_node);
 		if (gpu_cfg_table)
 			pwr->gpu_cfg =
 				msm_bus_scale_register_client(gpu_cfg_table);
@@ -2517,6 +2520,9 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 			goto error_disable_pm;
 		}
 	}
+
+	pr_info("kgsl-trace: pwrctrl before gpubw\n");
+	msleep(50);
 
 
 	/* Check if gpu bandwidth vote device is defined in dts */
