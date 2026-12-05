@@ -2718,12 +2718,41 @@ static int _kgsl_iommu_probe(struct kgsl_device *device,
 		&device->mmu.secure_align_mask))
 		device->mmu.secure_align_mask = 0xfff;
 
-	/* Fill out the rest of the devices in the node */
-	pr_info("kgsl-trace: iommu of_platform_populate\n");
-	msleep(50);
-	ret = of_platform_populate(node, NULL, NULL, iommu_dev);
-	if (ret)
-		return ret;
+	/*
+	 * Create child context-bank platform devices with adreno_smmu drvdata
+	 * pre-populated before platform_device_add() triggers iommu_probe_device()
+	 * and qcom_adreno_smmu_init_context() on arm-smmu-qcom.
+	 */
+	for_each_child_of_node(node, child) {
+		struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
+		struct platform_device *cb_pdev;
+
+		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))
+			continue;
+
+		cb_pdev = of_find_device_by_node(child);
+		if (cb_pdev) {
+			put_device(&cb_pdev->dev);
+			continue;
+		}
+
+		cb_pdev = platform_device_alloc(child->name, PLATFORM_DEVID_NONE);
+		if (!cb_pdev) {
+			of_node_put(child);
+			return -ENOMEM;
+		}
+
+		cb_pdev->dev.parent = iommu_dev;
+		device_set_node(&cb_pdev->dev, of_fwnode_handle(of_node_get(child)));
+		platform_set_drvdata(cb_pdev, &adreno_dev->adreno_smmu);
+
+		ret = platform_device_add(cb_pdev);
+		if (ret) {
+			of_node_put(child);
+			platform_device_put(cb_pdev);
+			return ret;
+		}
+	}
 
 	for_each_child_of_node(node, child) {
 		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))
