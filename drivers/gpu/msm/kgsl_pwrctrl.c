@@ -9,6 +9,7 @@
 #include <linux/msm_kgsl.h>
 #include <linux/of_device.h>
 #include <linux/cpu.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/pm_runtime.h>
