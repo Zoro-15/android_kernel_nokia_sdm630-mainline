@@ -4308,7 +4308,7 @@ int __init kgsl_3d_init(void)
 	return ret;
 }
 
-void __exit kgsl_3d_exit(void)
+void kgsl_3d_exit(void)
 {
 	platform_driver_unregister(&adreno_platform_driver);
 	platform_driver_unregister(&kgsl_bus_platform_driver);

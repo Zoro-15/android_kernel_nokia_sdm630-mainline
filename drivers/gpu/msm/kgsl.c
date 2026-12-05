@@ -5500,7 +5500,7 @@ _flush_mem_workqueue(struct work_struct *work)
 }
 
 int __init kgsl_3d_init(void);
-void __exit kgsl_3d_exit(void);
+void kgsl_3d_exit(void);
 static bool kgsl_3d_registered;
 
 static void kgsl_core_exit(void)
