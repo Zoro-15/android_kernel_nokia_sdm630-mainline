@@ -191,6 +191,8 @@ struct gpu_cx_ipeak_client {
  * gpu_cx_ipeak_client - CX Ipeak clients used by GPU
  */
 
+struct dev_pm_domain_list;
+
 struct kgsl_pwrctrl {
 	int interrupt_num;
 	struct clk *grp_clks[KGSL_MAX_CLKS];
@@ -253,6 +255,7 @@ struct kgsl_pwrctrl {
 	unsigned int gpu_bimc_int_clk_freq;
 	bool gpu_bimc_interface_enabled;
 	struct gpu_cx_ipeak_client gpu_ipeak_client[2];
+	struct dev_pm_domain_list *pd_list;
 };
 
 int kgsl_pwrctrl_init(struct kgsl_device *device);

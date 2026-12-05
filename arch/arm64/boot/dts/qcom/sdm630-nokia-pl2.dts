@@ -245,6 +245,9 @@
 
 	/delete-property/ iommus;
 
+	power-domains = <&gpucc GPU_GX_GDSC>, <&rpmpd SDM660_VDDMX>;
+	power-domain-names = "gx", "mx";
+
 	label = "kgsl-3d0";
 	qcom,id = <0>;
 	qcom,chipid = <0x05000800>;
