@@ -55,10 +55,11 @@ jobs:
         run: |
           mkdir -p artifacts
           MOD_FILE="artifacts/msm_kgsl_run${{ github.run_number }}.ko"
-          if [ ! -f out/drivers/gpu/msm/msm_kgsl.ko ]; then
-            echo "ERROR: out/drivers/gpu/msm/msm_kgsl.ko not found!" && exit 1
+          KO_PATH=$(find out drivers/gpu/msm -name "msm_kgsl.ko" -print -quit 2>/dev/null || true)
+          if [ -z "$KO_PATH" ] || [ ! -f "$KO_PATH" ]; then
+            echo "ERROR: msm_kgsl.ko not found!" && exit 1
           fi
-          cp out/drivers/gpu/msm/msm_kgsl.ko "$MOD_FILE"
+          cp "$KO_PATH" "$MOD_FILE"
           ls -lh "$MOD_FILE"
 
       - name: Extract & Display Build Errors
