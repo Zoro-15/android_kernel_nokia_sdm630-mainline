@@ -75,6 +75,13 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 		return ERR_PTR(-ENOMEM);
 
 	ret = request_firmware(&fw, fwname, dev);
+	if (ret == -ENOENT) {
+		kfree(fwname);
+		fwname = kasprintf(GFP_KERNEL, "%s.elf", name);
+		if (!fwname)
+			return ERR_PTR(-ENOMEM);
+		ret = request_firmware(&fw, fwname, dev);
+	}
 	if (ret) {
 		dev_err(dev, "zap: request %s failed: %d\n", fwname, ret);
 		goto out_name;
