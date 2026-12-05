@@ -2498,6 +2498,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 				device->pdev->dev.of_node,
 				"qcom,l2pc-update-queue");
 
+	pr_info("kgsl-trace: pwrctrl pm_runtime_enable\n");
+	msleep(50);
 	pm_runtime_enable(&pdev->dev);
 
 	gpu_cfg_node =
@@ -2538,6 +2540,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		 * is not enabled and gpu bus voting is to be done
 		 * from the driver.
 		 */
+		pr_info("kgsl-trace: pwrctrl msm_bus_scale_register_client\n");
+		msleep(50);
 		pwr->pcl = msm_bus_scale_register_client(bus_scale_table);
 		if (pwr->pcl == 0) {
 			result = -EINVAL;
@@ -2545,6 +2549,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		}
 	}
 
+	pr_info("kgsl-trace: pwrctrl bus_ib loop\n");
+	msleep(50);
 	pwr->bus_ib = kzalloc(bus_scale_table->num_usecases *
 		sizeof(*pwr->bus_ib), GFP_KERNEL);
 	if (pwr->bus_ib == NULL) {
@@ -2599,6 +2605,8 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	if (result)
 		goto error_cleanup_bus_ib;
 
+	pr_info("kgsl-trace: pwrctrl cooling_pwr_limit\n");
+	msleep(50);
 	pwr->cooling_pwr_limit = kgsl_pwr_limits_add(KGSL_DEVICE_3D0);
 	if (IS_ERR_OR_NULL(pwr->cooling_pwr_limit)) {
 		dev_err(device->dev, "Failed to add cooling power limit\n");
