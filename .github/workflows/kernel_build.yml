@@ -42,7 +42,7 @@ jobs:
             ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             KCFLAGS="-Wno-error" \
-            Image.gz qcom/sdm630-nokia-pl2.dtb 2>&1 | tee build.log
+            Image.gz modules qcom/sdm630-nokia-pl2.dtb 2>&1 | tee build.log
 
       - name: Assemble Image.gz-dtb and Prepare Artifacts
         run: |
@@ -59,6 +59,7 @@ jobs:
 
           cp out/arch/arm64/boot/Image.gz artifacts/Image.gz
           cp out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb artifacts/sdm630-nokia-pl2.dtb
+          cp out/drivers/gpu/msm/*.ko artifacts/ || true
 
           echo "Uncompressed Image size: $(stat -c%s out/arch/arm64/boot/Image) bytes"
           IMG_SIZE=$(stat -c%s artifacts/Image.gz-dtb)
@@ -159,6 +160,7 @@ jobs:
             artifacts/Image.gz
             artifacts/sdm630-nokia-pl2.dtb
             artifacts/Nokia_PL2_Mainline-Kernel.zip
+            artifacts/*.ko
             build.log
 
       - name: Create GitHub Release
