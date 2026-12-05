@@ -7,7 +7,6 @@
 #include <uapi/linux/sched/types.h>
 #include <linux/ctype.h>
 #include <linux/debugfs.h>
-#include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/fdtable.h>
 #include <linux/io.h>
@@ -5346,16 +5345,11 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	kgsl_device_debugfs_init(device);
 
-	pr_info("kgsl-trace: before kgsl_pwrctrl_init\n");
-	msleep(50);
 	status = kgsl_pwrctrl_init(device);
 	if (status) {
 		dev_err(device->dev, "kgsl_pwrctrl_init failed: %d\n", status);
 		goto error;
 	}
-
-	pr_info("kgsl-trace: after kgsl_pwrctrl_init\n");
-	msleep(50);
 
 	device->events_worker = kthread_create_worker(0, "kgsl-events");
 
@@ -5398,15 +5392,11 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 
 	timer_setup(&device->idle_timer, kgsl_timer, 0);
 
-	pr_info("kgsl-trace: before kgsl_mmu_probe\n");
-	msleep(50);
 	status = kgsl_mmu_probe(device);
 	if (status != 0) {
 		dev_err(device->dev, "kgsl_mmu_probe failed: %d\n", status);
 		goto error_pwrctrl_close;
 	}
-	pr_info("kgsl-trace: after kgsl_mmu_probe\n");
-	msleep(50);
 
 	/* Check to see if our device can perform DMA correctly */
 	status = dma_set_coherent_mask(&device->pdev->dev, KGSL_DMA_BIT_MASK);
@@ -5423,12 +5413,8 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	dma_set_max_seg_size(device->dev, KGSL_DMA_BIT_MASK);
 
 	/* Initialize the memory pools */
-	pr_info("kgsl-trace: before kgsl_init_page_pools\n");
-	msleep(50);
 	kgsl_init_page_pools(device);
 
-	pr_info("kgsl-trace: before kgsl_reclaim_init\n");
-	msleep(50);
 	status = kgsl_reclaim_init(device);
 	if (status) {
 		dev_err(device->dev, "kgsl_reclaim_init failed: %d\n", status);
@@ -5442,23 +5428,15 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 	 * adreno_start() and _slumber() vote through these; see
 	 * kgsl_pwrctrl_cpu_latency_init() for why they are per CPU.
 	 */
-	pr_info("kgsl-trace: before kgsl_pwrctrl_cpu_latency_init\n");
-	msleep(50);
 	status = kgsl_pwrctrl_cpu_latency_init(device);
 	if (status)
 		goto error_close_mmu;
 
 	/* Initialize the snapshot engine */
-	pr_info("kgsl-trace: before kgsl_device_snapshot_init\n");
-	msleep(50);
 	kgsl_device_snapshot_init(device);
 
 	/* Initialize common sysfs entries */
-	pr_info("kgsl-trace: before kgsl_pwrctrl_init_sysfs\n");
-	msleep(50);
 	kgsl_pwrctrl_init_sysfs(device);
-	pr_info("kgsl-trace: kgsl_device_platform_probe done\n");
-	msleep(50);
 
 	return 0;
 

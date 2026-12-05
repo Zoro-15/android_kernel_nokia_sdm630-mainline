@@ -2769,8 +2769,6 @@ static int _kgsl_iommu_probe(struct kgsl_device *device,
 		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))
 			continue;
 
-		pr_info("kgsl-trace: iommu cb_probe %s\n", child->name);
-		msleep(50);
 		ret = _kgsl_iommu_cb_probe(device, iommu, child);
 		if (ret) {
 			dev_err(device->dev, "dt: ctx probe %s failed: %d\n",
