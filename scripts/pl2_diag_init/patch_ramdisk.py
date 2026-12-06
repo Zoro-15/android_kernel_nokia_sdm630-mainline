@@ -252,8 +252,10 @@ def main() -> int:
     )
 
     if args.adb_key is not None:
-        key_bytes = args.adb_key.read_bytes().strip() + b"\n"
-        upsert_reg_file(entries, "pl2_adbkey.pub", key_bytes, 0o644)
+        raw_key = args.adb_key.read_bytes().strip()
+        if not raw_key:
+            raise ValueError(f"Empty --adb-key file: {args.adb_key}")
+        upsert_reg_file(entries, "pl2_adbkey.pub", raw_key + b"\n", 0o644)
 
     out_bytes = build_newc_cpio(entries)
     # Round-trip self-check

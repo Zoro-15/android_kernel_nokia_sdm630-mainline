@@ -221,8 +221,12 @@ static int find_pid1_mount(const char *target_mp1, const char *target_mp2,
 		if (mp && fstype && is_supported_blk_fs(fstype)) {
 			if (strcmp(mp, target_mp1) == 0 ||
 			    (target_mp2 && strcmp(mp, target_mp2) == 0)) {
-				snprintf(out_mp, out_mp_sz, "%s", mp);
-				found = 1;
+				size_t mplen = strlen(mp);
+
+				if (mplen < out_mp_sz) {
+					memcpy(out_mp, mp, mplen + 1);
+					found = 1;
+				}
 				break;
 			}
 		}
@@ -532,21 +536,44 @@ static void mkdir_ignore_exists(const char *path, mode_t mode)
 		kmsg_diag_print("mkdir %s failed: %d", path, errno);
 }
 
+static void unbind_existing_gadgets(void)
+{
+	DIR *dir = opendir(CONFIGFS_MNT "/usb_gadget");
+	struct dirent *de;
+
+	if (!dir)
+		return;
+
+	while ((de = readdir(dir)) != NULL) {
+		char udc_path[PATH_MAX];
+		char cur_udc[128];
+
+		if (de->d_name[0] == '.' ||
+		    strcmp(de->d_name, "pl2_diag") == 0)
+			continue;
+
+		snprintf(udc_path, sizeof(udc_path),
+			 CONFIGFS_MNT "/usb_gadget/%s/UDC", de->d_name);
+		if (read_str_file(udc_path, cur_udc, sizeof(cur_udc)) == 0 &&
+		    strcmp(cur_udc, UDC_NAME) == 0) {
+			kmsg_diag_print("unbinding existing %s UDC (%s)",
+					de->d_name, cur_udc);
+			(void)write_str_file(udc_path, "\n");
+		}
+	}
+
+	closedir(dir);
+}
+
 static int setup_usb_acm_gadget(unsigned int *port_num_out)
 {
-	char g1_udc[128];
 	char port_buf[32];
 
 	(void)mkdir(CONFIGFS_MNT, 0755);
 	(void)mount("none", CONFIGFS_MNT, "configfs",
 		    MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 
-	if (read_str_file(CONFIGFS_MNT "/usb_gadget/g1/UDC",
-			  g1_udc, sizeof(g1_udc)) == 0 &&
-	    g1_udc[0] != '\0' && strcmp(g1_udc, "none") != 0) {
-		kmsg_diag_print("unbinding existing g1 UDC (%s)", g1_udc);
-		(void)write_str_file(CONFIGFS_MNT "/usb_gadget/g1/UDC", "\n");
-	}
+	unbind_existing_gadgets();
 
 	mkdir_ignore_exists(CONFIGFS_MNT "/usb_gadget", 0755);
 	mkdir_ignore_exists(GADGET_BASE, 0755);
@@ -644,14 +671,18 @@ static int open_ttygs(unsigned int port_num)
 	return fd;
 }
 
-static void pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
-			     char *pending, size_t *pending_len,
-			     size_t *pending_off, size_t pending_cap)
+/*
+ * Streams kmsg_fd records to tty_fd while UDC is configured.
+ * Returns 0 on normal progress/EAGAIN, -1 if tty_fd hit a fatal write error.
+ */
+static int pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
+			    char *pending, size_t *pending_len,
+			    size_t *pending_off, size_t pending_cap)
 {
 	char raw[8192];
 
 	if (kmsg_fd < 0 || tty_fd < 0 || !udc_is_configured())
-		return;
+		return 0;
 
 	for (;;) {
 		if (*pending_off < *pending_len) {
@@ -661,12 +692,14 @@ static void pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
 				if (errno == EINTR)
 					continue;
 				if (errno == EAGAIN || errno == EWOULDBLOCK)
-					return;
-				return;
+					return 0;
+				return -1;
 			}
+			if (n == 0)
+				return 0;
 			*pending_off += (size_t)n;
 			if (*pending_off < *pending_len)
-				return;
+				return 0;
 			*pending_len = 0;
 			*pending_off = 0;
 		}
@@ -678,10 +711,10 @@ static void pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
 			if (r < 0) {
 				if (errno == EINTR || errno == EPIPE)
 					continue;
-				return;
+				return 0;
 			}
 			if (r == 0)
-				return;
+				return 0;
 
 			flen = format_kmsg_record(raw, (size_t)r,
 						  pending, pending_cap);
@@ -702,6 +735,8 @@ static int try_install_adbkey(void)
 	char existing[16384];
 	ssize_t n;
 	int already = 0;
+
+	int need_leading_nl = 0;
 
 	if (g_adbkey_len == 0)
 		return 1;
@@ -731,6 +766,8 @@ static int try_install_adbkey(void)
 			existing[n] = '\0';
 			if (strstr(existing, g_adbkey) != NULL)
 				already = 1;
+			else if (existing[n - 1] != '\n')
+				need_leading_nl = 1;
 		}
 		close(keys_fd);
 	}
@@ -740,9 +777,10 @@ static int try_install_adbkey(void)
 			       O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
 		if (keys_fd < 0)
 			return 0;
-		(void)write_all(keys_fd, g_adbkey, g_adbkey_len);
-		if (g_adbkey[g_adbkey_len - 1] != '\n')
+		if (need_leading_nl)
 			(void)write_all(keys_fd, "\n", 1);
+		(void)write_all(keys_fd, g_adbkey, g_adbkey_len);
+		(void)write_all(keys_fd, "\n", 1);
 		if (fchown(keys_fd, 1000, 2000) != 0) {
 			/* best-effort ownership fixup */
 		}
@@ -819,6 +857,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 				kmsg_out_fd = open_metadata_kmsg_file(
 					meta_dir_fd, wrote_fallback);
 				if (kmsg_out_fd >= 0) {
+					wrote_fallback = 1;
 					kmsg_diag_print(
 						"logging kmsg to %s/pl2_kmsg.log",
 						meta_mp);
@@ -838,7 +877,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 				close(kmsg_out_fd);
 				kmsg_out_fd = -1;
 			}
-			if (dirty_since_sync &&
+			if (kmsg_out_fd >= 0 && dirty_since_sync &&
 			    (now_ms - last_sync_ms >= 500 || meta_capped)) {
 				(void)fsync(kmsg_out_fd);
 				last_sync_ms = now_ms;
@@ -887,9 +926,15 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 			tty_fd = open_ttygs(tty_port);
 
 		if (tty_fd >= 0) {
-			pump_kmsg_to_usb(kmsg_usb_fd, tty_fd,
-					 usb_pending, &usb_pending_len,
-					 &usb_pending_off, sizeof(usb_pending));
+			if (pump_kmsg_to_usb(kmsg_usb_fd, tty_fd,
+					     usb_pending, &usb_pending_len,
+					     &usb_pending_off,
+					     sizeof(usb_pending)) < 0) {
+				close(tty_fd);
+				tty_fd = -1;
+				usb_pending_len = 0;
+				usb_pending_off = 0;
+			}
 		}
 
 		{
@@ -935,6 +980,11 @@ static void preload_adbkey(void)
 	n = read(fd, g_adbkey, sizeof(g_adbkey) - 1);
 	close(fd);
 	if (n > 0) {
+		while (n > 0 && (g_adbkey[n - 1] == '\n' ||
+				 g_adbkey[n - 1] == '\r' ||
+				 g_adbkey[n - 1] == ' ' ||
+				 g_adbkey[n - 1] == '\t'))
+			n--;
 		g_adbkey[n] = '\0';
 		g_adbkey_len = (size_t)n;
 	}
