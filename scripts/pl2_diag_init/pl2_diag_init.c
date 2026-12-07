@@ -53,7 +53,6 @@
 
 #define KMSG_LOG_MAX_BYTES   (4U * 1024U * 1024U)
 #define META_WAIT_TIMEOUT_MS 12000ULL
-#define USB_WAIT_TIMEOUT_MS  15000ULL
 #define LOOP_TICK_MS         50
 #define UDC_NAME             "a800000.dwc3"
 #define UDC_STATE_PATH       "/sys/class/udc/" UDC_NAME "/state"
@@ -422,6 +421,14 @@ static int open_metadata_kmsg_file(int dir_fd, int append_only)
 	return openat(dir_fd, "pl2_kmsg.log", flags, 0644);
 }
 
+static void rotate_metadata_logcat_file(int dir_fd)
+{
+	(void)renameat(dir_fd, "pl2_logcat.log",
+		       dir_fd, "pl2_logcat.prev.log");
+	(void)renameat(dir_fd, "pl2_logcat.log.1",
+		       dir_fd, "pl2_logcat.prev.log.1");
+}
+
 static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 				  int *capped, int *wrote_fallback)
 {
@@ -519,15 +526,6 @@ static pid_t spawn_logcat(void)
 
 	execv("/system/bin/logcat", argv);
 	_exit(127);
-}
-
-static int udc_is_configured(void)
-{
-	char state[64];
-
-	if (read_str_file(UDC_STATE_PATH, state, sizeof(state)) != 0)
-		return 0;
-	return strcmp(state, "configured") == 0;
 }
 
 static void mkdir_ignore_exists(const char *path, mode_t mode)
@@ -806,9 +804,9 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 	int meta_capped = 0;
 	int meta_fallback_done = 0;
 	int wrote_fallback = 0;
+	int logcat_rotated = 0;
 	int dirty_since_sync = 0;
 	pid_t logcat_pid = -1;
-	int logcat_retries = 0;
 	int usb_attempted = 0;
 	int usb_gadget_ready = 0;
 	int tty_fd = -1;
@@ -854,6 +852,10 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 					   O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 			if (meta_dir_fd >= 0 &&
 			    verify_blk_mount_fd(meta_dir_fd)) {
+				if (!logcat_rotated) {
+					rotate_metadata_logcat_file(meta_dir_fd);
+					logcat_rotated = 1;
+				}
 				kmsg_out_fd = open_metadata_kmsg_file(
 					meta_dir_fd, wrote_fallback);
 				if (kmsg_out_fd >= 0) {
@@ -897,12 +899,10 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 				logcat_pid = -1;
 		}
 		if (meta_dir_fd >= 0 && logcat_pid < 0 &&
-		    logcat_retries < 6 &&
 		    (now_ms - last_logcat_try_ms >= 2000)) {
 			last_logcat_try_ms = now_ms;
 			logcat_pid = spawn_logcat();
 			if (logcat_pid > 0) {
-				logcat_retries++;
 				kmsg_diag_print("started logcat pid=%d",
 						(int)logcat_pid);
 			}
@@ -911,10 +911,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey();
 
-		if (!usb_attempted &&
-		    (force_usb ||
-		     (elapsed_ms >= USB_WAIT_TIMEOUT_MS &&
-		      !udc_is_configured()))) {
+		if (!usb_attempted && force_usb) {
 			usb_attempted = 1;
 			if (setup_usb_acm_gadget(&tty_port) == 0) {
 				usb_gadget_ready = 1;
