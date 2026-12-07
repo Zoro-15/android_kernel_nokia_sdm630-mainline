@@ -81,3 +81,12 @@
 		};
 	};
 };
+
+/*
+ * Live PL2 /proc/iomem has System RAM at 0x88f00000-0x8abfffff and
+ * removed_regions@86200000 size 0x2d00000 (ending at 0x88f00000),
+ * whereas sdm630.dtsi reserves 0x3300000 (ending at 0x89500000).
+ */
+&tz_mem {
+	reg = <0x0 0x86200000 0x0 0x2d00000>;
+};
