@@ -423,4 +423,7 @@ config ADI
 	  and SSM (Silicon Secured Memory).  Intended consumers of this
 	  driver include crash and makedumpfile.
 
+# Qualcomm diag char driver, carried from the CAF 4.19 tree.
+source "drivers/char/diag/Kconfig"
+
 endmenu
