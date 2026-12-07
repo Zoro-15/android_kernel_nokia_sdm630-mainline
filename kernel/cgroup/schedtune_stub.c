@@ -9,6 +9,7 @@ struct schedtune_stub {
 	struct cgroup_subsys_state css;
 	s64 boost;
 	u64 prefer_idle;
+	u64 colocate;
 };
 
 static inline struct schedtune_stub *css_st(struct cgroup_subsys_state *css)
@@ -61,6 +62,19 @@ static int schedtune_prefer_idle_write(struct cgroup_subsys_state *css,
 	return 0;
 }
 
+static u64 schedtune_colocate_read(struct cgroup_subsys_state *css,
+				   struct cftype *cft)
+{
+	return css_st(css)->colocate;
+}
+
+static int schedtune_colocate_write(struct cgroup_subsys_state *css,
+				    struct cftype *cft, u64 colocate)
+{
+	css_st(css)->colocate = !!colocate;
+	return 0;
+}
+
 static struct cftype schedtune_legacy_files[] = {
 	{
 		.name = "boost",
@@ -71,6 +85,11 @@ static struct cftype schedtune_legacy_files[] = {
 		.name = "prefer_idle",
 		.read_u64 = schedtune_prefer_idle_read,
 		.write_u64 = schedtune_prefer_idle_write,
+	},
+	{
+		.name = "colocate",
+		.read_u64 = schedtune_colocate_read,
+		.write_u64 = schedtune_colocate_write,
 	},
 	{ }	/* terminate */
 };
