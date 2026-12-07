@@ -528,6 +528,15 @@ static pid_t spawn_logcat(void)
 	_exit(127);
 }
 
+static int udc_is_configured(void)
+{
+	char state[64];
+
+	if (read_str_file(UDC_STATE_PATH, state, sizeof(state)) != 0)
+		return 0;
+	return strcmp(state, "configured") == 0;
+}
+
 static void mkdir_ignore_exists(const char *path, mode_t mode)
 {
 	if (mkdir(path, mode) != 0 && errno != EEXIST)
