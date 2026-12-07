@@ -52,4 +52,45 @@ config FIH_TOUCH
 	help
 	  Expose FIH touchscreen procfs entries under /proc/AllHWList/.
 
+config FIH_CPU
+	bool "FIH CPU info procfs entry"
+	depends on PROC_FS
+	default n
+	help
+	  Expose FIH CPU revision info under /proc/AllHWList/cpuinfo.
+
+config FIH_EMMC
+	bool "FIH eMMC info procfs entry"
+	depends on PROC_FS
+	default n
+	help
+	  Expose FIH eMMC info under /proc/AllHWList/emmcinfo.
+
+config FIH_MFR
+	bool "FIH modem failure reason procfs entry"
+	depends on PROC_FS
+	default n
+	help
+	  Expose modem failure reason under /proc/modemfailurereason.
+
+config FIH_HWCONFIG
+	bool "FIH hwcfg/swid/hwid table"
+	default n
+	help
+	  Support FIH hardware/software ID ramtable lookup.
+
+config FIH_HALL_SENSOR
+	bool "FIH Hall sensor driver"
+	depends on INPUT && GPIOLIB
+	default n
+	help
+	  Support FIH GPIO hall sensor input device.
+
+config FIH_DEVICE_TREE_DEBUG
+	bool "FIH Device Tree debug procfs/debugfs"
+	depends on OF && PROC_FS
+	default n
+	help
+	  Expose FIH device tree debug entries.
+
 endmenu
