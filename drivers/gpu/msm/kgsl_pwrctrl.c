@@ -2518,7 +2518,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		}
 	}
 
-
 	/* Check if gpu bandwidth vote device is defined in dts */
 	if (pwr->bus_control)
 		/* Check if gpu bandwidth vote device is defined in dts */
