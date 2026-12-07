@@ -63,7 +63,7 @@ DECLARE_FAULT_ATTR(fail_gem_iova);
 
 bool msm_gpu_no_components(void)
 {
-	return separate_gpu_kms;
+	return separate_gpu_kms || IS_ENABLED(CONFIG_QCOM_KGSL);
 }
 
 static int msm_drm_uninit(struct device *dev, const struct component_ops *gpu_ops)
@@ -1132,7 +1132,8 @@ static int __init msm_drm_register(void)
 	msm_dsi_register();
 	msm_hdmi_register();
 	msm_dp_register();
-	adreno_register();
+	if (!IS_ENABLED(CONFIG_QCOM_KGSL))
+		adreno_register();
 	msm_mdp4_register();
 	msm_mdss_register();
 
@@ -1146,7 +1147,8 @@ static void __exit msm_drm_unregister(void)
 	msm_mdp4_unregister();
 	msm_dp_unregister();
 	msm_hdmi_unregister();
-	adreno_unregister();
+	if (!IS_ENABLED(CONFIG_QCOM_KGSL))
+		adreno_unregister();
 	msm_dsi_unregister();
 	msm_mdp_unregister();
 	msm_dpu_unregister();
