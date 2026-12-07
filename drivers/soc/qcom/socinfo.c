@@ -837,6 +837,12 @@ static const char *const socinfo_subtype_names[] = {
 /* There is one SMEM socinfo item, so one soc0 to describe. */
 static const char *socinfo_hw_platform;
 static const char *socinfo_platform_subtype;
+static u32 socinfo_raw_id;
+static bool socinfo_has_raw_id;
+static u32 socinfo_platform_subtype_id;
+static bool socinfo_has_platform_subtype_id;
+static u32 socinfo_platform_version;
+static bool socinfo_has_platform_version;
 
 static ssize_t hw_platform_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -852,12 +858,39 @@ static ssize_t platform_subtype_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(platform_subtype);
 
+static ssize_t raw_id_show(struct device *dev,
+			   struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", socinfo_raw_id);
+}
+static DEVICE_ATTR_RO(raw_id);
+
+static ssize_t platform_subtype_id_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", socinfo_platform_subtype_id);
+}
+static DEVICE_ATTR_RO(platform_subtype_id);
+
+static ssize_t platform_version_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", socinfo_platform_version);
+}
+static DEVICE_ATTR_RO(platform_version);
+
 static umode_t socinfo_attr_is_visible(struct kobject *kobj,
 				       struct attribute *attr, int n)
 {
 	if (attr == &dev_attr_hw_platform.attr && !socinfo_hw_platform)
 		return 0;
 	if (attr == &dev_attr_platform_subtype.attr && !socinfo_platform_subtype)
+		return 0;
+	if (attr == &dev_attr_raw_id.attr && !socinfo_has_raw_id)
+		return 0;
+	if (attr == &dev_attr_platform_subtype_id.attr && !socinfo_has_platform_subtype_id)
+		return 0;
+	if (attr == &dev_attr_platform_version.attr && !socinfo_has_platform_version)
 		return 0;
 
 	return attr->mode;
@@ -866,6 +899,9 @@ static umode_t socinfo_attr_is_visible(struct kobject *kobj,
 static struct attribute *socinfo_attrs[] = {
 	&dev_attr_hw_platform.attr,
 	&dev_attr_platform_subtype.attr,
+	&dev_attr_raw_id.attr,
+	&dev_attr_platform_subtype_id.attr,
+	&dev_attr_platform_version.attr,
 	NULL
 };
 
@@ -887,6 +923,16 @@ static void socinfo_platform_init(const struct socinfo *info, size_t item_size)
 {
 	u32 plat, subtype;
 
+	if (offsetofend(struct socinfo, raw_id) <= item_size) {
+		socinfo_raw_id = le32_to_cpu(info->raw_id);
+		socinfo_has_raw_id = true;
+	}
+
+	if (offsetofend(struct socinfo, plat_ver) <= item_size) {
+		socinfo_platform_version = le32_to_cpu(info->plat_ver);
+		socinfo_has_platform_version = true;
+	}
+
 	if (offsetofend(struct socinfo, hw_plat) > item_size)
 		return;
 
@@ -899,6 +945,8 @@ static void socinfo_platform_init(const struct socinfo *info, size_t item_size)
 		return;
 
 	subtype = le32_to_cpu(info->hw_plat_subtype);
+	socinfo_platform_subtype_id = subtype;
+	socinfo_has_platform_subtype_id = true;
 	if (plat == SOCINFO_HW_PLATFORM_QRD)
 		socinfo_platform_subtype =
 			socinfo_name(socinfo_qrd_subtype_names,
