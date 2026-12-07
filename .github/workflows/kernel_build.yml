@@ -8,6 +8,11 @@ on:
     branches:
       - lin24-6.18
   workflow_dispatch:
+    inputs:
+      diag_init:
+        description: 'Inject pl2_diag_init into boot.img ramdisk (Android diagnostic boot)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +21,7 @@ env:
   RUST_VERSION: '1.85.0'
   BINDGEN_VERSION: '0.71.1'
   MAX_KERNEL_OFFSET_HEADROOM: '16744448' # ramdisk_offset (0x01000000) - kernel_offset (0x00008000) ~= 15.97 MiB
+  MAX_BOOT_PARTITION_BYTES: '67108864'   # 64 MiB boot partition limit on Nokia 6.1 (PL2)
 
 jobs:
   build:
@@ -33,7 +39,7 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
           sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
             bc bison flex libssl-dev libelf-dev lz4 zstd cpio kmod xz-utils \
-            python3 curl zip rsync clang lld llvm libclang-dev
+            python3 curl zip rsync clang lld llvm libclang-dev gcc-aarch64-linux-gnu
           echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
 
       - name: Cache bindgen-cli
@@ -71,8 +77,29 @@ jobs:
             '^CONFIG_STAGING=y$' \
             '^CONFIG_RUST=y$' \
             '^CONFIG_ASHMEM=y$' \
+            '^CONFIG_CGROUP_SCHEDTUNE_STUB=y$' \
+            '^CONFIG_CMDLINE_DROP_DANGEROUS_ANDROID_OPTIONS=y$' \
+            '^CONFIG_FW_DEVLINK_SYNC_STATE_TIMEOUT=y$' \
+            '^CONFIG_LOG_BUF_SHIFT=21$' \
             '^CONFIG_PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT=y$' \
             '^CONFIG_ANDROID_USB_CONFIGFS_UEVENT=y$' \
+            '^CONFIG_IPV6=y$' \
+            '^CONFIG_IP_NF_IPTABLES=y$' \
+            '^CONFIG_IP6_NF_IPTABLES=y$' \
+            '^CONFIG_NETFILTER_XT_MATCH_BPF=y$' \
+            '^CONFIG_NETFILTER_XT_MATCH_OWNER=y$' \
+            '^CONFIG_NETFILTER_XT_MATCH_SOCKET=y$' \
+            '^CONFIG_INET_UDP_DIAG=y$' \
+            '^CONFIG_INET_RAW_DIAG=y$' \
+            '^CONFIG_INET_DIAG_DESTROY=y$' \
+            '^CONFIG_NET_SCH_INGRESS=y$' \
+            '^CONFIG_NET_CLS_BPF=y$' \
+            '^CONFIG_NET_CLS_ACT=y$' \
+            '^CONFIG_UNICODE=y$' \
+            '^CONFIG_QFMT_V2=y$' \
+            '^CONFIG_PSTORE=y$' \
+            '^CONFIG_PSTORE_CONSOLE=y$' \
+            '^CONFIG_PSTORE_RAM=y$' \
             '^CONFIG_MMC_SDHCI_MSM=y$' \
             '^CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y$' \
             '^CONFIG_FS_ENCRYPTION_INLINE_CRYPT=y$' \
@@ -168,8 +195,8 @@ jobs:
               exit 1
             fi
           done
-          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS)=' out/.config; then
-            echo "ERROR: Conflicting legacy DRM/Venus/SPMI-haptics option is enabled in out/.config" >&2
+          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS|CONFIG_USB_G_SERIAL)=' out/.config; then
+            echo "ERROR: Conflicting legacy DRM/Venus/SPMI-haptics or USB_G_SERIAL option is enabled in out/.config" >&2
             exit 1
           fi
 
@@ -300,6 +327,86 @@ jobs:
           echo "Generated Slot-B ${AK3_ZIP}: ${AK3_BYTES} bytes"
           echo "- \`${AK3_ZIP}\` (Slot B \`boot_b\`): \`${AK3_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Build Diagnostic Pre-Exec /init (pl2_diag_init)
+        run: |
+          set -euo pipefail
+          aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror \
+            scripts/pl2_diag_init/pl2_diag_init.c -o artifacts/pl2_diag_init
+          aarch64-linux-gnu-strip artifacts/pl2_diag_init
+          aarch64-linux-gnu-readelf -h artifacts/pl2_diag_init | head -n 20
+          ls -lh artifacts/pl2_diag_init
+
+      - name: Package Flashable boot.img with mkbootimg (Header v0)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-18.1/mkbootimg.py -o mkbootimg.py
+
+          if [ -f "prebuilts/ramdisk.cpio" ]; then
+            echo "Using prebuilt ramdisk from prebuilts/ramdisk.cpio..."
+            cp prebuilts/ramdisk.cpio ramdisk.cpio
+          elif [ -f "prebuilts/boot.img" ]; then
+            echo "Found prebuilts/boot.img, extracting ramdisk..."
+            curl -fsSL https://raw.githubusercontent.com/LineageOS/android_system_tools_mkbootimg/lineage-18.1/unpack_bootimg.py -o unpack_bootimg.py
+            python3 unpack_bootimg.py --boot_img prebuilts/boot.img --out unpacked_boot
+            cp unpacked_boot/ramdisk ramdisk.cpio
+          fi
+
+          if [ ! -f "ramdisk.cpio" ] || [ ! -s "ramdisk.cpio" ]; then
+            echo "ERROR: ramdisk.cpio not found or empty!" >&2
+            exit 1
+          fi
+
+          USE_DIAG_INIT=false
+          if [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ] || [ "${{ inputs.diag_init }}" = "true" ]; then
+            USE_DIAG_INIT=true
+          fi
+
+          if [ "$USE_DIAG_INIT" = "true" ]; then
+            echo "Injecting pl2_diag_init and diagnostic ADB overrides into ramdisk..."
+            lz4 -dc ramdisk.cpio > ramdisk_raw.cpio
+            python3 scripts/pl2_diag_init/patch_ramdisk.py \
+              --input ramdisk_raw.cpio \
+              --output ramdisk_patched.cpio \
+              --init artifacts/pl2_diag_init
+            lz4 -l -9 -f ramdisk_patched.cpio ramdisk.cpio
+            rm -f ramdisk_raw.cpio ramdisk_patched.cpio
+          fi
+
+          EXTRA_CMDLINE=""
+          BOOT_MODE="unified"
+          if [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ]; then
+            EXTRA_CMDLINE="androidboot.force_normal_boot=1 "
+            BOOT_MODE="android"
+          elif [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y" ]; then
+            BOOT_MODE="recovery"
+          fi
+
+          CMDLINE="androidboot.hardware=qcom ${EXTRA_CMDLINE}androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel panic=10 clk_ignore_unused pd_ignore_unused cpuidle.off=1 firmware_class.path=/vendor/firmware/"
+          BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${BOOT_MODE}.img"
+
+          python3 mkbootimg.py \
+            --kernel artifacts/Image.gz-dtb \
+            --ramdisk ramdisk.cpio \
+            --base 0x00000000 \
+            --pagesize 4096 \
+            --kernel_offset 0x00008000 \
+            --ramdisk_offset 0x01000000 \
+            --tags_offset 0x00000100 \
+            --header_version 0 \
+            --cmdline "$CMDLINE" \
+            --os_version 17.0.0 \
+            --os_patch_level 2026-11 \
+            -o "$BOOT_IMG"
+
+          test -s "$BOOT_IMG" || { echo "ERROR: Failed to produce $BOOT_IMG!" >&2; exit 1; }
+          BOOT_BYTES=$(stat -c%s "$BOOT_IMG")
+          echo "Generated Header v0 $BOOT_IMG: ${BOOT_BYTES} bytes (limit: ${MAX_BOOT_PARTITION_BYTES} bytes)"
+          if [ "$BOOT_BYTES" -gt "$MAX_BOOT_PARTITION_BYTES" ]; then
+            echo "ERROR: $BOOT_IMG (${BOOT_BYTES} B) exceeds 64 MiB boot partition limit (${MAX_BOOT_PARTITION_BYTES} B)!" >&2
+            exit 1
+          fi
+          echo "- \`$(basename "$BOOT_IMG")\` (Header v0, \`17.0.0\`/\`2026-11\`): \`${BOOT_BYTES}\` / \`${MAX_BOOT_PARTITION_BYTES}\` bytes" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Extract & Display Build Errors
         if: failure()
         run: |
@@ -330,11 +437,14 @@ jobs:
         with:
           name: Nokia-PL2-6.18-Kernel-run${{ github.run_number }}
           path: |
+            artifacts/bootrun*.img
             artifacts/Image.gz-dtb
+            artifacts/Image.gz
             artifacts/sdm630-nokia-pl2.dtb
             artifacts/modules/
             artifacts/modules.load
             artifacts/pl2-6.18-kernel-staging.tar.gz
+            artifacts/pl2_diag_init
             artifacts/*.zip
             build.log
           if-no-files-found: ignore
@@ -354,8 +464,17 @@ jobs:
             Target: Qualcomm SDM630 (`PL2` / `sdm630`), branch `${{ github.ref_name }}`, commit `${{ github.sha }}`.
 
             ### Notes
+            - `bootrun${{ github.run_number }}_*.img` is packaged as Boot Header v0 (`--os_version 17.0.0 --os_patch_level 2026-11`, `<= 64 MiB`).
             - `AnyKernel3-PL2-6.18-run${{ github.run_number }}.zip` swaps `Image.gz-dtb` on inactive **Slot B (`boot_b`)** only, keeping the existing `boot_b` ramdisk and Slot A untouched.
+            - Built `*.ko` kernel modules and `modules.load` are attached directly alongside the boot image and staging tarball.
           files: |
+            artifacts/bootrun*.img
+            artifacts/Image.gz-dtb
+            artifacts/sdm630-nokia-pl2.dtb
+            artifacts/modules/*.ko
+            artifacts/modules.load
+            artifacts/pl2-6.18-kernel-staging.tar.gz
+            artifacts/pl2_diag_init
             artifacts/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
