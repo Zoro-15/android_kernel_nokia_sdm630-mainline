@@ -1353,6 +1353,17 @@ config CGROUP_DEBUG
 	  controller is for control cgroup debugging only. Its
 	  interfaces are not stable.
 
+config CGROUP_SCHEDTUNE_STUB
+	bool "Android schedtune cgroup v1 stub controller"
+	default n
+	help
+	  This option provides a minimal no-op schedtune cgroup v1 stub
+	  controller so legacy Android userspace expecting /dev/stune
+	  (cgroups_28.json / task_profiles.json) can mount and configure
+	  cgroups on mainline kernels.
+
+	  Say N unless booting legacy Android userspace without a ROM rebuild.
+
 	  Say N.
 
 config SOCK_CGROUP_DATA
