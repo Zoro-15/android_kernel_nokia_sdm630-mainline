@@ -9,7 +9,7 @@
 /* conserve current hwid table in kernel use */
 struct st_swid_table fih_swid_table;
 
-struct st_swid_table def_swid_table = {
+static struct st_swid_table def_swid_table = {
 	.hwid    = "0",
 	.project = FIH_SWID_PRJ_S2Plus,
 	.hw_rev  = FIH_SWID_REV_EVB,

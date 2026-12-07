@@ -66,7 +66,7 @@ static int __init fih_proc_init(void)
                 if (proc_create(FIH_PROC_PATH, 0, NULL, &emmcinfo_file_ops) == NULL)
                 {
                         pr_err("fail to create proc/%s\n", FIH_PROC_PATH);
-                        return (1);
+                        return -ENOMEM;
                 }
         }
 

@@ -1,4 +1,5 @@
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
@@ -76,11 +77,11 @@ static ssize_t enable_switch_store (struct device *dev,
         struct device_attribute *attr,
         const char *buf, size_t count)
 {
-    unsigned int enable;
     unsigned long data;
 
-    enable = (unsigned int)kstrtoul(buf, 10, &data);
-    gHallEventInfo.disable_event = enable;
+    if (kstrtoul(buf, 10, &data))
+        return -EINVAL;
+    gHallEventInfo.disable_event = (unsigned int)data;
 
     return count;
 }
@@ -276,7 +277,7 @@ static void hall_sensor_remove(struct platform_device *pdev)
     pr_info("[Hall sensor] : %s\n",__FUNCTION__);
     destroy_workqueue(pdata->hall_work);
     input_unregister_device(pdata->input_hall);
-    free_irq(pdata->irq, 0);
+    free_irq(pdata->irq, pdata);
 }
 
 static const struct of_device_id hall_sensor_device_of_match[]  = {

@@ -21,8 +21,8 @@
 #include <linux/delay.h>
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
-#include <linux/of_gpio.h>
 #include <linux/of.h>
+#include <linux/uaccess.h>
 
 #if defined(CONFIG_DEBUG_FS)
 
@@ -59,7 +59,8 @@ static void print_child_node(struct device_node *node, int depth) {
     for_each_child_of_node(node, child)
 	{
         pr_info("%s{ name = %s (%s)\n", indent, child->name, child->full_name);
-        pr_info("%s  type = %s\n", indent, child->type);
+        pr_info("%s  type = %s\n", indent,
+                (const char *)of_get_property(child, "device_type", NULL) ?: "<none>");
 
         for (properties = child->properties; properties != NULL; properties = properties->next)
 		{
@@ -74,14 +75,14 @@ static void print_device_tree_node(struct device_node *node, int depth) {
     struct property    *properties;
 
 	pr_info("{ name = %s (%s)\n", node->name, node->full_name);
-	pr_info("  type = %s\n", node->type);
+	pr_info("  type = %s\n",
+		(const char *)of_get_property(node, "device_type", NULL) ?: "<none>");
 
 	for (properties = node->properties; properties != NULL; properties = properties->next)
 	{
 		pr_info("  %s (%d)\n", properties->name, properties->length);
     }
-	if(node->child != NULL)
-		print_child_node(node, 1);
+	print_child_node(node, 1);
 	pr_info("}\n");
 }
 
@@ -98,8 +99,11 @@ static ssize_t find_pro_by_name_write(struct file *file, const char __user *buf,
 	struct device_node *test_node = NULL;
 	char node_name[125];
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 
 	test_node = of_find_node_by_name(of_find_node_by_path("/"), node_name);
 	if(test_node != NULL)
@@ -116,8 +120,11 @@ static ssize_t find_pro_by_path_write(struct file *file, const char __user *buf,
 	struct device_node *test_node = NULL;
 	char node_name[125];
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 
 	test_node = of_find_node_by_path(node_name);
 	if(test_node != NULL)
@@ -138,8 +145,11 @@ static ssize_t pp_of_u32_write(struct file *file, const char __user *buf,
 	int ret = 0;
 	u32 tmp;
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 	cp = strchr(node_name, ':');
 	size = strlen(cp);
 	node_name[count-size-1]=0;
@@ -164,8 +174,11 @@ static ssize_t pp_of_string_write(struct file *file, const char __user *buf,
 	int size=0;
 	const char *data;
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 	cp = strchr(node_name, ':');
 	size = strlen(cp);
 	node_name[count-size-1]=0;
@@ -187,8 +200,11 @@ static ssize_t pp_of_gpio_write(struct file *file, const char __user *buf,
 	int size=0;
 	int data;
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 	cp = strchr(node_name, ':');
 	size = strlen(cp);
 	node_name[count-size-1]=0;
@@ -211,8 +227,11 @@ static ssize_t pp_of_array_write(struct file *file, const char __user *buf,
 	int i=0, size=0, len;
 	const char *data;
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 	cp = strchr(node_name, ':');
 	size = strlen(cp);
 	node_name[count-size-1]=0;
@@ -243,8 +262,11 @@ static ssize_t pp_of_point_write(struct file *file, const char __user *buf,
 	char *cp;
 	int size=0;
 
-	memcpy(&node_name, buf, count);
-	node_name[count-1] = 0;
+	if (count == 0 || count >= sizeof(node_name))
+		return -EINVAL;
+	if (copy_from_user(node_name, buf, count))
+		return -EFAULT;
+	node_name[count - 1] = 0;
 	cp = strchr(node_name, ':');
 	size = strlen(cp);
 	node_name[count-size-1]=0;
@@ -260,33 +282,33 @@ static ssize_t pp_of_point_write(struct file *file, const char __user *buf,
 }
 
 
-const struct file_operations dump_all_tree_ops = {
+static const struct file_operations dump_all_tree_ops = {
 	.read = dump_all_tree_name,
 };
-const struct file_operations find_pro_by_name_ops = {
+static const struct file_operations find_pro_by_name_ops = {
 	.write = find_pro_by_name_write,
 };
-const struct file_operations find_pro_by_path_ops = {
+static const struct file_operations find_pro_by_path_ops = {
 	.write = find_pro_by_path_write,
 };
-const struct file_operations pp_of_u32_ops = {
+static const struct file_operations pp_of_u32_ops = {
 	.write = pp_of_u32_write,
 };
-const struct file_operations pp_of_string_ops = {
+static const struct file_operations pp_of_string_ops = {
 	.write = pp_of_string_write,
 };
-const struct file_operations pp_of_gpio_ops = {
+static const struct file_operations pp_of_gpio_ops = {
 	.write = pp_of_gpio_write,
 };
-const struct file_operations pp_of_array_ops = {
+static const struct file_operations pp_of_array_ops = {
 	.write = pp_of_array_write,
 };
-const struct file_operations pp_of_point_ops = {
+static const struct file_operations pp_of_point_ops = {
 	.write = pp_of_point_write,
 };
 
-struct dentry *dt_ctrl_dent;
-struct dentry *dt_ctrl_dfile;
+static struct dentry *dt_ctrl_dent;
+static struct dentry *dt_ctrl_dfile;
 static void device_tree_debugfs_init(void)
 {
 	dt_ctrl_dent = debugfs_create_dir("device_tree_info", 0);

@@ -9,7 +9,7 @@
 
 #define FIH_APR_PROC_MFR_NAME  "modemfailurereason"
 #define MAX_SSR_REASON_LEN 81U
-char fih_failure_reason[MAX_SSR_REASON_LEN];
+static char fih_failure_reason[MAX_SSR_REASON_LEN];
 static struct proc_dir_entry *entry_apr_mfr;
 
 
@@ -54,7 +54,7 @@ static int __init fih_apr_init(void)
 exit_mfr:
 	remove_proc_entry(FIH_APR_PROC_MFR_NAME, NULL);
 
-	return (1);
+	return -ENOMEM;
 }
 
 

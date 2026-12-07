@@ -169,6 +169,8 @@ struct st_swid_table{
 	char  pcba_description[640];
 };
 
+extern struct st_swid_table fih_swid_table;
+
 void fih_swid_setup(void);
 void fih_swid_print(struct st_swid_table *tb);
 void fih_swid_read(struct st_swid_table *tb);

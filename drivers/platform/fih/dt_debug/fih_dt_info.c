@@ -21,7 +21,6 @@
 #include <linux/delay.h>
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
-#include <linux/of_gpio.h>
 #include <linux/of.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
@@ -29,8 +28,8 @@
 
 #define NODE_NAME	"fih_info_management"
 #define PP_NAME_SIZE	125
-char pp_name[PP_NAME_SIZE];
-struct device_node *fih_dt_node = NULL;
+static char pp_name[PP_NAME_SIZE];
+static struct device_node *fih_dt_node = NULL;
 
 static int fih_dt_proc_open(struct seq_file *m, void *v)
 {
@@ -50,15 +49,14 @@ static int fih_dt_proc_open(struct seq_file *m, void *v)
 }
 
 
-ssize_t fih_dt_proc_write(struct file *file, const char  __user *buffer,
+static ssize_t fih_dt_proc_write(struct file *file, const char __user *buffer,
 					size_t count, loff_t *data)
 {
 	const char *ret_data;
 
-	if(count <=2)
-	{
-		pr_info("input node is NULL \n");
-		return -EFAULT;
+	if (count <= 2 || count >= PP_NAME_SIZE) {
+		pr_info("input node invalid\n");
+		return -EINVAL;
 	}
 
 	if ( copy_from_user(pp_name, buffer, count) )
