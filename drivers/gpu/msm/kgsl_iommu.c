@@ -1118,6 +1118,7 @@ static struct kgsl_iommu_pt *
 _alloc_pt(struct device *dev, struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 {
 	struct kgsl_iommu_pt *iommu_pt;
+	struct iommu_domain *existing;
 	const struct bus_type *bus = kgsl_mmu_get_bus(dev);
 
 	if (bus == NULL)
@@ -1127,12 +1128,19 @@ _alloc_pt(struct device *dev, struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 	if (iommu_pt == NULL)
 		return ERR_PTR(-ENOMEM);
 
-	iommu_pt->domain = iommu_paging_domain_alloc(dev);
-	if (IS_ERR(iommu_pt->domain)) {
-		int ret = PTR_ERR(iommu_pt->domain);
+	existing = iommu_get_domain_for_dev(dev);
+	if (existing && pt->name == KGSL_MMU_GLOBAL_PT) {
+		iommu_pt->domain = existing;
+		iommu_pt->attached = true;
+		iommu_pt->is_default_domain = true;
+	} else {
+		iommu_pt->domain = iommu_paging_domain_alloc(dev);
+		if (IS_ERR(iommu_pt->domain)) {
+			int ret = PTR_ERR(iommu_pt->domain);
 
-		kfree(iommu_pt);
-		return ERR_PTR(ret);
+			kfree(iommu_pt);
+			return ERR_PTR(ret);
+		}
 	}
 
 	pt->pt_ops = &iommu_pt_ops;
@@ -1159,10 +1167,12 @@ static void _free_pt(struct kgsl_iommu_context *ctx, struct kgsl_pagetable *pt)
 	if (iommu_pt == NULL)
 		return;
 
-	_detach_pt(iommu_pt, ctx);
+	if (!iommu_pt->is_default_domain) {
+		_detach_pt(iommu_pt, ctx);
 
-	if (iommu_pt->domain != NULL)
-		iommu_domain_free(iommu_pt->domain);
+		if (iommu_pt->domain != NULL)
+			iommu_domain_free(iommu_pt->domain);
+	}
 	kfree(iommu_pt);
 }
 
@@ -1242,8 +1252,9 @@ static int _init_global_pt(struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 	if (ret)
 		goto done;
 
-	iommu_set_fault_handler(iommu_pt->domain,
-				kgsl_iommu_fault_handler, pt);
+	if (!iommu_pt->is_default_domain)
+		iommu_set_fault_handler(iommu_pt->domain,
+					kgsl_iommu_fault_handler, pt);
 
 	/*
 	 * 6.12 removed DOMAIN_ATTR_CONTEXT_BANK. The GPU is always
@@ -2718,10 +2729,41 @@ static int _kgsl_iommu_probe(struct kgsl_device *device,
 		&device->mmu.secure_align_mask))
 		device->mmu.secure_align_mask = 0xfff;
 
-	/* Fill out the rest of the devices in the node */
-	ret = of_platform_populate(node, NULL, NULL, iommu_dev);
-	if (ret)
-		return ret;
+	/*
+	 * Create child context-bank platform devices with adreno_smmu drvdata
+	 * pre-populated before platform_device_add() triggers iommu_probe_device()
+	 * and qcom_adreno_smmu_init_context() on arm-smmu-qcom.
+	 */
+	for_each_child_of_node(node, child) {
+		struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
+		struct platform_device *cb_pdev;
+
+		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))
+			continue;
+
+		cb_pdev = of_find_device_by_node(child);
+		if (cb_pdev) {
+			put_device(&cb_pdev->dev);
+			continue;
+		}
+
+		cb_pdev = platform_device_alloc(child->name, PLATFORM_DEVID_NONE);
+		if (!cb_pdev) {
+			of_node_put(child);
+			return -ENOMEM;
+		}
+
+		cb_pdev->dev.parent = iommu_dev;
+		device_set_node(&cb_pdev->dev, of_fwnode_handle(of_node_get(child)));
+		platform_set_drvdata(cb_pdev, &adreno_dev->adreno_smmu);
+
+		ret = platform_device_add(cb_pdev);
+		if (ret) {
+			of_node_put(child);
+			platform_device_put(cb_pdev);
+			return ret;
+		}
+	}
 
 	for_each_child_of_node(node, child) {
 		if (!of_device_is_compatible(child, "qcom,smmu-kgsl-cb"))

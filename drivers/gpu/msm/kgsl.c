@@ -1400,11 +1400,11 @@ struct msm_bus_scale_pdata *kgsl_get_bus_scale_table(struct kgsl_device *device)
 	snprintf(str, sizeof(str), "qcom,gpu-bus-table-ddr%d",
 		of_fdt_get_ddrtype());
 
-	child = of_find_compatible_node(parent, NULL, str);
+	child = of_get_compatible_child(parent, str);
 
 	/* Go with the first bus table node */
 	if (child == NULL)
-		child = of_find_compatible_node(parent, NULL,
+		child = of_get_compatible_child(parent,
 			"qcom,gpu-bus-table");
 
 	if (child) {
@@ -5487,8 +5487,16 @@ _flush_mem_workqueue(struct work_struct *work)
 	flush_workqueue(kgsl_driver.mem_workqueue);
 }
 
+int __init kgsl_3d_init(void);
+void kgsl_3d_exit(void);
+static bool kgsl_3d_registered;
+
 static void kgsl_core_exit(void)
 {
+	if (kgsl_3d_registered) {
+		kgsl_3d_exit();
+		kgsl_3d_registered = false;
+	}
 	if (kgsl_driver.workqueue) {
 		destroy_workqueue(kgsl_driver.workqueue);
 		kgsl_driver.workqueue = NULL;
@@ -5635,6 +5643,11 @@ static int __init kgsl_core_init(void)
 	memfree.list = kcalloc(MEMFREE_ENTRIES, sizeof(struct memfree_entry),
 		GFP_KERNEL);
 
+	result = kgsl_3d_init();
+	if (result)
+		goto err;
+	kgsl_3d_registered = true;
+
 	return 0;
 
 err:
@@ -5647,3 +5660,5 @@ module_exit(kgsl_core_exit);
 
 MODULE_DESCRIPTION("MSM GPU driver");
 MODULE_LICENSE("GPL v2");
+MODULE_ALIAS("platform:kgsl_3d");
+MODULE_IMPORT_NS("DMA_BUF");
