@@ -2249,6 +2249,20 @@ end:
 	return ret;
 }
 
+void mdss_fb_release_fbcon_splash(struct msm_fb_data_type *mfd)
+{
+	char __iomem *splash_base;
+
+	if (!mfd || !mfd->fbcon_splash_base)
+		return;
+
+	splash_base = mfd->fbcon_splash_base;
+	mfd->fbcon_splash_base = NULL;
+	if (mfd->fbi && mfd->fbi->screen_base == splash_base)
+		mfd->fbi->screen_base = NULL;
+	devm_iounmap(&mfd->pdev->dev, splash_base);
+}
+
 void mdss_fb_free_fb_ion_memory(struct msm_fb_data_type *mfd)
 {
 	if (!mfd) {
@@ -2258,6 +2272,12 @@ void mdss_fb_free_fb_ion_memory(struct msm_fb_data_type *mfd)
 
 	if (!mfd->fbi->screen_base)
 		return;
+
+	if (mfd->fbcon_splash_base &&
+	    mfd->fbi->screen_base == mfd->fbcon_splash_base) {
+		mdss_fb_release_fbcon_splash(mfd);
+		return;
+	}
 
 	if (!mfd->fbmem_buf) {
 		pr_err("invalid input parameters for fb%d\n", mfd->index);
@@ -2417,6 +2437,10 @@ static int mdss_fb_fbmem_ion_mmap(struct fb_info *info,
 
 	mdss_fb_blank_blank(mfd, MDSS_PANEL_POWER_OFF);
 	mdss_fb_blank_unblank(mfd);
+
+	if (mfd->fbcon_splash_base &&
+	    mfd->fbi->screen_base == mfd->fbcon_splash_base)
+		mdss_fb_release_fbcon_splash(mfd);
 
 	if (!mfd->fbi->screen_base) {
 		rc = mdss_fb_alloc_fb_ion_memory(mfd, fb_size);
@@ -2871,9 +2895,11 @@ static int mdss_fb_register(struct msm_fb_data_type *mfd)
 		    resource_size(&res) >= map_size) {
 			fbi->screen_base = devm_ioremap_wc(&mfd->pdev->dev,
 							   res.start, map_size);
-			if (fbi->screen_base)
+			if (fbi->screen_base) {
+				mfd->fbcon_splash_base = fbi->screen_base;
 				pr_info("fb%d: mapped cont_splash %pa (%pa bytes) for fbcon\n",
 					mfd->index, &res.start, &map_size);
+			}
 		}
 		of_node_put(splash_np);
 	}
