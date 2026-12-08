@@ -420,6 +420,7 @@ static int try_load_pl2_modules(uint64_t elapsed_ms)
 		}
 
 		while (fgets(line, sizeof(line), fp) != NULL) {
+			const char *p = line;
 			const char *mod_name;
 			const char *slash;
 			size_t len = strlen(line);
@@ -432,11 +433,14 @@ static int try_load_pl2_modules(uint64_t elapsed_ms)
 					   line[len - 1] == '\t'))
 				line[--len] = '\0';
 
-			if (len == 0 || line[0] == '#')
+			while (*p == ' ' || *p == '\t')
+				p++;
+
+			if (*p == '\0' || *p == '#')
 				continue;
 
-			slash = strrchr(line, '/');
-			mod_name = slash ? (slash + 1) : line;
+			slash = strrchr(p, '/');
+			mod_name = slash ? (slash + 1) : p;
 			if (*mod_name == '\0')
 				continue;
 
@@ -721,6 +725,7 @@ static pid_t spawn_logcat(void)
 {
 	pid_t pid;
 	int ns_fd;
+	int root_fd;
 	char *const argv[] = {
 		"/system/bin/logcat",
 		"-b", "all",
@@ -743,12 +748,23 @@ static pid_t spawn_logcat(void)
 	ns_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
 	if (ns_fd < 0)
 		_exit(126);
-	if (setns(ns_fd, CLONE_NEWNS) != 0)
+	root_fd = open("/proc/1/root", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (root_fd < 0) {
+		close(ns_fd);
 		_exit(126);
+	}
+	if (setns(ns_fd, CLONE_NEWNS) != 0) {
+		close(root_fd);
+		close(ns_fd);
+		_exit(126);
+	}
 	close(ns_fd);
 
-	if (chdir("/proc/1/root") != 0 || chroot(".") != 0 || chdir("/") != 0)
+	if (fchdir(root_fd) != 0 || chroot(".") != 0 || chdir("/") != 0) {
+		close(root_fd);
 		_exit(126);
+	}
+	close(root_fd);
 
 	{
 		int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
