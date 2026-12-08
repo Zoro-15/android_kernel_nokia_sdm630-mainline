@@ -286,17 +286,13 @@ static int fts_input_dev_init( struct i2c_client *client, struct fts_ts_data *da
     if (err)
     {
         FTS_ERROR("Input device registration failed");
-        goto free_inputdev;
+        FTS_FUNC_EXIT();
+        return err;
     }
 
     FTS_FUNC_EXIT();
 
     return 0;
-
-free_inputdev:
-    input_free_device(input_dev);
-    FTS_FUNC_EXIT();
-    return err;
 
 }
 
@@ -1046,6 +1042,8 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
     /* reset, irq gpio info */
     pdata->reset_gpio = of_get_named_gpio(np, "focaltech,reset-gpio", 0);
     pdata->reset_gpio_flags = 0;
+    if (pdata->reset_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (pdata->reset_gpio < 0)
     {
         FTS_ERROR("Unable to get reset_gpio");
@@ -1053,6 +1051,8 @@ static int fts_parse_dt(struct device *dev, struct fts_ts_platform_data *pdata)
 
     pdata->irq_gpio = of_get_named_gpio(np, "focaltech,irq-gpio", 0);
     pdata->irq_gpio_flags = 0;
+    if (pdata->irq_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
     if (pdata->irq_gpio < 0)
     {
         FTS_ERROR("Unable to get irq_gpio");
@@ -1283,6 +1283,8 @@ static int fts_ts_probe(struct i2c_client *client)
             return -ENOMEM;
         }
         err = fts_parse_dt(&client->dev, pdata);
+        if (err == -EPROBE_DEFER)
+            return err;
         if (err)
         {
             FTS_ERROR("[DTS]DT parsing failed");
@@ -1337,18 +1339,7 @@ static int fts_ts_probe(struct i2c_client *client)
     fts_i2c_client = client;
     fts_input_dev = input_dev;
 
-	spin_lock_init(&fts_wq_data->irq_lock);
-
-    err = fts_input_dev_init(client, data, input_dev, pdata);
-    if (err)
-    {
-        FTS_ERROR("[INPUT]Failed to init input device");
-        input_free_device(input_dev);
-        FTS_FUNC_EXIT();
-        BBOX_TP_PROBE_FAILED
-        return err;
-    }
-
+    spin_lock_init(&fts_wq_data->irq_lock);
 
     fts_ctpm_get_upgrade_array();
 
@@ -1361,7 +1352,7 @@ static int fts_ts_probe(struct i2c_client *client)
     if (err < 0)
     {
         FTS_ERROR("[GPIO]Failed to configure the gpios");
-        goto free_gpio;
+        goto free_input;
     }
 
     fts_reset_proc(200);
@@ -1369,6 +1360,14 @@ static int fts_ts_probe(struct i2c_client *client)
     if (err < 0)
     {
         FTS_ERROR("[GPIO] %s, Failed to wait tp to valid\n", __func__);
+        err = -ENODEV;
+        goto free_gpio;
+    }
+
+    err = fts_input_dev_init(client, data, input_dev, pdata);
+    if (err)
+    {
+        FTS_ERROR("[INPUT]Failed to init input device");
         goto free_gpio;
     }
 
@@ -1378,7 +1377,7 @@ static int fts_ts_probe(struct i2c_client *client)
     if (err)
     {
         FTS_ERROR("Request irq failed!");
-        goto free_gpio;
+        goto free_input_reg;
     }
 
     fts_irq_disable();
@@ -1463,12 +1462,17 @@ static int fts_ts_probe(struct i2c_client *client)
     FTS_FUNC_EXIT();
     return 0;
 
-free_gpio:
+free_input_reg:
     input_unregister_device(input_dev);
+    input_dev = NULL;
+free_gpio:
     if (gpio_is_valid(pdata->reset_gpio))
         gpio_free(pdata->reset_gpio);
     if (gpio_is_valid(pdata->irq_gpio))
         gpio_free(pdata->irq_gpio);
+free_input:
+    if (input_dev)
+        input_free_device(input_dev);
     BBOX_TP_PROBE_FAILED
     return err;
 
