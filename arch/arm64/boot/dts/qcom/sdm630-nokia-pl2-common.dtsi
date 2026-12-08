@@ -1690,3 +1690,4 @@
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
 #include "sdm630-nokia-pl2-audio.dtsi"
+#include "sdm630-nokia-pl2-camera.dtsi"
