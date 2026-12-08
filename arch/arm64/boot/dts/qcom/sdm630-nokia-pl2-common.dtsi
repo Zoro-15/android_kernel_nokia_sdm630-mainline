@@ -964,7 +964,7 @@
 		interrupts = <GIC_SPI 287 IRQ_TYPE_LEVEL_HIGH>;
 		qcom,hfi = "venus";
 		qcom,hfi-version = "3xx";
-		qcom,firmware-name = "qcom/venus-4.4/venus";
+		qcom,firmware-name = "venus";
 		qcom,sw-power-collapse;
 		qcom,max-secure-instances = <5>;
 		qcom,slave-side-cp;
