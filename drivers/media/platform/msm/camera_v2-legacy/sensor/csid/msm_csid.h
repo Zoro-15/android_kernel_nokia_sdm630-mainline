@@ -109,6 +109,7 @@ struct csid_device {
 	struct camera_vreg_t *csid_vreg;
 	struct regulator *csid_reg_ptr[MAX_REGULATOR];
 	int32_t regulator_count;
+	struct device *power_domain;
 	uint8_t is_testmode;
 	struct msm_camera_csid_testmode_parms testmode_params;
 	struct msm_camera_csid_params  current_csid_params;

@@ -1099,10 +1099,13 @@ static int cpp_init_hardware(struct cpp_device *cpp_dev)
 	cpp_dev->turbo_vote = 0;
 	cpp_dev->fault_status = CPP_IOMMU_FAULT_NONE;
 
-	rc = msm_camera_regulator_enable(cpp_dev->cpp_vdd,
-		cpp_dev->num_reg, true);
+	if (cpp_dev->power_domain)
+		rc = msm_camera_enable_power_domain(cpp_dev->power_domain, true);
+	else
+		rc = msm_camera_regulator_enable(cpp_dev->cpp_vdd,
+			cpp_dev->num_reg, true);
 	if (rc < 0) {
-		pr_err("%s: failed to enable regulators\n", __func__);
+		pr_err("%s: failed to enable regulators/power domain\n", __func__);
 		goto reg_enable_failed;
 	}
 
@@ -1204,8 +1207,11 @@ ahb_vote_fail:
 	msm_camera_clk_enable(&cpp_dev->pdev->dev, cpp_dev->clk_info,
 		cpp_dev->cpp_clk, cpp_dev->num_clks, false);
 clk_failed:
-	msm_camera_regulator_enable(cpp_dev->cpp_vdd,
-		cpp_dev->num_reg, false);
+	if (cpp_dev->power_domain)
+		msm_camera_enable_power_domain(cpp_dev->power_domain, false);
+	else
+		msm_camera_regulator_enable(cpp_dev->cpp_vdd,
+			cpp_dev->num_reg, false);
 reg_enable_failed:
 	return rc;
 }
@@ -1226,7 +1232,10 @@ static void cpp_release_hardware(struct cpp_device *cpp_dev)
 		pr_err("%s: failed to remove vote for AHB\n", __func__);
 	msm_camera_clk_enable(&cpp_dev->pdev->dev, cpp_dev->clk_info,
 		cpp_dev->cpp_clk, cpp_dev->num_clks, false);
-	msm_camera_regulator_enable(cpp_dev->cpp_vdd, cpp_dev->num_reg, false);
+	if (cpp_dev->power_domain)
+		msm_camera_enable_power_domain(cpp_dev->power_domain, false);
+	else
+		msm_camera_regulator_enable(cpp_dev->cpp_vdd, cpp_dev->num_reg, false);
 	if (cpp_dev->stream_cnt > 0) {
 		pr_warn("stream count active\n");
 		rc = msm_cpp_update_bandwidth_setting(cpp_dev, 0, 0);
@@ -4499,6 +4508,8 @@ static  int msm_cpp_update_gdscr_status(struct cpp_device *cpp_dev,
 		rc = -EINVAL;
 		goto end;
 	}
+	if (cpp_dev->power_domain)
+		return 0;
 	msm_cpp_reg_idx = msm_cpp_get_regulator_index(cpp_dev, "vdd");
 	if (msm_cpp_reg_idx < 0) {
 		pr_err(" Fail to regulator index\n");
@@ -4692,10 +4703,16 @@ static int cpp_probe(struct platform_device *pdev)
 		goto get_reg_err;
 	}
 
-	rc = msm_camera_get_regulator_info(pdev, &cpp_dev->cpp_vdd,
-		&cpp_dev->num_reg);
+	if (of_property_read_bool(pdev->dev.of_node, "power-domains")) {
+		rc = msm_camera_get_power_domain(pdev, "cpp",
+			&cpp_dev->power_domain);
+	} else {
+		rc = msm_camera_get_regulator_info(pdev, &cpp_dev->cpp_vdd,
+			&cpp_dev->num_reg);
+	}
 	if (rc < 0) {
-		pr_err("%s: failed to get the regulators\n", __func__);
+		pr_err("%s: failed to get the regulators/power domain\n",
+			__func__);
 		goto get_reset_err;
 	}
 
@@ -4786,6 +4803,8 @@ bus_de_init:
 cpp_probe_init_error:
 	media_entity_cleanup(&cpp_dev->msm_sd.sd.entity);
 	msm_sd_unregister(&cpp_dev->msm_sd);
+	if (cpp_dev->power_domain)
+		msm_camera_put_power_domain(pdev, &cpp_dev->power_domain);
 get_reset_err:
 	reset_control_put(cpp_dev->micro_iface_reset);
 get_reg_err:
@@ -4840,8 +4859,11 @@ static void cpp_device_remove(struct platform_device *dev)
 	msm_camera_put_reg_base(dev, cpp_dev->base, "cpp", true);
 	msm_camera_put_reg_base(dev, cpp_dev->vbif_base, "cpp_vbif", false);
 	msm_camera_put_reg_base(dev, cpp_dev->cpp_hw_base, "cpp_hw", true);
-	msm_camera_put_regulators(dev, &cpp_dev->cpp_vdd,
-		cpp_dev->num_reg);
+	if (cpp_dev->power_domain)
+		msm_camera_put_power_domain(dev, &cpp_dev->power_domain);
+	else
+		msm_camera_put_regulators(dev, &cpp_dev->cpp_vdd,
+			cpp_dev->num_reg);
 	msm_camera_put_clk_info(dev, &cpp_dev->clk_info,
 		&cpp_dev->cpp_clk, cpp_dev->num_clks);
 	msm_camera_unregister_bus_client(CAM_BUS_CLIENT_CPP);

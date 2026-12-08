@@ -25,6 +25,8 @@
 #include <linux/of_platform.h>
 #include <linux/msm-bus.h>
 #include <linux/clk.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_runtime.h>
 #include "cam_soc_api.h"
 
 struct msm_cam_bus_pscale_data {
@@ -1091,3 +1093,60 @@ uint32_t msm_camera_unregister_bus_client(enum cam_bus_client id)
 	return 0;
 }
 EXPORT_SYMBOL(msm_camera_unregister_bus_client);
+
+int msm_camera_get_power_domain(struct platform_device *pdev,
+	const char *name, struct device **pd_out)
+{
+	struct device *pd;
+
+	if (!pdev || !pd_out)
+		return -EINVAL;
+
+	/* Platform core attaches a single domain before probe. */
+	if (pdev->dev.pm_domain) {
+		*pd_out = &pdev->dev;
+		pm_runtime_enable(*pd_out);
+		return 0;
+	}
+
+	if (!name)
+		return -ENODEV;
+
+	pd = dev_pm_domain_attach_by_name(&pdev->dev, name);
+	if (IS_ERR_OR_NULL(pd))
+		return PTR_ERR(pd) ?: -ENODEV;
+
+	*pd_out = pd;
+	return 0;
+}
+EXPORT_SYMBOL(msm_camera_get_power_domain);
+
+int msm_camera_enable_power_domain(struct device *pd, int enable)
+{
+	int rc;
+
+	if (!pd)
+		return -ENODEV;
+
+	if (enable)
+		return pm_runtime_resume_and_get(pd);
+
+	rc = pm_runtime_put_sync(pd);
+	return rc < 0 ? rc : 0;
+}
+EXPORT_SYMBOL(msm_camera_enable_power_domain);
+
+void msm_camera_put_power_domain(struct platform_device *pdev,
+	struct device **pd_ptr)
+{
+	if (!pd_ptr || !*pd_ptr)
+		return;
+
+	if (pdev && *pd_ptr == &pdev->dev)
+		pm_runtime_disable(*pd_ptr);
+	else
+		dev_pm_domain_detach(*pd_ptr, true);
+
+	*pd_ptr = NULL;
+}
+EXPORT_SYMBOL(msm_camera_put_power_domain);

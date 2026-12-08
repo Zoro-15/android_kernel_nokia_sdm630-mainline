@@ -1327,8 +1327,12 @@ static int jpegdma_probe(struct platform_device *pdev)
 		goto error_mem_resources;
 
 	/* get all the regulators */
-	ret = msm_camera_get_regulator_info(pdev, &jpegdma->dma_vdd,
-		&jpegdma->num_reg);
+	if (of_property_read_bool(pdev->dev.of_node, "power-domains"))
+		ret = msm_camera_get_power_domain(pdev, "jpeg",
+			&jpegdma->power_domain);
+	else
+		ret = msm_camera_get_regulator_info(pdev, &jpegdma->dma_vdd,
+			&jpegdma->num_reg);
 	if (ret < 0)
 		goto error_get_regulators;
 
@@ -1447,8 +1451,11 @@ error_qos_get:
 	msm_camera_put_clk_info(pdev, &jpegdma->jpeg_clk_info,
 		&jpegdma->clk, jpegdma->num_clk);
 error_get_clocks:
-	msm_camera_put_regulators(pdev, &jpegdma->dma_vdd,
-		jpegdma->num_reg);
+	if (jpegdma->power_domain)
+		msm_camera_put_power_domain(pdev, &jpegdma->power_domain);
+	else
+		msm_camera_put_regulators(pdev, &jpegdma->dma_vdd,
+			jpegdma->num_reg);
 error_get_regulators:
 	msm_jpegdma_hw_release_mem_resources(jpegdma);
 error_mem_resources:
@@ -1475,8 +1482,11 @@ static void jpegdma_device_remove(struct platform_device *pdev)
 	/* unregister bus client */
 	msm_camera_unregister_bus_client(dma->bus_client);
 	/* release all the regulators */
-	msm_camera_put_regulators(dma->pdev, &dma->dma_vdd,
-		dma->num_reg);
+	if (dma->power_domain)
+		msm_camera_put_power_domain(dma->pdev, &dma->power_domain);
+	else
+		msm_camera_put_regulators(dma->pdev, &dma->dma_vdd,
+			dma->num_reg);
 	/* release all the clocks */
 	msm_camera_put_clk_info(dma->pdev, &dma->jpeg_clk_info,
 		&dma->clk, dma->num_clk);

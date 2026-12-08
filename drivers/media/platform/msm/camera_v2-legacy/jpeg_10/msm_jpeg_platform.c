@@ -325,8 +325,12 @@ int msm_jpeg_platform_init(irqreturn_t (*handler)(int, void *),
 	pgmn_dev->state = MSM_JPEG_IDLE;
 
 	/* enable all regulators */
-	rc = msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
-		pgmn_dev->num_reg, true);
+	if (pgmn_dev->power_domain)
+		rc = msm_camera_enable_power_domain(pgmn_dev->power_domain,
+			true);
+	else
+		rc = msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
+			pgmn_dev->num_reg, true);
 	if (rc < 0) {
 		JPEG_PR_ERR("%s: failed to enable regulators\n", __func__);
 		goto err_reg_enable;
@@ -389,8 +393,11 @@ err_fail_iommu:
 	msm_camera_clk_enable(&pdev->dev, pgmn_dev->jpeg_clk_info,
 		pgmn_dev->jpeg_clk, pgmn_dev->num_clk, false);
 err_clk_enable:
-	msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
-		pgmn_dev->num_reg, false);
+	if (pgmn_dev->power_domain)
+		msm_camera_enable_power_domain(pgmn_dev->power_domain, false);
+	else
+		msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
+			pgmn_dev->num_reg, false);
 err_reg_enable:
 	return rc;
 }
@@ -450,8 +457,12 @@ int msm_jpeg_platform_setup(struct msm_jpeg_device *pgmn_dev)
 	}
 
 	/* get all the regulators information */
-	rc = msm_camera_get_regulator_info(pdev, &pgmn_dev->jpeg_vdd,
-		&pgmn_dev->num_reg);
+	if (of_property_read_bool(pdev->dev.of_node, "power-domains"))
+		rc = msm_camera_get_power_domain(pdev, "jpeg",
+			&pgmn_dev->power_domain);
+	else
+		rc = msm_camera_get_regulator_info(pdev, &pgmn_dev->jpeg_vdd,
+			&pgmn_dev->num_reg);
 	if (rc < 0) {
 		JPEG_PR_ERR("%s: failed to get the regulators\n", __func__);
 		rc = -ENXIO;
@@ -504,8 +515,11 @@ int msm_jpeg_platform_setup(struct msm_jpeg_device *pgmn_dev)
 err_res_size:
 	msm_camera_unregister_bus_client(pgmn_dev->bus_client);
 err_reg_bus:
-	msm_camera_put_regulators(pdev, &pgmn_dev->jpeg_vdd,
-		pgmn_dev->num_reg);
+	if (pgmn_dev->power_domain)
+		msm_camera_put_power_domain(pdev, &pgmn_dev->power_domain);
+	else
+		msm_camera_put_regulators(pdev, &pgmn_dev->jpeg_vdd,
+			pgmn_dev->num_reg);
 err_jpeg_get_reg:
 	msm_camera_put_clk_info(pdev, &pgmn_dev->jpeg_clk_info,
 		&pgmn_dev->jpeg_clk, pgmn_dev->num_clk);
@@ -523,8 +537,12 @@ void msm_jpeg_platform_cleanup(struct msm_jpeg_device *pgmn_dev)
 	/* unregister the bus client */
 	msm_camera_unregister_bus_client(pgmn_dev->bus_client);
 	/* release the regulators */
-	msm_camera_put_regulators(pgmn_dev->pdev, &pgmn_dev->jpeg_vdd,
-		pgmn_dev->num_reg);
+	if (pgmn_dev->power_domain)
+		msm_camera_put_power_domain(pgmn_dev->pdev,
+			&pgmn_dev->power_domain);
+	else
+		msm_camera_put_regulators(pgmn_dev->pdev, &pgmn_dev->jpeg_vdd,
+			pgmn_dev->num_reg);
 	/* release all the clocks */
 	msm_camera_put_clk_info(pgmn_dev->pdev, &pgmn_dev->jpeg_clk_info,
 		&pgmn_dev->jpeg_clk, pgmn_dev->num_clk);
@@ -564,8 +582,11 @@ int msm_jpeg_platform_release(void *context)
 	JPEG_DBG("%s:%d] clock disbale done", __func__, __LINE__);
 
 	/* disable all the regulators */
-	msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
-		pgmn_dev->num_reg, false);
+	if (pgmn_dev->power_domain)
+		msm_camera_enable_power_domain(pgmn_dev->power_domain, false);
+	else
+		msm_camera_regulator_enable(pgmn_dev->jpeg_vdd,
+			pgmn_dev->num_reg, false);
 	JPEG_DBG("%s:%d] regulator disable done", __func__, __LINE__);
 
 	pgmn_dev->state = MSM_JPEG_IDLE;

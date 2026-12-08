@@ -177,6 +177,7 @@ struct cci_device {
 	struct camera_vreg_t *cci_vreg;
 	struct regulator *cci_reg_ptr[MAX_REGULATOR];
 	int32_t regulator_count;
+	struct device *power_domain;
 	uint8_t payload_size;
 	uint8_t support_seq_write;
 	struct workqueue_struct *write_wq[MASTER_MAX];

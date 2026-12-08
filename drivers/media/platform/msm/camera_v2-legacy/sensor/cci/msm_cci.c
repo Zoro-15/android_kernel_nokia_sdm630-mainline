@@ -23,6 +23,7 @@
 #include "msm_camera_io_util.h"
 #include "msm_camera_dt_util.h"
 #include "cam_hw_ops.h"
+#include "cam_soc_api.h"
 
 #define V4L2_IDENT_CCI 50005
 #define CCI_I2C_QUEUE_0_SIZE 64
@@ -1399,6 +1400,15 @@ static int32_t msm_cci_init(struct v4l2_subdev *sd,
 		goto request_gpio_failed;
 	}
 
+	if (cci_dev->power_domain) {
+		rc = msm_camera_enable_power_domain(cci_dev->power_domain, true);
+		if (rc < 0) {
+			pr_err("%s:%d cci power_domain enable failed\n",
+				__func__, __LINE__);
+			goto power_domain_failed;
+		}
+	}
+
 	rc = msm_camera_config_vreg(&cci_dev->pdev->dev, cci_dev->cci_vreg,
 		cci_dev->regulator_count, NULL, 0, &cci_dev->cci_reg_ptr[0], 1);
 	if (rc < 0) {
@@ -1535,6 +1545,9 @@ reg_enable_failed:
 	msm_camera_config_vreg(&cci_dev->pdev->dev, cci_dev->cci_vreg,
 		cci_dev->regulator_count, NULL, 0, &cci_dev->cci_reg_ptr[0], 0);
 clk_enable_failed:
+	if (cci_dev->power_domain)
+		msm_camera_enable_power_domain(cci_dev->power_domain, false);
+power_domain_failed:
 	if (cci_dev->cci_pinctrl_status) {
 		ret = pinctrl_select_state(cci_dev->cci_pinctrl.pinctrl,
 				cci_dev->cci_pinctrl.gpio_state_suspend);
@@ -1587,6 +1600,9 @@ static int32_t msm_cci_release(struct v4l2_subdev *sd)
 		cci_dev->regulator_count, NULL, 0, &cci_dev->cci_reg_ptr[0], 0);
 	if (rc < 0)
 		pr_err("%s:%d cci unconfig_vreg failed\n", __func__, __LINE__);
+
+	if (cci_dev->power_domain)
+		msm_camera_enable_power_domain(cci_dev->power_domain, false);
 
 	if (cci_dev->cci_pinctrl_status) {
 		rc = pinctrl_select_state(cci_dev->cci_pinctrl.pinctrl,
@@ -2175,11 +2191,21 @@ static int msm_cci_probe(struct platform_device *pdev)
 		goto cci_invalid_vreg_data;
 	}
 
+	if (of_property_read_bool(new_cci_dev->pdev->dev.of_node,
+				  "power-domains")) {
+		rc = msm_camera_get_power_domain(pdev, "cci",
+			&new_cci_dev->power_domain);
+		if (rc < 0) {
+			pr_err("%s: get power domain fail\n", __func__);
+			goto cci_invalid_vreg_data;
+		}
+	}
+
+	g_cci_subdev = &new_cci_dev->msm_sd.sd;
 	rc = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
 	if (rc)
 		pr_err("%s: failed to add child nodes, rc=%d\n", __func__, rc);
 	new_cci_dev->cci_state = CCI_STATE_DISABLED;
-	g_cci_subdev = &new_cci_dev->msm_sd.sd;
 	for (i = 0; i < MASTER_MAX; i++) {
 		new_cci_dev->write_wq[i] = create_singlethread_workqueue(
 								"msm_cci_wq");
@@ -2210,6 +2236,7 @@ static void msm_cci_exit(struct platform_device *pdev)
 		&cci_dev->cci_clk_rates, cci_dev->num_clk_cases,
 		cci_dev->num_clk);
 
+	msm_camera_put_power_domain(pdev, &cci_dev->power_domain);
 	msm_camera_put_reg_base(pdev, cci_dev->base, "cci", true);
 	kfree(cci_dev);
 }

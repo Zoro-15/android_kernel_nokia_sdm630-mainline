@@ -286,12 +286,22 @@ static int msm_vfe48_get_clk_rates(struct vfe_device *vfe_dev,
 
 static int msm_vfe48_get_regulators(struct vfe_device *vfe_dev)
 {
+	if (of_property_read_bool(vfe_dev->pdev->dev.of_node, "power-domains"))
+		return msm_camera_get_power_domain(vfe_dev->pdev, "vfe",
+			&vfe_dev->power_domain);
+
 	return msm_camera_get_regulator_info(vfe_dev->pdev,
 			&vfe_dev->regulator_info, &vfe_dev->vfe_num_regulators);
 }
 
 static void msm_vfe48_put_regulators(struct vfe_device *vfe_dev)
 {
+	if (vfe_dev->power_domain) {
+		msm_camera_put_power_domain(vfe_dev->pdev,
+			&vfe_dev->power_domain);
+		return;
+	}
+
 	msm_camera_put_regulators(vfe_dev->pdev,
 			&vfe_dev->regulator_info, vfe_dev->vfe_num_regulators);
 	vfe_dev->vfe_num_regulators = 0;

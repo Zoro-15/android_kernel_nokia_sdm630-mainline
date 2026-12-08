@@ -2826,6 +2826,12 @@ void msm_vfe47_put_regulators(struct vfe_device *vfe_dev)
 {
 	int i;
 
+	if (vfe_dev->power_domain) {
+		msm_camera_put_power_domain(vfe_dev->pdev,
+			&vfe_dev->power_domain);
+		return;
+	}
+
 	for (i = 0; i < vfe_dev->vfe_num_regulators; i++)
 		regulator_put(vfe_dev->regulator_info[i].vdd);
 
@@ -2838,6 +2844,10 @@ int msm_vfe47_get_regulators(struct vfe_device *vfe_dev)
 {
 	int rc = 0;
 	int i;
+
+	if (of_property_read_bool(vfe_dev->pdev->dev.of_node, "power-domains"))
+		return msm_camera_get_power_domain(vfe_dev->pdev, "vfe",
+			&vfe_dev->power_domain);
 
 	vfe_dev->vfe_num_regulators =
 		sizeof(*vfe_dev->hw_info->regulator_names) / sizeof(char *);
@@ -2870,6 +2880,10 @@ reg_get_fail:
 
 int msm_vfe47_enable_regulators(struct vfe_device *vfe_dev, int enable)
 {
+	if (vfe_dev->power_domain)
+		return msm_camera_enable_power_domain(vfe_dev->power_domain,
+			enable);
+
 	return msm_camera_regulator_enable(vfe_dev->regulator_info,
 					vfe_dev->vfe_num_regulators, enable);
 }

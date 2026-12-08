@@ -28,6 +28,7 @@
 #include "include/msm_csiphy_5_0_hwreg.h"
 #include "include/msm_csiphy_5_0_1_hwreg.h"
 #include "cam_hw_ops.h"
+#include "cam_soc_api.h"
 
 #define DBG_CSIPHY 0
 #define SOF_DEBUG_ENABLE 1
@@ -1103,6 +1104,17 @@ static int msm_csiphy_init(struct csiphy_device *csiphy_dev)
 
 	CDBG("%s:%d called\n", __func__, __LINE__);
 
+	if (csiphy_dev->power_domain) {
+		rc = msm_camera_enable_power_domain(csiphy_dev->power_domain,
+			true);
+		if (rc < 0) {
+			pr_err("%s:%d csiphy power_domain enable failed\n",
+				__func__, __LINE__);
+			csiphy_dev->ref_count--;
+			goto power_domain_failed;
+		}
+	}
+
 	rc = msm_camera_config_vreg(&csiphy_dev->pdev->dev,
 		csiphy_dev->csiphy_vreg,
 		csiphy_dev->regulator_count, NULL, 0,
@@ -1169,6 +1181,9 @@ top_vreg_enable_failed:
 		csiphy_dev->regulator_count, NULL, 0,
 		&csiphy_dev->csiphy_reg_ptr[0], 0);
 csiphy_vreg_config_fail:
+	if (csiphy_dev->power_domain)
+		msm_camera_enable_power_domain(csiphy_dev->power_domain, false);
+power_domain_failed:
 	if (cam_config_ahb_clk(NULL, 0, CAM_AHB_CLIENT_CSIPHY,
 		CAM_AHB_SUSPEND_VOTE) < 0)
 		pr_err("%s: failed to vote for AHB\n", __func__);
@@ -1207,6 +1222,16 @@ static int msm_csiphy_init(struct csiphy_device *csiphy_dev)
 		csiphy_dev->ref_count--;
 		pr_err("%s: failed to vote for AHB\n", __func__);
 		return rc;
+	}
+	if (csiphy_dev->power_domain) {
+		rc = msm_camera_enable_power_domain(csiphy_dev->power_domain,
+			true);
+		if (rc < 0) {
+			pr_err("%s:%d csiphy power_domain enable failed\n",
+				__func__, __LINE__);
+			csiphy_dev->ref_count--;
+			goto power_domain_failed;
+		}
 	}
 	rc = msm_camera_config_vreg(&csiphy_dev->pdev->dev,
 		csiphy_dev->csiphy_vreg,
@@ -1271,6 +1296,9 @@ top_vreg_enable_failed:
 		csiphy_dev->regulator_count, NULL, 0,
 		&csiphy_dev->csiphy_reg_ptr[0], 0);
 csiphy_vreg_config_fail:
+	if (csiphy_dev->power_domain)
+		msm_camera_enable_power_domain(csiphy_dev->power_domain, false);
+power_domain_failed:
 	if (cam_config_ahb_clk(NULL, 0, CAM_AHB_CLIENT_CSIPHY,
 		CAM_AHB_SUSPEND_VOTE) < 0)
 		pr_err("%s: failed to vote for AHB\n", __func__);
@@ -1391,6 +1419,9 @@ static int msm_csiphy_release(struct csiphy_device *csiphy_dev, void *arg)
 		csiphy_dev->csiphy_vreg, csiphy_dev->regulator_count,
 		NULL, 0, &csiphy_dev->csiphy_reg_ptr[0], 0);
 
+	if (csiphy_dev->power_domain)
+		msm_camera_enable_power_domain(csiphy_dev->power_domain, false);
+
 	csiphy_dev->csiphy_state = CSIPHY_POWER_DOWN;
 
 	if (cam_config_ahb_clk(NULL, 0, CAM_AHB_CLIENT_CSIPHY,
@@ -1508,6 +1539,9 @@ static int msm_csiphy_release(struct csiphy_device *csiphy_dev, void *arg)
 	msm_camera_config_vreg(&csiphy_dev->pdev->dev,
 		csiphy_dev->csiphy_vreg, csiphy_dev->regulator_count,
 		NULL, 0, &csiphy_dev->csiphy_reg_ptr[0], 0);
+
+	if (csiphy_dev->power_domain)
+		msm_camera_enable_power_domain(csiphy_dev->power_domain, false);
 
 	csiphy_dev->csiphy_state = CSIPHY_POWER_DOWN;
 
@@ -1851,6 +1885,15 @@ static int csiphy_probe(struct platform_device *pdev)
 		goto csiphy_no_resource;
 	}
 
+	if (of_property_read_bool(pdev->dev.of_node, "power-domains")) {
+		rc = msm_camera_get_power_domain(pdev, "csiphy",
+			&new_csiphy_dev->power_domain);
+		if (rc < 0) {
+			pr_err("%s: get power domain fail\n", __func__);
+			goto csiphy_no_resource;
+		}
+	}
+
 	new_csiphy_dev->base = msm_camera_get_reg_base(pdev, "csiphy", true);
 	if (!new_csiphy_dev->base) {
 		pr_err("%s: no mem resource?\n", __func__);
@@ -1890,6 +1933,7 @@ static int csiphy_probe(struct platform_device *pdev)
 	return 0;
 
 csiphy_no_irq_resource:
+	msm_camera_put_power_domain(pdev, &new_csiphy_dev->power_domain);
 	if (new_csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30) {
 		msm_camera_put_reg_base(pdev, new_csiphy_dev->clk_mux_base,
 			"csiphy_clk_mux", true);
@@ -1913,6 +1957,7 @@ static void msm_csiphy_exit(struct platform_device *pdev)
 		&csiphy_dev->csiphy_all_clk,
 		csiphy_dev->num_all_clk);
 
+	msm_camera_put_power_domain(pdev, &csiphy_dev->power_domain);
 	msm_camera_put_reg_base(pdev, csiphy_dev->base, "csiphy", true);
 	if (csiphy_dev->hw_dts_version >= CSIPHY_VERSION_V30) {
 		msm_camera_put_reg_base(pdev, csiphy_dev->clk_mux_base,

@@ -21,6 +21,7 @@
 #include <linux/iopoll.h>
 #include <linux/compat.h>
 #include <media/msmb_isp.h>
+#include <linux/pm_domain.h>
 #include <linux/ratelimit.h>
 
 #include "msm_ispif.h"
@@ -311,9 +312,27 @@ static long msm_ispif_subdev_ioctl(struct v4l2_subdev *sd,
 	return msm_ispif_subdev_ioctl_unlocked(sd, cmd, arg);
 }
 #endif
+static void msm_ispif_put_power_domains(struct ispif_device *ispif_dev)
+{
+	int i;
+
+	for (i = 0; i < ispif_dev->ispif_pd_count; i++) {
+		dev_pm_domain_detach(ispif_dev->ispif_pd[i], true);
+		ispif_dev->ispif_pd[i] = NULL;
+	}
+	for (i = 0; i < ispif_dev->vfe_pd_count; i++) {
+		dev_pm_domain_detach(ispif_dev->vfe_pd[i], true);
+		ispif_dev->vfe_pd[i] = NULL;
+	}
+	ispif_dev->ispif_pd_count = 0;
+	ispif_dev->vfe_pd_count = 0;
+}
+
 static void msm_ispif_put_regulator(struct ispif_device *ispif_dev)
 {
 	int i;
+
+	msm_ispif_put_power_domains(ispif_dev);
 
 	for (i = 0; i < ispif_dev->ispif_vdd_count; i++) {
 		regulator_put(ispif_dev->ispif_vdd[i]);
@@ -339,6 +358,72 @@ static inline int __get_vdd(struct platform_device *pdev,
 	return rc;
 }
 
+static int msm_ispif_get_power_domains(struct ispif_device *ispif_dev,
+					struct platform_device *pdev)
+{
+	struct device_node *np = pdev->dev.of_node;
+	const char *name;
+	int count, i, rc;
+
+	count = of_property_count_strings(np, "power-domain-names");
+	if (count <= 0 || count > ISPIF_PD_MAX + ISPIF_VFE_PD_MAX)
+		return -EINVAL;
+
+	for (i = 0; i < count; i++) {
+		struct device **domains, *pd;
+		int *num_domains, max_domains;
+
+		rc = of_property_read_string_index(np, "power-domain-names",
+						   i, &name);
+		if (rc)
+			goto err;
+
+		if (!strncmp(name, "vfe", 3)) {
+			domains = ispif_dev->vfe_pd;
+			num_domains = &ispif_dev->vfe_pd_count;
+			max_domains = ISPIF_VFE_PD_MAX;
+		} else {
+			domains = ispif_dev->ispif_pd;
+			num_domains = &ispif_dev->ispif_pd_count;
+			max_domains = ISPIF_PD_MAX;
+		}
+		if (*num_domains >= max_domains) {
+			rc = -EINVAL;
+			goto err;
+		}
+
+		pd = dev_pm_domain_attach_by_name(&pdev->dev, name);
+		if (IS_ERR_OR_NULL(pd)) {
+			rc = PTR_ERR(pd) ?: -ENODEV;
+			goto err;
+		}
+		domains[(*num_domains)++] = pd;
+	}
+	return 0;
+err:
+	msm_ispif_put_power_domains(ispif_dev);
+	return rc;
+}
+
+static int msm_ispif_set_power_domains(struct device **domains, int count,
+				       uint8_t enable)
+{
+	int i, rc, first_error = 0;
+
+	for (i = 0; i < count; i++) {
+		rc = msm_camera_enable_power_domain(domains[i], enable);
+		if (enable && rc < 0)
+			goto err;
+		if (!enable && rc < 0 && !first_error)
+			first_error = rc;
+	}
+	return first_error;
+err:
+	while (i--)
+		msm_camera_enable_power_domain(domains[i], 0);
+	return rc;
+}
+
 static int msm_ispif_get_regulator_info(struct ispif_device *ispif_dev,
 					struct platform_device *pdev)
 {
@@ -349,6 +434,9 @@ static int msm_ispif_get_regulator_info(struct ispif_device *ispif_dev,
 	int count;
 
 	of_node = pdev->dev.of_node;
+
+	if (of_property_read_bool(of_node, "power-domains"))
+		return msm_ispif_get_power_domains(ispif_dev, pdev);
 
 	count = of_property_count_strings(of_node,
 					"qcom,vdd-names");
@@ -446,7 +534,12 @@ static int msm_ispif_reset_hw(struct ispif_device *ispif)
 	ispif->clk_idx = 0;
 
 	/* Turn ON VFE regulators before enabling the vfe clocks */
-	rc = msm_ispif_set_regulators(ispif->vfe_vdd, ispif->vfe_vdd_count, 1);
+	if (ispif->vfe_pd_count)
+		rc = msm_ispif_set_power_domains(ispif->vfe_pd,
+			ispif->vfe_pd_count, 1);
+	else
+		rc = msm_ispif_set_regulators(ispif->vfe_vdd,
+			ispif->vfe_vdd_count, 1);
 	if (rc < 0)
 		return rc;
 
@@ -514,8 +607,12 @@ clk_disable:
 			ARRAY_SIZE(ispif_8626_reset_clk_info), 0);
 	}
 reg_disable:
-	rc = rc ? rc :  msm_ispif_set_regulators(ispif->vfe_vdd,
-					ispif->vfe_vdd_count, 0);
+	if (!rc)
+		rc = ispif->vfe_pd_count ?
+			msm_ispif_set_power_domains(ispif->vfe_pd,
+				ispif->vfe_pd_count, 0) :
+			msm_ispif_set_regulators(ispif->vfe_vdd,
+				ispif->vfe_vdd_count, 0);
 
 	return rc;
 }
@@ -1252,8 +1349,12 @@ static int msm_ispif_restart_frame_boundary(struct ispif_device *ispif,
 	}
 
 	/* Turn ON regulators before enabling the clocks*/
-	rc = msm_ispif_set_regulators(ispif->vfe_vdd,
-					ispif->vfe_vdd_count, 1);
+	if (ispif->vfe_pd_count)
+		rc = msm_ispif_set_power_domains(ispif->vfe_pd,
+			ispif->vfe_pd_count, 1);
+	else
+		rc = msm_ispif_set_regulators(ispif->vfe_vdd,
+			ispif->vfe_vdd_count, 1);
 	if (rc < 0)
 		return -EFAULT;
 
@@ -1299,7 +1400,12 @@ static int msm_ispif_restart_frame_boundary(struct ispif_device *ispif,
 		goto disable_regulator;
 
 	/* Turn OFF regulators after disabling clocks */
-	rc = msm_ispif_set_regulators(ispif->vfe_vdd, ispif->vfe_vdd_count, 0);
+	if (ispif->vfe_pd_count)
+		rc = msm_ispif_set_power_domains(ispif->vfe_pd,
+			ispif->vfe_pd_count, 0);
+	else
+		rc = msm_ispif_set_regulators(ispif->vfe_vdd,
+			ispif->vfe_vdd_count, 0);
 	if (rc < 0)
 		goto end;
 
@@ -1354,7 +1460,12 @@ disable_clk:
 		ispif->num_clk, 0);
 disable_regulator:
 	/* Turn OFF regulators */
-	msm_ispif_set_regulators(ispif->vfe_vdd, ispif->vfe_vdd_count, 0);
+	if (ispif->vfe_pd_count)
+		msm_ispif_set_power_domains(ispif->vfe_pd,
+			ispif->vfe_pd_count, 0);
+	else
+		msm_ispif_set_regulators(ispif->vfe_vdd,
+			ispif->vfe_vdd_count, 0);
 end:
 	return rc;
 }
@@ -1978,8 +2089,12 @@ static int ispif_open_node(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 	mutex_lock(&ispif->mutex);
 	if (0 == ispif->open_cnt) {
 		/* enable regulator and clocks on first open */
-		rc = msm_ispif_set_regulators(ispif->ispif_vdd,
-					ispif->ispif_vdd_count, 1);
+		if (ispif->ispif_pd_count)
+			rc = msm_ispif_set_power_domains(ispif->ispif_pd,
+				ispif->ispif_pd_count, 1);
+		else
+			rc = msm_ispif_set_regulators(ispif->ispif_vdd,
+				ispif->ispif_vdd_count, 1);
 		if (rc)
 			goto unlock;
 
@@ -1995,7 +2110,12 @@ static int ispif_open_node(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 	mutex_unlock(&ispif->mutex);
 	return rc;
 ahb_clk_enable_fail:
-	msm_ispif_set_regulators(ispif->ispif_vdd, ispif->ispif_vdd_count, 0);
+	if (ispif->ispif_pd_count)
+		msm_ispif_set_power_domains(ispif->ispif_pd,
+			ispif->ispif_pd_count, 0);
+	else
+		msm_ispif_set_regulators(ispif->ispif_vdd,
+			ispif->ispif_vdd_count, 0);
 irq_enable_fail:
 	msm_ispif_clk_ahb_enable(ispif, 0);
 unlock:
@@ -2023,8 +2143,12 @@ static int ispif_close_node(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 		msm_ispif_release(ispif);
 		/* disable clocks and regulator on last close */
 		msm_ispif_clk_ahb_enable(ispif, 0);
-		msm_ispif_set_regulators(ispif->ispif_vdd,
-					ispif->ispif_vdd_count, 0);
+		if (ispif->ispif_pd_count)
+			msm_ispif_set_power_domains(ispif->ispif_pd,
+				ispif->ispif_pd_count, 0);
+		else
+			msm_ispif_set_regulators(ispif->ispif_vdd,
+				ispif->ispif_vdd_count, 0);
 	}
 end:
 	mutex_unlock(&ispif->mutex);

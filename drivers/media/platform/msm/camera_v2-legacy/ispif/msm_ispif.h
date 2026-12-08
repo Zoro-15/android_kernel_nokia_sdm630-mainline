@@ -22,6 +22,8 @@
 /* Maximum number of voltage supply for ispif and vfe */
 #define ISPIF_VDD_INFO_MAX 2
 #define ISPIF_VFE_VDD_INFO_MAX 2
+#define ISPIF_PD_MAX 2
+#define ISPIF_VFE_PD_MAX 2
 
 #define ISPIF_CLK_INFO_MAX 27
 
@@ -77,6 +79,10 @@ struct ispif_device {
 	int ispif_vdd_count;
 	struct regulator *vfe_vdd[ISPIF_VFE_VDD_INFO_MAX];
 	int vfe_vdd_count;
+	struct device *ispif_pd[ISPIF_PD_MAX];
+	int ispif_pd_count;
+	struct device *vfe_pd[ISPIF_VFE_PD_MAX];
+	int vfe_pd_count;
 	int stereo_configured[VFE_MAX];
 };
 #endif

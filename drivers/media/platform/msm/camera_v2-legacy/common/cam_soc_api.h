@@ -468,4 +468,10 @@ uint32_t msm_camera_unregister_bus_client(enum cam_bus_client id);
 uint32_t msm_camera_get_res_size(struct platform_device *pdev,
 	char *device_name);
 
+int msm_camera_get_power_domain(struct platform_device *pdev,
+	const char *name, struct device **pd_out);
+int msm_camera_enable_power_domain(struct device *pd, int enable);
+void msm_camera_put_power_domain(struct platform_device *pdev,
+	struct device **pd_ptr);
+
 #endif

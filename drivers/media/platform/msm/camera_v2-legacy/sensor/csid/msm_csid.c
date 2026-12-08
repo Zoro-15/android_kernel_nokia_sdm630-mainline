@@ -29,6 +29,7 @@
 #include "include/msm_csid_3_6_0_hwreg.h"
 #include "include/msm_csid_3_5_1_hwreg.h"
 #include "cam_hw_ops.h"
+#include "cam_soc_api.h"
 
 #define V4L2_IDENT_CSID                            50002
 #define CSID_VERSION_V20                      0x02000011
@@ -549,6 +550,16 @@ static int msm_csid_init(struct csid_device *csid_dev, uint32_t *csid_version)
 	pr_info("%s: CSID_VERSION = 0x%x\n", __func__,
 		csid_dev->ctrl_reg->csid_reg.csid_version);
 	/* power up */
+	if (csid_dev->power_domain) {
+		rc = msm_camera_enable_power_domain(csid_dev->power_domain,
+			true);
+		if (rc < 0) {
+			pr_err("%s:%d csid power_domain enable failed\n",
+				__func__, __LINE__);
+			goto power_domain_failed;
+		}
+	}
+
 	rc = msm_camera_config_vreg(&csid_dev->pdev->dev, csid_dev->csid_vreg,
 		csid_dev->regulator_count, NULL, 0,
 		&csid_dev->csid_reg_ptr[0], 1);
@@ -634,6 +645,9 @@ csid_vreg_config_failed:
 		csid_dev->regulator_count, NULL, 0,
 		&csid_dev->csid_reg_ptr[0], 0);
 top_vreg_config_failed:
+	if (csid_dev->power_domain)
+		msm_camera_enable_power_domain(csid_dev->power_domain, false);
+power_domain_failed:
 	if (cam_config_ahb_clk(NULL, 0, CAM_AHB_CLIENT_CSID,
 		CAM_AHB_SUSPEND_VOTE) < 0)
 		pr_err("%s: failed to remove vote from AHB\n", __func__);
@@ -687,6 +701,9 @@ static int msm_csid_release(struct csid_device *csid_dev)
 		regulator_disable(csid_dev->reg_ptr);
 		regulator_put(csid_dev->reg_ptr);
 	}
+
+	if (csid_dev->power_domain)
+		msm_camera_enable_power_domain(csid_dev->power_domain, false);
 
 	csid_dev->csid_state = CSID_POWER_DOWN;
 
@@ -1089,6 +1106,15 @@ static int csid_probe(struct platform_device *pdev)
 		goto csid_no_resource;
 	}
 
+	if (of_property_read_bool(pdev->dev.of_node, "power-domains")) {
+		rc = msm_camera_get_power_domain(pdev, "csid",
+			&new_csid_dev->power_domain);
+		if (rc < 0) {
+			pr_err("%s: get power domain fail\n", __func__);
+			goto csid_invalid_vreg_data;
+		}
+	}
+
 	new_csid_dev->base = msm_camera_get_reg_base(pdev, "csid", true);
 	if (!new_csid_dev->base) {
 		pr_err("%s: no mem resource?\n", __func__);
@@ -1214,6 +1240,7 @@ static int csid_probe(struct platform_device *pdev)
 	return 0;
 
 csid_invalid_irq:
+	msm_camera_put_power_domain(pdev, &new_csid_dev->power_domain);
 	msm_camera_put_reg_base(pdev, new_csid_dev->base, "csid", true);
 csid_invalid_vreg_data:
 	kfree(new_csid_dev->csid_vreg);
@@ -1232,6 +1259,7 @@ static void msm_csid_exit(struct platform_device *pdev)
 
 	msm_camera_put_clk_info(pdev, &csid_dev->csid_clk_info,
 		&csid_dev->csid_clk, csid_dev->num_clk);
+	msm_camera_put_power_domain(pdev, &csid_dev->power_domain);
 	msm_camera_put_reg_base(pdev, csid_dev->base, "csid", true);
 	kfree(csid_dev);
 }
