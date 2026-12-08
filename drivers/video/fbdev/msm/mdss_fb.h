@@ -355,6 +355,7 @@ struct msm_fb_data_type {
 	struct dma_buf_attachment *fb_attachment;
 	struct sg_table *fb_table;
 	struct iosys_map fbmem_map;
+	char __iomem *fbcon_splash_base;
 
 	bool mdss_fb_split_stored;
 
@@ -481,6 +482,7 @@ void mdss_panelinfo_to_fb_var(struct mdss_panel_info *pinfo,
 						struct fb_var_screeninfo *var);
 void mdss_fb_calc_fps(struct msm_fb_data_type *mfd);
 void mdss_fb_idle_pc(struct msm_fb_data_type *mfd);
+void mdss_fb_release_fbcon_splash(struct msm_fb_data_type *mfd);
 extern struct dma_buf *ion_alloc(size_t len, unsigned int heap_id_mask,
 							unsigned int flags);
 

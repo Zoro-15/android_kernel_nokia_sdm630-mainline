@@ -258,6 +258,7 @@ int mdss_mdp_splash_cleanup(struct msm_fb_data_type *mfd,
 		(mfd->splash_info.iommu_dynamic_attached && !use_borderfill)) {
 		if (mfd->splash_info.iommu_dynamic_attached &&
 			use_borderfill) {
+			mdss_fb_release_fbcon_splash(mfd);
 			mdss_mdp_splash_unmap_splash_mem(mfd);
 			memblock_phys_free((phys_addr_t)mdp5_data->splash_mem_addr,
 					(phys_addr_t)mdp5_data->splash_mem_size);
@@ -309,6 +310,7 @@ int mdss_mdp_splash_cleanup(struct msm_fb_data_type *mfd,
 
 	if (mdp5_data->splash_mem_addr &&
 		!mfd->splash_info.iommu_dynamic_attached) {
+		mdss_fb_release_fbcon_splash(mfd);
 		/* Give back the reserved memory to the system */
 		memblock_phys_free((phys_addr_t)mdp5_data->splash_mem_addr,
 				(phys_addr_t)mdp5_data->splash_mem_size);
