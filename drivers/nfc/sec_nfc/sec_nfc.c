@@ -47,6 +47,7 @@
 #endif
 #include <linux/of_gpio.h>
 #include <linux/clk.h>
+#include <linux/pinctrl/consumer.h>
 
 #ifndef CONFIG_SEC_NFC_IF_I2C
 struct sec_nfc_i2c_info {};
@@ -704,21 +705,45 @@ static int sec_nfc_parse_dt(struct device *dev,
 	struct sec_nfc_platform_data *pdata)
 {
 	struct device_node *np = dev->of_node;
+	struct pinctrl *pinctrl;
+	int ret;
+
+	pinctrl = devm_pinctrl_get_select(dev, "nfc_active");
+	if (IS_ERR(pinctrl) && PTR_ERR(pinctrl) == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+
 	pdata->ven = of_get_named_gpio(np, "sec-nfc,ven-gpio", 0);
+	if (pdata->ven == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (!gpio_is_valid(pdata->ven))
+		return -EINVAL;
+
 	pdata->firm = of_get_named_gpio(np, "sec-nfc,firm-gpio", 0);
+	if (pdata->firm == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
 	pdata->wake = pdata->firm;
 #ifdef CONFIG_SEC_NFC_IF_I2C
 	pdata->irq = of_get_named_gpio(np, "sec-nfc,irq-gpio", 0);
+	if (pdata->irq == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (!gpio_is_valid(pdata->irq))
+		return -EINVAL;
 #endif
 #ifdef CONFIG_SEC_NFC_CLK_REQ
 	pdata->clk_req = of_get_named_gpio(np, "sec-nfc,clk_req-gpio", 0);
+	if (pdata->clk_req == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
 
 	pdata->clk = devm_clk_get(dev, "ref_clk");
 	if (IS_ERR(pdata->clk)) {
 		pr_err("can't get nfc clock dts config: clk_19m\n");
 		return PTR_ERR(pdata->clk);
 	}
-	clk_prepare_enable(pdata->clk);
+	ret = clk_prepare_enable(pdata->clk);
+	if (ret) {
+		pr_err("can't enable nfc clock: %d\n", ret);
+		return ret;
+	}
 #endif
 
 	pr_info("%s: irq : %d, ven : %d, firm : %d\n",

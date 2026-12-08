@@ -23,6 +23,7 @@
 #include <linux/compat.h>
 #endif
 #include <linux/jiffies.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/regulator/consumer.h>
 
 struct nqx_platform_data {
@@ -1789,9 +1790,31 @@ static int nqx_probe(struct i2c_client *client)
 
 #if defined(CONFIG_NFC_NQ)
 	if (client->dev.of_node) {
+		struct pinctrl *pinctrl;
+
+		pinctrl = devm_pinctrl_get_select(&client->dev, "nfc_active");
+		if (IS_ERR(pinctrl) && PTR_ERR(pinctrl) == -EPROBE_DEFER) {
+			r = -EPROBE_DEFER;
+			goto err_free_data;
+		}
+
 		platform_data->irq_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-irq", 0);
+		if ((int)platform_data->irq_gpio == -EPROBE_DEFER) {
+			r = -EPROBE_DEFER;
+			goto err_free_data;
+		}
 		platform_data->en_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-ven", 0);
+		if ((int)platform_data->en_gpio == -EPROBE_DEFER) {
+			r = -EPROBE_DEFER;
+			goto err_free_data;
+		}
 		platform_data->firm_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-firm", 0);
+		if ((int)platform_data->firm_gpio == -EPROBE_DEFER) {
+			r = -EPROBE_DEFER;
+			goto err_free_data;
+		}
+		platform_data->ese_gpio = -EINVAL;
+		platform_data->clkreq_gpio = -EINVAL;
 	}
 	dev_err(&client->dev, "%s irq_gpio=%d, ven_gpio=%d, firm_gpio=%d\n", __func__,
 		platform_data->irq_gpio, platform_data->en_gpio, platform_data->firm_gpio);
@@ -1837,6 +1860,7 @@ static int nqx_probe(struct i2c_client *client)
 	} else {
 		dev_err(&client->dev,
 		"%s: nfc reset gpio not provided\n", __func__);
+		r = -EINVAL;
 		goto err_mem;
 	}
 
@@ -1863,6 +1887,7 @@ static int nqx_probe(struct i2c_client *client)
 		client->irq = irqn;
 	} else {
 		dev_err(&client->dev, "%s: irq gpio not provided\n", __func__);
+		r = -EINVAL;
 		goto err_en_gpio;
 	}
 	if (gpio_is_valid(platform_data->firm_gpio)) {
@@ -1884,6 +1909,7 @@ static int nqx_probe(struct i2c_client *client)
 	} else {
 		dev_err(&client->dev,
 			"%s: firm gpio not provided\n", __func__);
+		r = -EINVAL;
 		goto err_irq_gpio;
 	}
 #if !defined(CONFIG_NFC_NQ)
@@ -1953,7 +1979,7 @@ static int nqx_probe(struct i2c_client *client)
 	r = sysfs_create_group(&client->dev.kobj, &pn547_attribute_group);
 	if (r) {
 		pr_err("%s : sysfs registration failed, error %d\n", __func__, r);
-		goto err_create_link;
+		goto err_sysfs_group;
 	}
 
 	r = sysfs_create_link(client->dev.kobj.parent->parent->parent->parent, &client->dev.kobj, "pn547_attr");
@@ -1979,6 +2005,7 @@ static int nqx_probe(struct i2c_client *client)
 
 	nqx_dev->nqx_class = class_create(CLASS_NAME);
 	if (IS_ERR(nqx_dev->nqx_class)) {
+		r = PTR_ERR(nqx_dev->nqx_class);
 		dev_err(&client->dev,
 			"%s: failed to register device class\n", __func__);
 		goto err_class_create;
@@ -1994,6 +2021,7 @@ static int nqx_probe(struct i2c_client *client)
 	nqx_dev->nqx_device = device_create(nqx_dev->nqx_class, NULL,
 					nqx_dev->devno, nqx_dev, DEVICE_NAME);
 	if (IS_ERR(nqx_dev->nqx_device)) {
+		r = PTR_ERR(nqx_dev->nqx_device);
 		dev_err(&client->dev,
 			"%s: failed to create the device\n", __func__);
 		goto err_device_create;
@@ -2094,24 +2122,27 @@ err_request_irq_failed:
 	device_destroy(nqx_dev->nqx_class, nqx_dev->devno);
 err_device_create:
 	cdev_del(&nqx_dev->c_dev);
-#if defined(CONFIG_NFC_NQ)
-err_create_link:
-	sysfs_remove_group(&client->dev.kobj, &pn547_attribute_group);
-#endif
 err_cdev_add:
 	class_destroy(nqx_dev->nqx_class);
 err_class_create:
 	unregister_chrdev_region(nqx_dev->devno, DEV_COUNT);
 err_char_dev_register:
 	mutex_destroy(&nqx_dev->read_mutex);
+	mutex_destroy(&nqx_dev->dev_ref_mutex);
+#if defined(CONFIG_NFC_NQ)
+	sysfs_remove_link(client->dev.kobj.parent->parent->parent->parent, "pn547_attr");
+err_create_link:
+	sysfs_remove_group(&client->dev.kobj, &pn547_attribute_group);
+err_sysfs_group:
+#endif
 #if !defined(CONFIG_NFC_NQ)
 err_clkreq_gpio:
 	gpio_free(platform_data->clkreq_gpio);
 err_ese_gpio:
-#endif
 	/* optional gpio, not sure was configured in probe */
 	if (gpio_is_valid(platform_data->ese_gpio))
 		gpio_free(platform_data->ese_gpio);
+#endif
 err_firm_gpio:
 	gpio_free(platform_data->firm_gpio);
 err_irq_gpio:
@@ -2161,10 +2192,16 @@ static void nqx_remove(struct i2c_client *client)
 	unregister_chrdev_region(nqx_dev->devno, DEV_COUNT);
 	mutex_destroy(&nqx_dev->read_mutex);
 	mutex_destroy(&nqx_dev->dev_ref_mutex);
-	gpio_free(nqx_dev->clkreq_gpio);
+#if !defined(CONFIG_NFC_NQ)
+	if (gpio_is_valid(nqx_dev->clkreq_gpio))
+		gpio_free(nqx_dev->clkreq_gpio);
 	/* optional gpio, not sure was configured in probe */
-	if (nqx_dev->ese_gpio > 0)
+	if (gpio_is_valid(nqx_dev->ese_gpio))
 		gpio_free(nqx_dev->ese_gpio);
+#else
+	sysfs_remove_link(client->dev.kobj.parent->parent->parent->parent, "pn547_attr");
+	sysfs_remove_group(&client->dev.kobj, &pn547_attribute_group);
+#endif
 	gpio_free(nqx_dev->firm_gpio);
 	gpio_free(nqx_dev->irq_gpio);
 	gpio_free(nqx_dev->en_gpio);
