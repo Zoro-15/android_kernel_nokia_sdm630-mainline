@@ -2246,8 +2246,10 @@ static int nfcc_reboot(struct notifier_block *notifier, unsigned long val,
  */
 static int __init nqx_dev_init(void)
 {
-	if (strstr(saved_command_line, "androidboot.nfc=sec") != NULL) {
-		pr_info("%s: androidboot.nfc=sec detected, skipping nq-nci\n",
+	if (strstr(saved_command_line, "androidboot.nfc=sec") != NULL ||
+	    (strstr(saved_command_line, "androidboot.nfc=") != NULL &&
+	     strstr(saved_command_line, "androidboot.nfc=nxp") == NULL)) {
+		pr_info("%s: non-nxp NFC SKU detected, skipping nq-nci\n",
 			__func__);
 		return 0;
 	}
