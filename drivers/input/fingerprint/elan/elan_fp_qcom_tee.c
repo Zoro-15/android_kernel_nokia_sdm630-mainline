@@ -260,17 +260,17 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	return 0;
 }
 
-static unsigned int elan_poll(struct file *file, poll_table *wait)
+static __poll_t elan_poll(struct file *file, poll_table *wait)
 {
-	int mask=0;
-    ELAN_DEBUG("%s()\n",__func__);
+	__poll_t mask = 0;
 
-	//ret = wait_event_interruptible(elan_poll_wq, elan_work_flag > 0);
-    poll_wait(file, &elan_poll_wq, wait);
-	if(elan_work_flag > 0)
-		mask = elan_work_flag;
+	ELAN_DEBUG("%s()\n", __func__);
+
+	poll_wait(file, &elan_poll_wq, wait);
+	if (elan_work_flag > 0)
+		mask = EPOLLIN | EPOLLRDNORM;
 	elan_work_flag = 0;
-	ELAN_DEBUG("[DEBUG] Return Mask = %d\n", mask);
+	ELAN_DEBUG("[DEBUG] Return Mask = 0x%x\n", (__force unsigned int)mask);
 	return mask;
 }
 
@@ -336,18 +336,15 @@ static irqreturn_t elan_irq_handler(int irq, void *dev_id)
 
 static int elan_setup_cdev(struct elan_data *fp)
 {
-	
 	fp->elan_dev.minor = MISC_DYNAMIC_MINOR;
 	fp->elan_dev.name = "elan_fp";
 	fp->elan_dev.fops = &elan_fops;
-	fp->elan_dev.mode = S_IFREG|S_IRWXUGO; 
+	fp->elan_dev.mode = 0666;
 	if (misc_register(&fp->elan_dev) < 0) {
-  		ELAN_DEBUG("misc_register failed\n");
-		return -1;		
+		ELAN_DEBUG("misc_register failed\n");
+		return -ENODEV;
 	}
-  	else {
-		ELAN_DEBUG("misc_register finished\n");		
-	}
+	ELAN_DEBUG("misc_register finished\n");
 	return 0;
 }
 
@@ -371,51 +368,51 @@ fail_un:
 }
 
 static int elan_gpio_config(struct elan_data *fp)
-{	
+{
 	int ret = 0;
 
-    // Configure INT GPIO (Input)
+	/* Configure INT GPIO (Input) */
 	ret = gpio_request(fp->int_gpio, "elan-irq");
-	if (ret < 0)
+	if (ret < 0) {
 		ELAN_DEBUG("interrupt pin request gpio failed, ret = %d\n", ret);
-	else {
-		gpio_direction_input(fp->int_gpio);
-		fp->irq = gpio_to_irq(fp->int_gpio);
-        if(fp->irq < 0) {
-            ELAN_DEBUG("gpio to irq failed, irq = %d", fp->irq);
-            ret = -1;
-        }
-        else
-            ELAN_DEBUG("gpio to irq success, irq = %d\n",fp->irq);
+		return ret;
 	}
-	
-	// Configure RST GPIO (Output)
-	ret =  gpio_request(fp->rst_gpio, "elan-rst");
+
+	gpio_direction_input(fp->int_gpio);
+	fp->irq = gpio_to_irq(fp->int_gpio);
+	if (fp->irq < 0) {
+		ELAN_DEBUG("gpio to irq failed, irq = %d\n", fp->irq);
+		gpio_free(fp->int_gpio);
+		return fp->irq;
+	}
+	ELAN_DEBUG("gpio to irq success, irq = %d\n", fp->irq);
+
+	/* Configure RST GPIO (Output) */
+	ret = gpio_request(fp->rst_gpio, "elan-rst");
 	if (ret < 0) {
 		gpio_free(fp->int_gpio);
-		free_irq(fp->irq, fp);
 		ELAN_DEBUG("reset pin request gpio failed, ret = %d\n", ret);
+		return ret;
 	}
-	else
-        gpio_direction_output(fp->rst_gpio, 1);
 
-	return ret;
+	gpio_direction_output(fp->rst_gpio, 1);
+	return 0;
 }
 
 static int elan_dts_init(struct elan_data *fp, struct device_node *np)
 {
-	int rc = 0; //add by Win for regulator
+	int rc = 0;
+
 	fp->rst_gpio = of_get_named_gpio(np, "elan,rst-gpio", 0);
 	ELAN_DEBUG("rst_gpio = %d\n", fp->rst_gpio);
 	if (fp->rst_gpio < 0)
 		return fp->rst_gpio;
-	
+
 	fp->int_gpio = of_get_named_gpio(np, "elan,irq-gpio", 0);
 	ELAN_DEBUG("int_gpio = %d\n", fp->int_gpio);
 	if (fp->int_gpio < 0)
 		return fp->int_gpio;
 
-	/* Win add for regulator begin */
 	fp->pwr_reg = regulator_get(&fp->pdev->dev, "vdd_io");
 	if (IS_ERR(fp->pwr_reg)) {
 		rc = PTR_ERR(fp->pwr_reg);
@@ -430,122 +427,151 @@ static int elan_dts_init(struct elan_data *fp, struct device_node *np)
 		dev_err(&fp->pdev->dev,
 			"%s: Failed to enable power regulator (%d)\n",
 			__func__, rc);
+		regulator_put(fp->pwr_reg);
+		fp->pwr_reg = NULL;
 		return rc;
 	}
-	/* Win add for regulator end */
-    return 0;
+
+	return 0;
 }
 
 static int elan_probe(struct platform_device *pdev)
-{	
+{
 	struct elan_data *fp = NULL;
 	struct input_dev *input_dev = NULL;
 	int ret = 0;
-	
+
 	ELAN_DEBUG("%s(), version = %s\n", __func__, VERSION_LOG);
 
-	/* Allocate Device Data */
 	fp = devm_kzalloc(&pdev->dev, sizeof(struct elan_data), GFP_KERNEL);
-	if(!fp) {
+	if (!fp) {
 		ELAN_DEBUG("kzmalloc elan data failed\n");
-        printk("BBox::UEC;39::0\n");
-    }
+		printk("BBox::UEC;39::0\n");
+		return -ENOMEM;
+	}
 
-	/* Init Input Device */
+	fp->pdev = pdev;
+	spin_lock_init(&fp->irq_lock);
+	platform_set_drvdata(pdev, fp);
+
+	ret = elan_dts_init(fp, pdev->dev.of_node);
+	if (ret < 0) {
+		ELAN_DEBUG("device tree initial failed, ret = %d\n", ret);
+		printk("BBox::UEC;39::0\n");
+		return ret;
+	}
+
+	ret = elan_gpio_config(fp);
+	if (ret < 0) {
+		ELAN_DEBUG("gpio config failed, ret = %d\n", ret);
+		printk("BBox::UEC;39::0\n");
+		goto err_reg;
+	}
+
 	input_dev = input_allocate_device();
 	if (!input_dev) {
 		ELAN_DEBUG("alloc input_dev failed\n");
-        printk("BBox::UEC;39::0\n");
-    }
-
-	fp->pdev = pdev;		
-
-	platform_set_drvdata(pdev, fp);	
+		printk("BBox::UEC;39::0\n");
+		ret = -ENOMEM;
+		goto err_gpio;
+	}
 
 	input_dev->name = "elan";
 	input_dev->id.bustype = BUS_SPI;
 	input_dev->dev.parent = &pdev->dev;
-	input_set_drvdata(input_dev, fp);	
+	input_set_drvdata(input_dev, fp);
 
 	input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY);
-	input_set_capability(input_dev, EV_KEY, KEY_FP_INT); // change by customer, send key event to framework. KEY_xxx could be changed.
-	input_set_capability(input_dev, EV_KEY, KEY_FP_INT2); // change by customer, send key event to framework. KEY_xxx could be changed.
+	input_set_capability(input_dev, EV_KEY, KEY_FP_INT);
+	input_set_capability(input_dev, EV_KEY, KEY_FP_INT2);
 
-	fp->input_dev = input_dev;	
+	fp->input_dev = input_dev;
 
-	/* Init Sysfs */
 	ret = elan_sysfs_create(fp);
-	if(ret < 0) {
+	if (ret < 0) {
 		ELAN_DEBUG("sysfs create failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
+		printk("BBox::UEC;39::0\n");
+		goto err_input_alloc;
+	}
 
-	/* Init Char Device */
 	ret = elan_setup_cdev(fp);
-	if(ret < 0) {
+	if (ret < 0) {
 		ELAN_DEBUG("setup device failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
+		printk("BBox::UEC;39::0\n");
+		goto err_sysfs;
+	}
 
-	/* Register Input Device */
 	ret = input_register_device(input_dev);
-	if(ret) {
+	if (ret) {
 		ELAN_DEBUG("register input device failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
+		printk("BBox::UEC;39::0\n");
+		goto err_cdev;
+	}
 
-    ret = elan_dts_init(fp, pdev->dev.of_node);
-    if(ret < 0) {
-		ELAN_DEBUG("device tree initial failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
-
-	ret = elan_gpio_config(fp);
-	if(ret < 0) {
-		ELAN_DEBUG("gpio config failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
-
-    fp->wake_lock     = wakeup_source_register(NULL, "fp_wake_lock");
-    fp->hal_wake_lock = wakeup_source_register(NULL, "hal_fp_wake_lock");
+	fp->wake_lock = wakeup_source_register(&pdev->dev, "fp_wake_lock");
+	fp->hal_wake_lock = wakeup_source_register(&pdev->dev, "hal_fp_wake_lock");
 
 	ret = request_irq(fp->irq, elan_irq_handler,
-			IRQF_NO_SUSPEND | IRQF_TRIGGER_RISING | IRQF_ONESHOT, 
-			pdev->dev.driver->name, fp);
-
-	if(ret) {
+			  IRQF_NO_SUSPEND | IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+			  pdev->dev.driver->name, fp);
+	if (ret) {
 		ELAN_DEBUG("request irq failed, ret = %d\n", ret);
-        printk("BBox::UEC;39::0\n");
-    }
+		printk("BBox::UEC;39::0\n");
+		goto err_irq;
+	}
 
 	irq_set_irq_wake(fp->irq, 1);
 
-	spin_lock_init(&fp->irq_lock);
-
-	/* Set Spi to TZ */
 #if SET_SPI_OWNER
 	ret = set_pipe_ownership();
 #endif
 
-    ELAN_DEBUG("%s() End\n", __func__);
+	ELAN_DEBUG("%s() End\n", __func__);
 	return 0;
+
+err_irq:
+	wakeup_source_unregister(fp->hal_wake_lock);
+	wakeup_source_unregister(fp->wake_lock);
+	input_unregister_device(fp->input_dev);
+	input_dev = NULL;
+err_cdev:
+	misc_deregister(&fp->elan_dev);
+err_sysfs:
+	sysfs_remove_group(&pdev->dev.kobj, &elan_attr_group);
+err_input_alloc:
+	if (input_dev)
+		input_free_device(input_dev);
+err_gpio:
+	gpio_free(fp->rst_gpio);
+	gpio_free(fp->int_gpio);
+err_reg:
+	if (fp->pwr_reg) {
+		regulator_disable(fp->pwr_reg);
+		regulator_put(fp->pwr_reg);
+	}
+	return ret;
 }
 
 static void elan_remove(struct platform_device *pdev)
 {
 	struct elan_data *fp = platform_get_drvdata(pdev);
-	
-	if (fp->irq)
+
+	if (fp->irq > 0) {
+		irq_set_irq_wake(fp->irq, 0);
 		free_irq(fp->irq, fp);
+	}
 
-	gpio_free(fp->int_gpio);
-	gpio_free(fp->rst_gpio);
-	
+	wakeup_source_unregister(fp->hal_wake_lock);
+	wakeup_source_unregister(fp->wake_lock);
+	input_unregister_device(fp->input_dev);
 	misc_deregister(&fp->elan_dev);
-	input_free_device(fp->input_dev);
-		
-	kfree(fp);
-
+	sysfs_remove_group(&pdev->dev.kobj, &elan_attr_group);
+	gpio_free(fp->rst_gpio);
+	gpio_free(fp->int_gpio);
+	if (fp->pwr_reg) {
+		regulator_disable(fp->pwr_reg);
+		regulator_put(fp->pwr_reg);
+	}
 	platform_set_drvdata(pdev, NULL);
 }
 
