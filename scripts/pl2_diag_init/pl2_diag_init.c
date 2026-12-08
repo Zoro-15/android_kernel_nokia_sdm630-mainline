@@ -269,6 +269,64 @@ static int find_pid1_mount_any(const char *target_mp)
 	return found;
 }
 
+static void preserve_pl2_modules(void)
+{
+	DIR *dir;
+	struct dirent *de;
+	int copied = 0;
+
+	if (access("/pl2_modules/modules.load", R_OK) != 0)
+		return;
+
+	(void)mkdir("/mnt/pl2_modules", 0755);
+	dir = opendir("/pl2_modules");
+	if (!dir)
+		return;
+
+	while ((de = readdir(dir)) != NULL) {
+		char src[512];
+		char dst[512];
+		struct stat st;
+		char buf[8192];
+		int sfd;
+		int dfd;
+		ssize_t r;
+
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+
+		snprintf(src, sizeof(src), "/pl2_modules/%s", de->d_name);
+		if (stat(src, &st) != 0 || !S_ISREG(st.st_mode))
+			continue;
+
+		snprintf(dst, sizeof(dst), "/mnt/pl2_modules/%s", de->d_name);
+		sfd = open(src, O_RDONLY | O_CLOEXEC);
+		if (sfd < 0)
+			continue;
+		dfd = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (dfd < 0) {
+			close(sfd);
+			continue;
+		}
+		while ((r = read(sfd, buf, sizeof(buf))) != 0) {
+			if (r < 0) {
+				if (errno == EINTR)
+					continue;
+				break;
+			}
+			if (write_all(dfd, buf, (size_t)r) != 0)
+				break;
+		}
+		close(dfd);
+		close(sfd);
+		copied++;
+	}
+
+	closedir(dir);
+	kmsg_diag_print("staged %d files into /mnt/pl2_modules", copied);
+}
+
 static int try_load_pl2_modules(uint64_t elapsed_ms)
 {
 	FILE *fp;
@@ -276,14 +334,14 @@ static int try_load_pl2_modules(uint64_t elapsed_ms)
 	int loaded = 0;
 	int failed = 0;
 
-	if (access("/pl2_modules/modules.load", R_OK) != 0)
+	if (access("/mnt/pl2_modules/modules.load", R_OK) != 0)
 		return 1;
 
 	if (!find_pid1_mount_any("/vendor/firmware_mnt") &&
 	    !(find_pid1_mount_any("/vendor") && elapsed_ms >= 8000))
 		return 0;
 
-	fp = fopen("/pl2_modules/modules.load", "re");
+	fp = fopen("/mnt/pl2_modules/modules.load", "re");
 	if (!fp)
 		return 1;
 
@@ -302,7 +360,7 @@ static int try_load_pl2_modules(uint64_t elapsed_ms)
 		if (len == 0 || line[0] == '#')
 			continue;
 
-		snprintf(mod_path, sizeof(mod_path), "/pl2_modules/%s", line);
+		snprintf(mod_path, sizeof(mod_path), "/mnt/pl2_modules/%s", line);
 		fd = open(mod_path, O_RDONLY | O_CLOEXEC);
 		if (fd < 0) {
 			kmsg_diag_print("module open failed %s: %d",
@@ -883,7 +941,7 @@ static int try_install_adbkey(void)
 	return 1;
 }
 
-static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
+static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd)
 {
 	char cmdline[4096];
 	int force_usb = 0;
@@ -920,7 +978,11 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 	(void)mount("sysfs", "/sys", "sysfs",
 		    MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
 	(void)mount("tmpfs", "/mnt", "tmpfs",
-		    MS_NOSUID | MS_NODEV, "size=2M,mode=0755");
+		    MS_NOSUID | MS_NODEV, "size=64M,mode=0755");
+
+	preserve_pl2_modules();
+	if (sync_write_fd >= 0)
+		close(sync_write_fd);
 
 	if (read_str_file("/proc/cmdline", cmdline, sizeof(cmdline)) == 0)
 		force_usb = cmdline_has_token(cmdline, "pl2.diag_usb=1");
@@ -1088,6 +1150,7 @@ int main(int argc, char *argv[])
 {
 	int kmsg_meta_fd;
 	int kmsg_usb_fd;
+	int sync_pipe[2] = { -1, -1 };
 	pid_t pid;
 
 	(void)argc;
@@ -1107,10 +1170,33 @@ int main(int argc, char *argv[])
 	}
 	kmsg_usb_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
+	if (pipe2(sync_pipe, O_CLOEXEC) != 0) {
+		sync_pipe[0] = -1;
+		sync_pipe[1] = -1;
+	}
+
 	pid = fork();
 	if (pid == 0) {
-		run_diag_worker(kmsg_meta_fd, kmsg_usb_fd);
+		if (sync_pipe[0] >= 0)
+			close(sync_pipe[0]);
+		run_diag_worker(kmsg_meta_fd, kmsg_usb_fd, sync_pipe[1]);
 		_exit(0);
+	}
+
+	if (sync_pipe[1] >= 0)
+		close(sync_pipe[1]);
+	if (sync_pipe[0] >= 0) {
+		if (pid > 0) {
+			char ch;
+
+			for (;;) {
+				ssize_t r = read(sync_pipe[0], &ch, 1);
+
+				if (r == 0 || (r < 0 && errno != EINTR))
+					break;
+			}
+		}
+		close(sync_pipe[0]);
 	}
 
 	if (kmsg_meta_fd >= 0)
