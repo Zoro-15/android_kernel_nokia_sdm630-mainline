@@ -4,14 +4,17 @@
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
+#include <linux/kstrtox.h>
 #include <linux/math64.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/sysfs.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
@@ -51,6 +54,9 @@ struct pmi8998_fg_chip {
 	struct power_supply *chg_psy;
 	int status;
 	struct delayed_work status_changed_work;
+	struct mutex behaviour_lock;
+	bool charging_disabled;
+	bool input_suspended;
 };
 
 /************************
@@ -387,8 +393,208 @@ static int pmi8998_fg_get_property(struct power_supply *psy,
 	return ret;
 }
 
+static ssize_t charging_enabled_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval val;
+	bool enabled;
+	int ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	ret = power_supply_get_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					&val);
+	if (ret < 0)
+		return ret;
+
+	mutex_lock(&chip->behaviour_lock);
+	if (val.intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
+		enabled = false;
+	else if (val.intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE)
+		enabled = !chip->charging_disabled;
+	else
+		enabled = true;
+	mutex_unlock(&chip->behaviour_lock);
+
+	return sysfs_emit(buf, "%d\n", enabled ? 1 : 0);
+}
+
+static ssize_t charging_enabled_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval cur, val;
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret < 0)
+		return ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	mutex_lock(&chip->behaviour_lock);
+	ret = power_supply_get_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					&cur);
+	if (ret < 0) {
+		mutex_unlock(&chip->behaviour_lock);
+		return ret;
+	}
+
+	chip->charging_disabled = !enable;
+	if (cur.intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE &&
+	    !chip->input_suspended) {
+		val.intval = enable ?
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+		ret = power_supply_set_property(chip->chg_psy,
+						POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+						&val);
+		if (ret < 0) {
+			mutex_unlock(&chip->behaviour_lock);
+			return ret;
+		}
+	}
+	mutex_unlock(&chip->behaviour_lock);
+
+	power_supply_changed(chip->batt_psy);
+	return count;
+}
+static DEVICE_ATTR_RW(charging_enabled);
+
+static ssize_t input_suspend_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval val;
+	int ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	ret = power_supply_get_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					&val);
+	if (ret < 0)
+		return ret;
+
+	return sysfs_emit(buf, "%d\n",
+			  val.intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE ? 1 : 0);
+}
+
+static ssize_t input_suspend_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval cur, val;
+	bool suspend;
+	int ret;
+
+	ret = kstrtobool(buf, &suspend);
+	if (ret < 0)
+		return ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	mutex_lock(&chip->behaviour_lock);
+	ret = power_supply_get_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					&cur);
+	if (ret < 0) {
+		mutex_unlock(&chip->behaviour_lock);
+		return ret;
+	}
+
+	chip->input_suspended = suspend;
+	if (suspend) {
+		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE;
+		ret = power_supply_set_property(chip->chg_psy,
+						POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+						&val);
+	} else if (cur.intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE) {
+		val.intval = chip->charging_disabled ?
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		ret = power_supply_set_property(chip->chg_psy,
+						POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+						&val);
+	}
+	mutex_unlock(&chip->behaviour_lock);
+	if (ret < 0)
+		return ret;
+
+	power_supply_changed(chip->batt_psy);
+	return count;
+}
+static DEVICE_ATTR_RW(input_suspend);
+
+static ssize_t input_current_max_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval val;
+	int ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	ret = power_supply_get_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CURRENT_MAX, &val);
+	if (ret < 0)
+		return ret;
+
+	return sysfs_emit(buf, "%d\n", val.intval);
+}
+
+static ssize_t input_current_max_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval val;
+	int ret;
+
+	ret = kstrtoint(buf, 0, &val.intval);
+	if (ret < 0)
+		return ret;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	ret = power_supply_set_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CURRENT_MAX, &val);
+	if (ret < 0)
+		return ret;
+
+	power_supply_changed(chip->batt_psy);
+	return count;
+}
+static DEVICE_ATTR_RW(input_current_max);
+
+static struct attribute *pmi8998_fg_attrs[] = {
+	&dev_attr_charging_enabled.attr,
+	&dev_attr_input_suspend.attr,
+	&dev_attr_input_current_max.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(pmi8998_fg);
+
 static const struct power_supply_desc batt_psy_desc = {
-	.name = "qcom-battery",
+	.name = "battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = pmi8998_fg_props,
 	.num_properties = ARRAY_SIZE(pmi8998_fg_props),
@@ -548,6 +754,21 @@ static int pmi8998_fg_notifier_call(struct notifier_block *nb, unsigned long val
 	return NOTIFY_OK;
 }
 
+static void pmi8998_fg_put_chg_psy(void *data)
+{
+	struct pmi8998_fg_chip *chip = data;
+
+	power_supply_put(chip->chg_psy);
+}
+
+static void pmi8998_fg_unreg_notifier(void *data)
+{
+	struct pmi8998_fg_chip *chip = data;
+
+	power_supply_unreg_notifier(&chip->nb);
+	cancel_delayed_work_sync(&chip->status_changed_work);
+}
+
 static int pmi8998_fg_probe(struct platform_device *pdev)
 {
 	struct power_supply_config supply_config = {};
@@ -563,6 +784,7 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	chip->dev = &pdev->dev;
+	mutex_init(&chip->behaviour_lock);
 
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap) {
@@ -612,7 +834,24 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	/* Optional: Get charger power supply for status checking & charging control */
+	chip->chg_psy = power_supply_get_by_reference(dev_fwnode(chip->dev),
+						    "power-supplies");
+	if (IS_ERR(chip->chg_psy)) {
+		ret = PTR_ERR(chip->chg_psy);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
+		chip->chg_psy = NULL;
+	} else {
+		ret = devm_add_action_or_reset(chip->dev,
+					       pmi8998_fg_put_chg_psy, chip);
+		if (ret)
+			return ret;
+	}
+
 	supply_config.drv_data = chip;
+	supply_config.attr_grp = pmi8998_fg_groups;
 
 	chip->batt_psy = devm_power_supply_register(chip->dev,
 						    &batt_psy_desc, &supply_config);
@@ -640,15 +879,6 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	/* Optional: Get charger power supply for status checking */
-	chip->chg_psy = power_supply_get_by_reference(dev_fwnode(chip->dev),
-						    "power-supplies");
-	if (IS_ERR(chip->chg_psy)) {
-		ret = PTR_ERR(chip->chg_psy);
-		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
-		chip->chg_psy = NULL;
-	}
-
 	if (chip->chg_psy) {
 		INIT_DELAYED_WORK(&chip->status_changed_work,
 				  pmi8998_fg_status_changed_worker);
@@ -660,6 +890,11 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 				"Failed to register notifier: %d\n", ret);
 			return ret;
 		}
+
+		ret = devm_add_action_or_reset(chip->dev,
+					       pmi8998_fg_unreg_notifier, chip);
+		if (ret)
+			return ret;
 	}
 
 	return 0;
