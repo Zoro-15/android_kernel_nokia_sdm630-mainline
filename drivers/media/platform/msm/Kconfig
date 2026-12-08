@@ -3,3 +3,24 @@
 comment "Qualcomm MSM media platform drivers"
 
 source "drivers/media/platform/msm/vidc_3x/Kconfig"
+
+menuconfig MSMB_CAMERA
+	bool "QTI MSM camera and video capture 2.0 support"
+	depends on ARCH_QCOM && VIDEO_DEV && I2C
+	help
+	  Say Y here to enable selecting the video adapters for
+	  QTI MSM camera and video capture 2.0, enabling this
+	  adds support for the camera driver stack including sensor, isp
+	  and postprocessing drivers.
+
+menuconfig MSMB_CAMERA_LEGACY
+	bool "QTI MSM camera and video capture 2.0 legacy support"
+	depends on ARCH_QCOM && VIDEO_DEV && I2C
+	select MSMB_CAMERA
+	help
+	  Say Y here to enable selecting the video adapters for
+	  QTI MSM camera and video capture 2.0 (legacy stack), enabling this
+	  adds support for the camera driver stack including sensor, isp
+	  and postprocessing drivers.
+
+source "drivers/media/platform/msm/camera_v2-legacy/Kconfig"

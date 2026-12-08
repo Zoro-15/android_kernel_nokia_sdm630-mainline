@@ -101,6 +101,13 @@ config FIH_RERE
 	  Support reading and clearing FIH restart reasons in IMEM and
 	  writing PMIC PON soft restart reasons.
 
+config FIH_SDM630_SDM660_PROJS
+	bool "FIH SDM630/SDM660 camera compatibility"
+	default n
+	help
+	  Enable FIH SDM630/SDM660 camera board-specific paths and recovery
+	  extensions in the legacy camera driver stack.
+
 config FIH_CAMERA_DEV
 	bool "FIH camera sensor procfs entries"
 	depends on PROC_FS
