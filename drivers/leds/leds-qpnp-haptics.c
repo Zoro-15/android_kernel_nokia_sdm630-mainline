@@ -2519,6 +2519,11 @@ fail:
 static void qpnp_haptics_remove(struct platform_device *pdev)
 {
 	struct hap_chip *chip = dev_get_drvdata(&pdev->dev);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(qpnp_haptics_attrs); i++)
+		sysfs_remove_file(&chip->cdev.dev->kobj,
+				  &qpnp_haptics_attrs[i].attr);
 
 	cancel_work_sync(&chip->haptics_work);
 	hrtimer_cancel(&chip->auto_res_err_poll_timer);
