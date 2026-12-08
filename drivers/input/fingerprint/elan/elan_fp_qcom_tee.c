@@ -224,18 +224,18 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
         case ID_IOCTL_WAKE_LOCK_UNLOCK: //41
             wake_lock_arg = (int __user)arg;
-            if(!wake_lock_arg)
+            if (!wake_lock_arg)
             {
-                __pm_relax(fp->hal_wake_lock);
+                if (fp->hal_wake_lock)
+                    __pm_relax(fp->hal_wake_lock);
                 ELAN_DEBUG("[IOCTL] HAL WAKE UNLOCK = %d", wake_lock_arg);
             }
-            else if(wake_lock_arg)
+            else
             {
-                __pm_stay_awake(fp->hal_wake_lock);
+                if (fp->hal_wake_lock)
+                    __pm_stay_awake(fp->hal_wake_lock);
                 ELAN_DEBUG("[IOCTL] HAL WAKE LOCK = %d", wake_lock_arg);
             }
-            else
-                ELAN_DEBUG("[IOCTL] ERROR WAKE LOCK ARGUMENT");
             break;
 
 		case ID_IOCTL_EN_IRQ: //55
@@ -325,11 +325,12 @@ static irqreturn_t elan_irq_handler(int irq, void *dev_id)
 	struct elan_data *fp = (struct elan_data *)dev_id;
 
 	ELAN_DEBUG("%s()\n", __func__);
-	__pm_wakeup_event(fp->wake_lock, msecs_to_jiffies(1000));
-    if(fp == NULL)
+	if (!fp)
 		return IRQ_NONE;
-    elan_work_flag = 1;
-    wake_up(&elan_poll_wq);
+	if (fp->wake_lock)
+		__pm_wakeup_event(fp->wake_lock, msecs_to_jiffies(1000));
+	elan_work_flag = 1;
+	wake_up(&elan_poll_wq);
 
 	return IRQ_HANDLED;
 }
