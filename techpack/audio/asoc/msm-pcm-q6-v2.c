@@ -846,14 +846,13 @@ static int msm_pcm_playback_copy(struct snd_pcm_substream *substream, int a,
 		if (bufptr) {
 			pr_debug("%s:fbytes =%lu: xfer=%d size=%d\n",
 				 __func__, fbytes, xfer, size);
-			if (copy_from_user(bufptr, buf, xfer)) {
+			if (copy_from_iter(bufptr, xfer, iter) != xfer) {
 				ret = -EFAULT;
-				pr_err("%s: copy_from_user failed\n",
+				pr_err("%s: copy_from_iter failed\n",
 					__func__);
 				q6asm_cpu_buf_release(IN, prtd->audio_client);
 				goto fail;
 			}
-			buf += xfer;
 			fbytes -= xfer;
 			pr_debug("%s:fbytes = %lu: xfer=%d\n", __func__,
 				 fbytes, xfer);
@@ -888,9 +887,7 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	struct snd_soc_component *component =
 			snd_soc_rtdcom_lookup(soc_prtd, DRV_NAME);
 	struct msm_plat_data *pdata;
-	uint32_t timeout;
 	int dir = 0;
-	int ret = 0;
 
 	pr_debug("%s: cmd_pending 0x%lx\n", __func__, prtd->cmd_pending);
 
@@ -917,25 +914,11 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 			if (pdata->perf_mode == LOW_LATENCY_PCM_MODE)
 				apr_end_rx_rt(prtd->audio_client->apr);
 		}
-		/* determine timeout length */
-		if (runtime->frame_bits == 0 || runtime->rate == 0) {
-			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		} else {
-			timeout = (runtime->period_size *
-					CMD_EOS_TIMEOUT_MULTIPLIER) /
-					((runtime->frame_bits / 8) *
-					 runtime->rate);
-			if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
-				timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		}
-		pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
-
-		ret = wait_event_timeout(the_locks.eos_wait,
-					 !test_bit(CMD_EOS, &prtd->cmd_pending),
-					 timeout);
-		if (!ret)
-			pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
-			       __func__, prtd->cmd_pending);
+		/*
+		 * The backend port is already stopped when the stream closes,
+		 * so the DSP cannot render the EOS sent at trigger stop and
+		 * never acknowledges it. Close without waiting for it.
+		 */
 		q6asm_cmd(prtd->audio_client, CMD_CLOSE);
 		q6asm_audio_client_buf_free_contiguous(dir,
 					prtd->audio_client);

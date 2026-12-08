@@ -264,10 +264,15 @@ static int is_adsp_raise_event(uint32_t cmd)
 #define OUT_BUFFER_SIZE 56
 #define IN_BUFFER_SIZE 24
 
-static struct timeval out_cold_tv;
-static struct timeval out_warm_tv;
-static struct timeval out_cont_tv;
-static struct timeval in_cont_tv;
+struct q6asm_timeval {
+	long tv_sec;
+	long tv_usec;
+};
+
+static struct q6asm_timeval out_cold_tv;
+static struct q6asm_timeval out_warm_tv;
+static struct q6asm_timeval out_cont_tv;
+static struct q6asm_timeval in_cont_tv;
 static long out_enable_flag;
 static long in_enable_flag;
 static struct dentry *out_dentry;
@@ -401,9 +406,9 @@ static const struct file_operations audio_input_latency_debug_fops = {
  *
  * Returns struct timeval
 */
-static struct timeval get_monotonic_timeval(void)
+static struct q6asm_timeval get_monotonic_timeval(void)
 {
-	static struct timeval out_tval;
+	static struct q6asm_timeval out_tval;
 
 	/* Get time from monotonic clock in nanoseconds */
 	ktime_t kTimeNsec = ktime_get();
