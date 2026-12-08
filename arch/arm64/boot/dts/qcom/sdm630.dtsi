@@ -1042,7 +1042,7 @@
 
 		ipa: ipa@14780000 {
 			compatible = "qcom,ipa-lite-v2.6";
-			reg = <0x14780000 0x4efcf>;
+			reg = <0x14780000 0x4effc>;
 			interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "ipa", "dma";
