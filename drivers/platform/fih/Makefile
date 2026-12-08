@@ -11,3 +11,6 @@ obj-$(CONFIG_FIH_MFR) += fih_mfr.o
 obj-$(CONFIG_FIH_HWCONFIG) += fih_swid.o
 obj-$(CONFIG_FIH_HALL_SENSOR) += hallsensor/
 obj-$(CONFIG_FIH_DEVICE_TREE_DEBUG) += dt_debug/
+obj-$(CONFIG_FIH_RERE) += fih_rere.o
+obj-$(CONFIG_FIH_CAMERA_DEV) += fih_camera_dev.o
+obj-$(CONFIG_FIH_UPDATE_SKU) += fih_update_sku.o

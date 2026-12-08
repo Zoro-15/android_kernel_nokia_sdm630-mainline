@@ -34,4 +34,7 @@
 #define FIH_RERE_RECOVERY_CRITICAL    0x33
 #define FIH_RERE_CLEAR_RRADC          0x34
 
+unsigned int fih_rere_rd_imem(void);
+void fih_rere_wt_imem(unsigned int rere);
+
 #endif /* __FIH_RERE_H */

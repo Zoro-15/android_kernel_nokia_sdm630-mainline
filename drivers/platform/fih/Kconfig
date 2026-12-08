@@ -93,4 +93,28 @@ config FIH_DEVICE_TREE_DEBUG
 	help
 	  Expose FIH device tree debug entries.
 
+config FIH_RERE
+	bool "FIH restart reason IMEM helpers"
+	depends on OF
+	default n
+	help
+	  Support reading and clearing FIH restart reasons in IMEM and
+	  writing PMIC PON soft restart reasons.
+
+config FIH_CAMERA_DEV
+	bool "FIH camera sensor procfs entries"
+	depends on PROC_FS
+	default n
+	help
+	  Expose probed camera sensor information under /proc/cam_back,
+	  /proc/cam_front, /proc/cam_aux, and /proc/cam_wide.
+
+config FIH_UPDATE_SKU
+	bool "FIH SKU XML modem cust_nv procfs driver"
+	depends on PROC_FS
+	default n
+	help
+	  Support updating SKU XML into modem cust_nv and exposing
+	  /proc/mdm_sku_xml.
+
 endmenu
