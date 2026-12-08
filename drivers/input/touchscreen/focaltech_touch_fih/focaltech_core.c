@@ -1339,7 +1339,15 @@ static int fts_ts_probe(struct i2c_client *client)
 
 	spin_lock_init(&fts_wq_data->irq_lock);
 
-    fts_input_dev_init(client, data, input_dev, pdata);
+    err = fts_input_dev_init(client, data, input_dev, pdata);
+    if (err)
+    {
+        FTS_ERROR("[INPUT]Failed to init input device");
+        input_free_device(input_dev);
+        FTS_FUNC_EXIT();
+        BBOX_TP_PROBE_FAILED
+        return err;
+    }
 
 
     fts_ctpm_get_upgrade_array();
@@ -1357,7 +1365,8 @@ static int fts_ts_probe(struct i2c_client *client)
     }
 
     fts_reset_proc(200);
-    if (fts_wait_tp_to_valid(client) < 0)
+    err = fts_wait_tp_to_valid(client);
+    if (err < 0)
     {
         FTS_ERROR("[GPIO] %s, Failed to wait tp to valid\n", __func__);
         goto free_gpio;
@@ -1455,6 +1464,7 @@ static int fts_ts_probe(struct i2c_client *client)
     return 0;
 
 free_gpio:
+    input_unregister_device(input_dev);
     if (gpio_is_valid(pdata->reset_gpio))
         gpio_free(pdata->reset_gpio);
     if (gpio_is_valid(pdata->irq_gpio))
