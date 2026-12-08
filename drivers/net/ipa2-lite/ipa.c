@@ -542,7 +542,7 @@ static int ipa_init_sram_part(struct ipa *ipa, enum ipa_part_id mem_id)
 		end = pld.virt + pld.size;
 		val = ipa->layout[MEM_DRV].offset - part_offset;
 
-		while (payload <= end)
+		while (payload < end)
 			*(payload++) = val | 1;
 		break;
 	default:
@@ -1258,8 +1258,11 @@ static void ipa_remove_netdev(void *data)
 
 	unregister_netdev(ndev);
 	netif_napi_del(ipa_ndev->rx->napi);
-	if (ipa_ndev->tx)
+	ipa_ndev->rx->napi = NULL;
+	if (ipa_ndev->tx) {
 		netif_napi_del(ipa_ndev->tx->napi);
+		ipa_ndev->tx->napi = NULL;
+	}
 	free_netdev(ndev);
 }
 
@@ -1548,12 +1551,12 @@ static struct attribute *ipa_modem_attrs[] = {
 	NULL
 };
 
-const struct attribute_group ipa_modem_group = {
+static const struct attribute_group ipa_modem_group = {
 	.name		= "modem",
 	.attrs		= ipa_modem_attrs,
 };
 
-const struct attribute_group *ipa_groups[] = {
+static const struct attribute_group *ipa_groups[] = {
 	&ipa_modem_group,
 	NULL
 };
