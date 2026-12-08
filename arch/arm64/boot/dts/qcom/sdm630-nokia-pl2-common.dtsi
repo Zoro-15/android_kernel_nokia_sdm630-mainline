@@ -1505,6 +1505,10 @@
 	status = "okay";
 };
 
+&ipa {
+	status = "okay";
+};
+
 /* Inline-crypto engine v2 needs ICE backport or fallback; keep CQE off in Phase 1. */
 &sdhc_1 {
 	bus-width = <8>;
