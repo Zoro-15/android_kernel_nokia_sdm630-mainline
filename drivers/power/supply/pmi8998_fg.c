@@ -449,7 +449,6 @@ static ssize_t charging_enabled_store(struct device *dev,
 		return ret;
 	}
 
-	chip->charging_disabled = !enable;
 	if (cur.intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE &&
 	    !chip->input_suspended) {
 		val.intval = enable ?
@@ -463,6 +462,7 @@ static ssize_t charging_enabled_store(struct device *dev,
 			return ret;
 		}
 	}
+	chip->charging_disabled = !enable;
 	mutex_unlock(&chip->behaviour_lock);
 
 	power_supply_changed(chip->batt_psy);
@@ -517,7 +517,6 @@ static ssize_t input_suspend_store(struct device *dev,
 		return ret;
 	}
 
-	chip->input_suspended = suspend;
 	if (suspend) {
 		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE;
 		ret = power_supply_set_property(chip->chg_psy,
@@ -531,6 +530,8 @@ static ssize_t input_suspend_store(struct device *dev,
 						POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 						&val);
 	}
+	if (ret >= 0)
+		chip->input_suspended = suspend;
 	mutex_unlock(&chip->behaviour_lock);
 	if (ret < 0)
 		return ret;
