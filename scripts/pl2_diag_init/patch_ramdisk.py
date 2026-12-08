@@ -15,6 +15,7 @@ from pathlib import Path
 
 CPIO_MAGIC = b"070701"
 S_IFMT = 0o170000
+S_IFDIR = 0o040000
 S_IFREG = 0o100000
 
 
@@ -154,11 +155,40 @@ def build_newc_cpio(entries: list[dict]) -> bytes:
     return bytes(out)
 
 
+def ensure_parent_dirs(entries: list[dict], rel_path: str) -> None:
+    existing = {e["name"] for e in entries}
+    parts = rel_path.strip("/").split("/")[:-1]
+    cur = ""
+    for part in parts:
+        cur = f"{cur}/{part}" if cur else part
+        if cur not in existing:
+            entries.append(
+                {
+                    "ino": 0,
+                    "mode": S_IFDIR | 0o755,
+                    "uid": 0,
+                    "gid": 0,
+                    "nlink": 2,
+                    "mtime": 0,
+                    "devmajor": 0,
+                    "devminor": 0,
+                    "rdevmajor": 0,
+                    "rdevminor": 0,
+                    "check": 0,
+                    "name": cur,
+                    "data": b"",
+                }
+            )
+            existing.add(cur)
+
+
 def upsert_reg_file(
     entries: list[dict], name: str, data: bytes, mode: int
 ) -> None:
+    norm = name.lstrip("/")
+    ensure_parent_dirs(entries, norm)
     for e in entries:
-        if e["name"] == name:
+        if e["name"] == norm:
             e["mode"] = S_IFREG | (mode & 0o7777)
             e["uid"] = 0
             e["gid"] = 0
@@ -179,7 +209,7 @@ def upsert_reg_file(
             "rdevmajor": 0,
             "rdevminor": 0,
             "check": 0,
-            "name": name,
+            "name": norm,
             "data": data,
         }
     )
@@ -214,6 +244,18 @@ def main() -> int:
     ap.add_argument("--output", required=True, type=Path, help="Patched cpio output")
     ap.add_argument("--init", required=True, type=Path, help="pl2_diag_init binary")
     ap.add_argument("--adb-key", type=Path, default=None, help="Optional adbkey.pub")
+    ap.add_argument(
+        "--modules-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of *.ko modules staged into /pl2_modules/",
+    )
+    ap.add_argument(
+        "--modules-load",
+        type=Path,
+        default=None,
+        help="Optional modules.load list staged into /pl2_modules/modules.load",
+    )
     args = ap.parse_args()
 
     init_bytes = args.init.read_bytes()
@@ -256,6 +298,28 @@ def main() -> int:
         if not raw_key:
             raise ValueError(f"Empty --adb-key file: {args.adb_key}")
         upsert_reg_file(entries, "pl2_adbkey.pub", raw_key + b"\n", 0o644)
+
+    if args.modules_dir is not None:
+        if not args.modules_dir.is_dir():
+            raise ValueError(f"Missing --modules-dir: {args.modules_dir}")
+        staged_ko = 0
+        for ko in sorted(args.modules_dir.glob("*.ko")):
+            upsert_reg_file(entries, f"pl2_modules/{ko.name}", ko.read_bytes(), 0o644)
+            staged_ko += 1
+        if args.modules_load is not None and args.modules_load.is_file():
+            load_lines = [
+                ln.strip().split("/")[-1]
+                for ln in args.modules_load.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")
+            ]
+            upsert_reg_file(
+                entries,
+                "pl2_modules/modules.load",
+                ("\n".join(load_lines) + ("\n" if load_lines else "")).encode("utf-8"),
+                0o644,
+            )
+        elif staged_ko > 0:
+            raise ValueError("--modules-dir provided with .ko files but missing --modules-load")
 
     out_bytes = build_newc_cpio(entries)
     # Round-trip self-check

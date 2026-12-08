@@ -36,6 +36,7 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -234,6 +235,95 @@ static int find_pid1_mount(const char *target_mp1, const char *target_mp2,
 
 	fclose(fp);
 	return found;
+}
+
+static int find_pid1_mount_any(const char *target_mp)
+{
+	FILE *fp = fopen("/proc/1/mountinfo", "re");
+	char line[2048];
+	int found = 0;
+
+	if (!fp)
+		return 0;
+
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		char *save = NULL;
+		char *tok;
+		int idx = 0;
+
+		for (tok = strtok_r(line, " \t\r\n", &save); tok != NULL;
+		     tok = strtok_r(NULL, " \t\r\n", &save)) {
+			if (idx == 4 && strcmp(tok, target_mp) == 0) {
+				found = 1;
+				break;
+			}
+			if (idx >= 4)
+				break;
+			idx++;
+		}
+		if (found)
+			break;
+	}
+
+	fclose(fp);
+	return found;
+}
+
+static int try_load_pl2_modules(uint64_t elapsed_ms)
+{
+	FILE *fp;
+	char line[256];
+	int loaded = 0;
+	int failed = 0;
+
+	if (access("/pl2_modules/modules.load", R_OK) != 0)
+		return 1;
+
+	if (!find_pid1_mount_any("/vendor/firmware_mnt") &&
+	    !(find_pid1_mount_any("/vendor") && elapsed_ms >= 8000))
+		return 0;
+
+	fp = fopen("/pl2_modules/modules.load", "re");
+	if (!fp)
+		return 1;
+
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		char mod_path[512];
+		size_t len = strlen(line);
+		int fd;
+		long rc;
+
+		while (len > 0 && (line[len - 1] == '\n' ||
+				   line[len - 1] == '\r' ||
+				   line[len - 1] == ' ' ||
+				   line[len - 1] == '\t'))
+			line[--len] = '\0';
+
+		if (len == 0 || line[0] == '#')
+			continue;
+
+		snprintf(mod_path, sizeof(mod_path), "/pl2_modules/%s", line);
+		fd = open(mod_path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) {
+			kmsg_diag_print("module open failed %s: %d",
+					mod_path, errno);
+			failed++;
+			continue;
+		}
+		rc = syscall(__NR_finit_module, fd, "", 0);
+		if (rc != 0 && errno != EEXIST) {
+			kmsg_diag_print("finit_module(%s) failed: %d",
+					line, errno);
+			failed++;
+		} else {
+			loaded++;
+		}
+		close(fd);
+	}
+
+	fclose(fp);
+	kmsg_diag_print("loaded %d pl2_modules (%d failed)", loaded, failed);
+	return 1;
 }
 
 static int format_kmsg_record(const char *raw, size_t raw_len,
@@ -817,6 +907,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 	size_t usb_pending_len = 0;
 	size_t usb_pending_off = 0;
 	int adbkey_done = (g_adbkey_len == 0);
+	int modules_done = 0;
 
 	(void)setsid();
 	(void)signal(SIGPIPE, SIG_IGN);
@@ -910,6 +1001,9 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey();
+
+		if (!modules_done && elapsed_ms >= 2000)
+			modules_done = try_load_pl2_modules(elapsed_ms);
 
 		if (!usb_attempted &&
 		    (force_usb ||
