@@ -6637,6 +6637,14 @@ int mdss_mdp_overlay_init(struct msm_fb_data_type *mfd)
 				mfd->index, rc);
 			rc = 0;
 		}
+	} else if (mfd->index == 0 &&
+		   mfd->panel_info->type != WRITEBACK_PANEL &&
+		   mdp5_data->mdata &&
+		   mdp5_data->mdata->handoff_pending) {
+		pr_info("fb%d: clearing splash handoff with cont_splash disabled\n",
+			mfd->index);
+		mdss_mdp_quiesce_boot_intr(mdp5_data->mdata);
+		mdss_mdp_footswitch_ctrl_splash(false);
 	}
 	mdp5_data->dyn_pu_state = mfd->panel_info->partial_update_enabled;
 
