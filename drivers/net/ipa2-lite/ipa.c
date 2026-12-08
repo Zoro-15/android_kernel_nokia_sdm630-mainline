@@ -97,7 +97,7 @@ struct ipa {
 	struct net_device *modem, *lan, *loopback;
 	struct notifier_block ssr_nb;
 	struct wait_queue_head uc_cmd_wq;
-	u32 *smem_uc_loaded;
+	u32 __iomem *smem_uc_loaded;
 	u32 version, smem_size, smem_restr_bytes;
 	void *ssr_cookie;
 	void __iomem *mmio;
@@ -657,6 +657,7 @@ static void ipa_reset_flush_ep(struct ipa_ep *ep)
 		if (skb)
 			dev_kfree_skb_any(skb);
 
+		ep->skbs[head] = NULL;
 		ep->fifo[head].addr = 0;
 		head = IPA_FIFO_NEXT_IDX(head);
 	}
@@ -758,11 +759,14 @@ static int ipa_poll_tx(struct napi_struct *napi, int budget)
 		skb = ep->skbs[ep->head];
 		desc = ep->fifo[ep->head];
 
-		bytes += skb->len;
-		packets++;
+		if (likely(skb)) {
+			bytes += skb->len;
+			packets++;
 
-		dma_unmap_single(dev, desc.addr, skb->len, DMA_TO_DEVICE);
-		dev_consume_skb_any(skb);
+			dma_unmap_single(dev, desc.addr, skb->len, DMA_TO_DEVICE);
+			dev_consume_skb_any(skb);
+			ep->skbs[ep->head] = NULL;
+		}
 		atomic_inc(&ep->free_descs);
 
 		ep->head = IPA_FIFO_NEXT_IDX(ep->head);
@@ -848,6 +852,7 @@ static int ipa_poll_rx(struct napi_struct *napi, int budget)
 skip_rx:
 		desc.size = IPA_RX_LEN;
 		desc.flags = DESC_FLAG_INT;
+		ep->skbs[ep->head] = NULL;
 		ep->skbs[ep->tail] = skb;
 		ep->fifo[ep->tail] = desc;
 		ep->tail = IPA_FIFO_NEXT_IDX(ep->tail);
