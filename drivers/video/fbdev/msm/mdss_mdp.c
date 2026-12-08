@@ -2960,7 +2960,7 @@ early_param("mdss_mdp_cold_boot", mdss_mdp_cold_boot_setup);
  * reprogrammed. Clear the MDP side here, while probe still holds the
  * splash power and clocks.
  */
-static void mdss_mdp_quiesce_boot_intr(struct mdss_data_type *mdata)
+void mdss_mdp_quiesce_boot_intr(struct mdss_data_type *mdata)
 {
 	writel_relaxed(0, mdata->mdp_base + MDSS_MDP_REG_INTR_EN);
 	writel_relaxed(~0U, mdata->mdp_base + MDSS_MDP_REG_INTR_CLEAR);
