@@ -2496,7 +2496,7 @@ int ath10k_wmi_event_mgmt_tx_compl(struct ath10k *ar, struct sk_buff *skb)
 
 int ath10k_wmi_event_mgmt_tx_bundle_compl(struct ath10k *ar, struct sk_buff *skb)
 {
-	struct wmi_tlv_mgmt_tx_bundle_compl_ev_arg arg;
+	struct wmi_tlv_mgmt_tx_bundle_compl_ev_arg arg = {};
 	struct mgmt_tx_compl_params param;
 	u32 num_reports;
 	int i, ret;
