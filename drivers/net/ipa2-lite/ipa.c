@@ -205,7 +205,7 @@ static inline u32 ipa_fifo_offset(void __iomem *reg)
 
 static void ipa_bam_reset_pipe(struct ipa_ep *ep)
 {
-	void *mmio = ep->ipa->mmio;
+	void __iomem *mmio = ep->ipa->mmio;
 	u32 val, id = ep->id;
 
 	atomic_set(&ep->free_descs, IPA_FIFO_NUM_DESC - 1);
@@ -439,13 +439,13 @@ static void ipa_partition_put(struct ipa *ipa, u32 *offset,
 	if (id == MEM_DRV) {
 		/* Keep uc_loaded status in SRAM and don't override it */
 		ipa->smem_uc_loaded = ptr;
-		if (*ptr == 0x10ADEDFF)
+		if (ioread32(ptr) == 0x10ADEDFF)
 			canary = 0x10ADEDFF;
 	}
 
 	while ((first_canary || ALIGN(*offset, 4 * align_words) != *offset) &&
 	       *offset < ipa->smem_size) {
-		*(ptr++) = canary;
+		iowrite32(canary, ptr++);
 		*offset += 4;
 		first_canary = false;
 	}
@@ -650,9 +650,10 @@ static void ipa_reset_flush_ep(struct ipa_ep *ep)
 		skb = ep->skbs[head];
 		ep->fifo[head].size = 0;
 
-		dma_unmap_single(ipa->dev, desc.addr,
-				 ep->is_rx ? IPA_RX_LEN : skb->len,
-				 EP_DMA_DIR(ep));
+		if (skb || ep->is_rx)
+			dma_unmap_single(ipa->dev, desc.addr,
+					 ep->is_rx ? IPA_RX_LEN : skb->len,
+					 EP_DMA_DIR(ep));
 		if (skb)
 			dev_kfree_skb_any(skb);
 
@@ -691,7 +692,7 @@ static irqreturn_t ipa_isr_thread(int irq, void *data)
 		val &= IPA_UC_RESP_OP_MASK;
 		if (ipa->qmi && val == IPA_UC_RESPONSE_INIT_COMPLETED) {
 			ipa_qmi_uc_loaded(ipa->qmi);
-			ipa->smem_uc_loaded[0] = 0x10ADEDFF;
+			iowrite32(0x10ADEDFF, ipa->smem_uc_loaded);
 		} else if (ipa->qmi && val == IPA_UC_RESPONSE_CMD_COMPLETED) {
 			wake_up_all(&ipa->uc_cmd_wq);
 		}
@@ -771,9 +772,12 @@ static int ipa_poll_tx(struct napi_struct *napi, int budget)
 			off = ipa_fifo_offset(ep->reg_rd_off);
 	}
 
-	if (netif_queue_stopped(ndev) &&
-	    atomic_read(&ep->free_descs) > IPA_TX_STOP_FREE_THRESH)
-		netif_wake_queue(ndev);
+	if (done) {
+		smp_mb__after_atomic();
+		if (netif_queue_stopped(ndev) &&
+		    atomic_read(&ep->free_descs) > IPA_TX_STOP_FREE_THRESH)
+			netif_wake_queue(ndev);
+	}
 
 	ndev->stats.tx_bytes += bytes;
 	ndev->stats.tx_packets += packets;
@@ -1023,7 +1027,8 @@ static netdev_tx_t ipa_ndev_start_xmit(struct sk_buff *skb,
 	struct ipa_ndev *ipa_ndev = netdev_priv(ndev);
 	int ret;
 
-	if (skb->protocol != htons(ETH_P_MAP) || skb_linearize(skb) || !ipa_ndev->tx) {
+	if (unlikely(!skb->len) || skb->protocol != htons(ETH_P_MAP) ||
+	    skb_linearize(skb) || !ipa_ndev->tx) {
 		dev_kfree_skb_any(skb);
 		goto drop_tx;
 	}
@@ -1031,11 +1036,17 @@ static netdev_tx_t ipa_ndev_start_xmit(struct sk_buff *skb,
 	ret = ipa_enqueue_skb(skb, ndev, ipa_ndev->tx);
 	if (ret == -EBUSY) {
 		netif_stop_queue(ndev);
+		smp_mb();
+		if (atomic_read(&ipa_ndev->tx->free_descs) > IPA_TX_STOP_FREE_THRESH)
+			netif_wake_queue(ndev);
 		return NETDEV_TX_BUSY;
 	} else if (ret < 0) {
 		goto drop_tx;
 	} else if (ret <= IPA_TX_STOP_FREE_THRESH) {
 		netif_stop_queue(ndev);
+		smp_mb();
+		if (atomic_read(&ipa_ndev->tx->free_descs) > IPA_TX_STOP_FREE_THRESH)
+			netif_wake_queue(ndev);
 	}
 
 	return NETDEV_TX_OK;
@@ -1146,6 +1157,7 @@ static int ipa_ndev_ext_ioctl(struct net_device *ndev, struct ipa *ipa,
 	case RMNET_IOCTL_GET_DFLT_CONTROL_CHANNEL:
 	case RMNET_IOCTL_GET_HWSW_MAP:
 	case RMNET_IOCTL_SET_RX_HEADROOM:
+	case RMNET_IOCTL_SET_XLAT_DEV_INFO:
 		reply = false;
 		break;
 	default:
@@ -1239,10 +1251,10 @@ static void ipa_remove_netdev(void *data)
 	struct net_device *ndev = data;
 	struct ipa_ndev *ipa_ndev = netdev_priv(ndev);
 
+	unregister_netdev(ndev);
 	netif_napi_del(ipa_ndev->rx->napi);
 	if (ipa_ndev->tx)
 		netif_napi_del(ipa_ndev->tx->napi);
-	unregister_netdev(ndev);
 	free_netdev(ndev);
 }
 
@@ -1437,7 +1449,7 @@ static int ipa_probe(struct platform_device *pdev)
 	if (IS_ERR(ipa->qmi))
 		return PTR_ERR(ipa->qmi);
 
-	if (ipa->smem_uc_loaded[0] == 0x10ADEDFF)
+	if (ioread32(ipa->smem_uc_loaded) == 0x10ADEDFF)
 		ipa_qmi_uc_loaded(ipa->qmi);
 
 	return devm_add_action_or_reset(dev, action_ipa_qmi_teardown, ipa);
