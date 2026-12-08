@@ -122,10 +122,24 @@
 		#thermal-sensor-cells = <0>;
 	};
 
+	xo_therm_sensor: thermal-sensor-xo {
+		compatible = "generic-adc-thermal";
+		io-channels = <&pm660_adc ADC5_XO_THERM_100K_PU>;
+		io-channel-names = "sensor-channel";
+		#thermal-sensor-cells = <0>;
+	};
+
+	quiet_therm_sensor: thermal-sensor-quiet {
+		compatible = "generic-adc-thermal";
+		io-channels = <&pm660_adc ADC5_AMUX_THM5_100K_PU>;
+		io-channel-names = "sensor-channel";
+		#thermal-sensor-cells = <0>;
+	};
+
 	thermal-zones {
 		msm-therm-adc {
-			polling-delay-passive = <0>;
-			polling-delay = <0>;
+			polling-delay-passive = <250>;
+			polling-delay = <5000>;
 			thermal-sensors = <&msm_therm_sensor>;
 
 			trips {
@@ -136,6 +150,34 @@
 				};
 
 				msm_therm_crit: msm-therm-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		xo-therm-adc {
+			polling-delay-passive = <250>;
+			polling-delay = <5000>;
+			thermal-sensors = <&xo_therm_sensor>;
+
+			trips {
+				xo_therm_crit: xo-therm-crit {
+					temperature = <105000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
+
+		quiet-therm-adc {
+			polling-delay-passive = <250>;
+			polling-delay = <5000>;
+			thermal-sensors = <&quiet_therm_sensor>;
+
+			trips {
+				quiet_therm_crit: quiet-therm-crit {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
