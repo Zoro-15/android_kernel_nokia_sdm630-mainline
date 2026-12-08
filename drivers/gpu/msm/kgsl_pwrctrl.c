@@ -11,7 +11,9 @@
 #include <linux/cpu.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/of.h>
 #include <linux/pm_domain.h>
+#include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -249,6 +251,52 @@ static int kgsl_bus_scale_request(struct kgsl_device *device,
 	return ret;
 }
 
+static unsigned int kgsl_pwrctrl_get_mx_level(struct kgsl_device *device,
+		unsigned int freq)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	struct dev_pm_opp *opp;
+	unsigned long opp_freq = freq;
+	unsigned int level;
+
+	if (!pwr->mx_pd_dev || !freq)
+		return 0;
+
+	opp = dev_pm_opp_find_freq_ceil(&device->pdev->dev, &opp_freq);
+	if (IS_ERR(opp)) {
+		opp_freq = freq;
+		opp = dev_pm_opp_find_freq_floor(&device->pdev->dev, &opp_freq);
+	}
+	if (IS_ERR(opp))
+		return 0;
+
+	level = dev_pm_opp_get_level(opp);
+	dev_pm_opp_put(opp);
+
+	return (level == OPP_LEVEL_UNSET) ? 0 : level;
+}
+
+static int kgsl_pwrctrl_set_mx_level(struct kgsl_device *device,
+		unsigned int level)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	int ret;
+
+	if (!pwr->mx_pd_dev || !level || level == pwr->mx_level)
+		return 0;
+
+	ret = dev_pm_genpd_set_performance_state(pwr->mx_pd_dev, level);
+	if (ret) {
+		dev_err(device->dev,
+			"Failed to set MX performance state %u: %d\n",
+			level, ret);
+		return ret;
+	}
+
+	pwr->mx_level = level;
+	return 0;
+}
+
 /**
  * kgsl_clk_set_rate() - set GPU clock rate
  * @device: Pointer to the kgsl_device struct
@@ -259,19 +307,37 @@ int kgsl_clk_set_rate(struct kgsl_device *device,
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct kgsl_pwrlevel *pl = &pwr->pwrlevels[pwrlevel];
+	unsigned int mx_level = 0;
 	int ret = 0;
 
 	/* GMU scales GPU freq */
-	if (gmu_core_gpmu_isenabled(device))
+	if (gmu_core_gpmu_isenabled(device)) {
 		ret = gmu_core_dcvs_set(device, pwrlevel, INVALID_DCVS_IDX);
-	else
-		/* Linux clock driver scales GPU freq */
-		ret = kgsl_pwrctrl_clk_set_rate(pwr->grp_clks[0],
-			pl->gpu_freq, clocks[0]);
+		if (ret)
+			dev_err(device->dev, "GPU clk freq set failure: %d\n",
+				     ret);
+		return ret;
+	}
 
-	if (ret)
+	mx_level = kgsl_pwrctrl_get_mx_level(device, pl->gpu_freq);
+	if (mx_level > pwr->mx_level) {
+		ret = kgsl_pwrctrl_set_mx_level(device, mx_level);
+		if (ret)
+			return ret;
+	}
+
+	/* Linux clock driver scales GPU freq */
+	ret = kgsl_pwrctrl_clk_set_rate(pwr->grp_clks[0],
+		pl->gpu_freq, clocks[0]);
+
+	if (ret) {
 		dev_err(device->dev, "GPU clk freq set failure: %d\n",
 			     ret);
+		return ret;
+	}
+
+	if (mx_level && mx_level < pwr->mx_level)
+		kgsl_pwrctrl_set_mx_level(device, mx_level);
 
 	return ret;
 }
@@ -2496,8 +2562,24 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		result = devm_pm_domain_attach_list(&pdev->dev, NULL,
 						    &pwr->pd_list);
 		if (result < 0)
-			return result;
+			goto error_cleanup_regulators;
 	}
+
+	{
+		int mx_idx = of_property_match_string(pdev->dev.of_node,
+				"power-domain-names", "mx");
+
+		if (pwr->pd_list) {
+			if (mx_idx >= 0 && mx_idx < pwr->pd_list->num_pds)
+				pwr->mx_pd_dev = pwr->pd_list->pd_devs[mx_idx];
+		} else if (pdev->dev.pm_domain && mx_idx == 0) {
+			pwr->mx_pd_dev = &pdev->dev;
+		}
+	}
+
+	kgsl_pwrctrl_set_mx_level(device,
+		kgsl_pwrctrl_get_mx_level(device,
+			pwr->pwrlevels[pwr->num_pwrlevels - 1].gpu_freq));
 
 	pm_runtime_enable(&pdev->dev);
 
@@ -2666,6 +2748,12 @@ void kgsl_pwrctrl_close(struct kgsl_device *device)
 	_close_pcl(pwr);
 
 	_close_gpu_cfg(pwr);
+
+	if (pwr->mx_pd_dev && pwr->mx_level) {
+		dev_pm_genpd_set_performance_state(pwr->mx_pd_dev, 0);
+		pwr->mx_level = 0;
+	}
+	pwr->mx_pd_dev = NULL;
 
 	pm_runtime_disable(&device->pdev->dev);
 

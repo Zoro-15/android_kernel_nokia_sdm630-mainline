@@ -256,6 +256,8 @@ struct kgsl_pwrctrl {
 	bool gpu_bimc_interface_enabled;
 	struct gpu_cx_ipeak_client gpu_ipeak_client[2];
 	struct dev_pm_domain_list *pd_list;
+	struct device *mx_pd_dev;
+	unsigned int mx_level;
 };
 
 int kgsl_pwrctrl_init(struct kgsl_device *device);
