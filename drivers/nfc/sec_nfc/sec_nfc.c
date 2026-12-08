@@ -92,6 +92,7 @@ struct sec_nfc_info {
 #ifdef	CONFIG_SEC_NFC_CLK_REQ
 	bool clk_ctl;
 	bool clk_state;
+	bool clk_req_gpio_requested;
 #endif
 };
 
@@ -143,7 +144,8 @@ static irqreturn_t sec_nfc_irq_thread_fn(int irq, void *dev_id)
 	mutex_unlock(&info->i2c_info.read_mutex);
 
 	wake_up_interruptible(&info->i2c_info.read_wait);
-	__pm_wakeup_event(info->nfc_wake_lock, 2*HZ);
+	if (info->nfc_wake_lock)
+		__pm_wakeup_event(info->nfc_wake_lock, 2 * HZ);
 
 	return IRQ_HANDLED;
 }
@@ -282,13 +284,12 @@ out:
 	return ret;
 }
 
-static unsigned int sec_nfc_poll(struct file *file, poll_table *wait)
+static __poll_t sec_nfc_poll(struct file *file, poll_table *wait)
 {
 	struct sec_nfc_info *info = container_of(file->private_data,
 						struct sec_nfc_info, miscdev);
 	enum sec_nfc_irq irq;
-
-	int ret = 0;
+	__poll_t ret = 0;
 
 	dev_dbg(info->dev, "%s: info: %p\n", __func__, info);
 
@@ -296,7 +297,7 @@ static unsigned int sec_nfc_poll(struct file *file, poll_table *wait)
 
 	if (info->mode == SEC_NFC_MODE_OFF) {
 		dev_err(info->dev, "sec_nfc is not enabled\n");
-		ret = -ENODEV;
+		ret = (__force __poll_t)-ENODEV;
 		goto out;
 	}
 
@@ -305,7 +306,7 @@ static unsigned int sec_nfc_poll(struct file *file, poll_table *wait)
 	mutex_lock(&info->i2c_info.read_mutex);
 	irq = info->i2c_info.read_irq;
 	if (irq == SEC_NFC_INT)
-		ret = (POLLIN | POLLRDNORM);
+		ret = (EPOLLIN | EPOLLRDNORM);
 	mutex_unlock(&info->i2c_info.read_mutex);
 
 out:
@@ -401,8 +402,9 @@ int sec_nfc_i2c_probe(struct i2c_client *client)
 	ret = gpio_request(pdata->irq, "nfc_int");
 	if (ret) {
 		dev_err(dev, "GPIO request is failed to register IRQ\n");
-                goto err_irq_req;
+		goto err_gpio_req;
 	}
+	gpio_direction_input(pdata->irq);
 	client->irq = gpio_to_irq(pdata->irq);
 	pr_info("%s: push interrupt no = %d\n", __func__, client->irq);
 
@@ -411,19 +413,26 @@ int sec_nfc_i2c_probe(struct i2c_client *client)
 			info);
 	if (ret < 0) {
 		dev_err(dev, "failed to register IRQ handler\n");
-		kfree(info->i2c_info.buf);
-		return ret;
+		goto err_irq_req;
 	}
 
 	dev_dbg(info->dev, "%s: success: %p\n", __func__, info);
 
 	ret = sec_nfc_chip_detect(info);
-	printk("sec_nfc_chip_detect=%d\n",ret);
-	
-	return ret;
+	printk("sec_nfc_chip_detect=%d\n", ret);
+	if (ret < 0) {
+		free_irq(client->irq, info);
+		goto err_irq_req;
+	}
+
+	return 0;
 
 err_irq_req:
-        return ret;
+	gpio_free(pdata->irq);
+err_gpio_req:
+	kfree(info->i2c_info.buf);
+	info->i2c_info.buf = NULL;
+	return ret;
 }
 
 void sec_nfc_i2c_remove(struct device *dev)
@@ -465,29 +474,32 @@ static irqreturn_t sec_nfc_clk_irq_thread(int irq, void *dev_id)
 void sec_nfc_clk_ctl_enable(struct sec_nfc_info *info)
 {
 	struct sec_nfc_platform_data *pdata = info->pdata;
-	unsigned int irq = gpio_to_irq(pdata->clk_req);
+	unsigned int irq;
 	int ret;
 
-	if (info->clk_ctl)
+	if (info->clk_ctl || !gpio_is_valid(pdata->clk_req))
 		return;
 
+	irq = gpio_to_irq(pdata->clk_req);
 	info->clk_state = false;
 	ret = request_threaded_irq(irq, NULL, sec_nfc_clk_irq_thread,
 			IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
 			SEC_NFC_DRIVER_NAME, info);
 	if (ret < 0) {
 		dev_err(info->dev, "failed to register CLK REQ IRQ handler\n");
+		return;
 	}
 	info->clk_ctl = true;
 }
 void sec_nfc_clk_ctl_disable(struct sec_nfc_info *info)
 {
 	struct sec_nfc_platform_data *pdata = info->pdata;
-	unsigned int irq = gpio_to_irq(pdata->clk_req);
+	unsigned int irq;
 
-        if (!info->clk_ctl)
+	if (!info->clk_ctl)
 		return;
 
+	irq = gpio_to_irq(pdata->clk_req);
 	free_irq(irq, info);
 	if (info->clk_state) {
 		clk_disable_unprepare(pdata->clk);
@@ -521,10 +533,12 @@ static void sec_nfc_set_mode(struct sec_nfc_info *info,
 #endif
 
 	gpio_set_value(pdata->ven, SEC_NFC_PW_OFF);
-	if (pdata->firm) gpio_set_value(pdata->firm, SEC_NFC_FW_OFF);
+	if (gpio_is_valid(pdata->firm))
+		gpio_set_value(pdata->firm, SEC_NFC_FW_OFF);
 
 	if (mode == SEC_NFC_MODE_BOOTLOADER)
-		if (pdata->firm) gpio_set_value(pdata->firm, SEC_NFC_FW_ON);
+		if (gpio_is_valid(pdata->firm))
+			gpio_set_value(pdata->firm, SEC_NFC_FW_ON);
 
 	if (mode != SEC_NFC_MODE_OFF)
 	{
@@ -542,7 +556,7 @@ static void sec_nfc_set_mode(struct sec_nfc_info *info,
 #endif
 	}
 
-	if(info->nfc_wake_lock->active)
+	if (info->nfc_wake_lock && info->nfc_wake_lock->active)
 		__pm_relax(info->nfc_wake_lock);
 
 	dev_dbg(info->dev, "Power mode is : %d\n", mode);
@@ -586,16 +600,18 @@ static long sec_nfc_ioctl(struct file *file, unsigned int cmd,
 #elif defined(CONFIG_SEC_NFC_PRODUCT_N5) || defined(CONFIG_SEC_NFC_PRODUCT_N7)
 	case SEC_NFC_SLEEP:
 		if (info->mode != SEC_NFC_MODE_BOOTLOADER) {
-			if (info->nfc_wake_lock->active)
+			if (info->nfc_wake_lock && info->nfc_wake_lock->active)
 				__pm_relax(info->nfc_wake_lock);
-			gpio_set_value(pdata->wake, SEC_NFC_WAKE_SLEEP);
+			if (gpio_is_valid(pdata->wake))
+				gpio_set_value(pdata->wake, SEC_NFC_WAKE_SLEEP);
 		}
 		break;
 
 	case SEC_NFC_WAKEUP:
 		if (info->mode != SEC_NFC_MODE_BOOTLOADER) {
-			gpio_set_value(pdata->wake, SEC_NFC_WAKE_UP);
-			if (!info->nfc_wake_lock->active)
+			if (gpio_is_valid(pdata->wake))
+				gpio_set_value(pdata->wake, SEC_NFC_WAKE_UP);
+			if (info->nfc_wake_lock && !info->nfc_wake_lock->active)
 				__pm_stay_awake(info->nfc_wake_lock);
 		}
 		break;
@@ -699,8 +715,8 @@ static int sec_nfc_parse_dt(struct device *dev,
 
 	pdata->clk = devm_clk_get(dev, "ref_clk");
 	if (IS_ERR(pdata->clk)) {
-			pr_err("can't get nfc clock dts config: clk_19m\n");
-			return -1;
+		pr_err("can't get nfc clock dts config: clk_19m\n");
+		return PTR_ERR(pdata->clk);
 	}
 	clk_prepare_enable(pdata->clk);
 #endif
@@ -782,7 +798,7 @@ static int __sec_nfc_probe(struct device *dev)
 	}
 	gpio_direction_output(pdata->ven, SEC_NFC_PW_OFF);
 
-	if (pdata->firm)
+	if (gpio_is_valid(pdata->firm))
 	{
 		ret = gpio_request(pdata->firm, "nfc_firm");
 		if (ret) {
@@ -791,6 +807,18 @@ static int __sec_nfc_probe(struct device *dev)
 		}
 		gpio_direction_output(pdata->firm, SEC_NFC_FW_OFF);
 	}
+
+#ifdef CONFIG_SEC_NFC_CLK_REQ
+	if (gpio_is_valid(pdata->clk_req)) {
+		ret = gpio_request(pdata->clk_req, "nfc_clk_req");
+		if (ret) {
+			dev_err(dev, "failed to get gpio clk_req\n");
+		} else {
+			gpio_direction_input(pdata->clk_req);
+			info->clk_req_gpio_requested = true;
+		}
+	}
+#endif
 
 	info->nfc_wake_lock = wakeup_source_register(dev, "nfc_wake_lock");
 
@@ -801,14 +829,20 @@ static int __sec_nfc_probe(struct device *dev)
 err_gpio_firm:
 	gpio_free(pdata->ven);
 err_gpio_ven:
+	misc_deregister(&info->miscdev);
 err_dev_reg:
+	dev_set_drvdata(dev, NULL);
 	kfree(info);
 err_info_alloc:
+#ifdef CONFIG_SEC_NFC_CLK_REQ
+	if (pdata->clk && !IS_ERR(pdata->clk))
+		clk_disable_unprepare(pdata->clk);
+#endif
 err_pdata:
 	return ret;
 }
 
-static int __sec_nfc_remove(struct device *dev)
+static int __sec_nfc_remove(struct device *dev, bool i2c_ready)
 {
 	struct sec_nfc_info *info = dev_get_drvdata(dev);
 	struct i2c_client *client = info->i2c_info.i2c_dev;
@@ -817,16 +851,28 @@ static int __sec_nfc_remove(struct device *dev)
 	dev_dbg(info->dev, "%s\n", __func__);
 
 	misc_deregister(&info->miscdev);
-	sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
-	gpio_set_value(pdata->firm, 0);
+	if (i2c_ready) {
+		sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
+		free_irq(client->irq, info);
+		gpio_free(pdata->irq);
+	}
+#ifdef CONFIG_SEC_NFC_CLK_REQ
+	sec_nfc_clk_ctl_disable(info);
+	if (info->clk_req_gpio_requested)
+		gpio_free(pdata->clk_req);
+	if (pdata->clk && !IS_ERR(pdata->clk))
+		clk_disable_unprepare(pdata->clk);
+#endif
+	if (gpio_is_valid(pdata->firm)) {
+		gpio_set_value(pdata->firm, 0);
+		gpio_free(pdata->firm);
+	}
 	gpio_free(pdata->ven);
-	if (pdata->firm) gpio_free(pdata->firm);
-
-	free_irq(client->irq, info);
-	gpio_free(pdata->irq);
 
 	wakeup_source_unregister(info->nfc_wake_lock);
 
+	kfree(info->i2c_info.buf);
+	dev_set_drvdata(dev, NULL);
 	kfree(info);
 
 	return 0;
@@ -845,24 +891,25 @@ static int sec_nfc_probe(struct i2c_client *client)
 	if (ret)
 		return ret;
 
-	if (sec_nfc_i2c_probe(client)) {
+	ret = sec_nfc_i2c_probe(client);
+	if (ret) {
 		#if defined(CONFIG_LONGCHEER_SDM660_PROJS)
 		i2c_devinfo_device_write("NFC:0;");
 		#endif // CONFIG_LONGCHEER_SDM660_PROJS
-		__sec_nfc_remove(&client->dev);
-	} else {
-		#if defined(CONFIG_LONGCHEER_SDM660_PROJS)
-		i2c_devinfo_device_write("NFC:1;");
-		#endif // CONFIG_LONGCHEER_SDM660_PROJS
+		__sec_nfc_remove(&client->dev, false);
+		return ret;
 	}
 
-	return ret;
+	#if defined(CONFIG_LONGCHEER_SDM660_PROJS)
+	i2c_devinfo_device_write("NFC:1;");
+	#endif // CONFIG_LONGCHEER_SDM660_PROJS
+
+	return 0;
 }
 
 static void sec_nfc_remove(struct i2c_client *client)
 {
-	sec_nfc_i2c_remove(&client->dev);
-	__sec_nfc_remove(&client->dev);
+	__sec_nfc_remove(&client->dev, true);
 }
 
 static struct i2c_device_id sec_nfc_id_table[] = {
@@ -883,7 +930,7 @@ static int sec_nfc_probe(struct platform_device *pdev)
 
 static void sec_nfc_remove(struct platform_device *pdev)
 {
-	__sec_nfc_remove(&pdev->dev);
+	__sec_nfc_remove(&pdev->dev, false);
 }
 
 static struct platform_device_id sec_nfc_id_table[] = {
@@ -899,6 +946,7 @@ static struct of_device_id nfc_match_table[] = {
 	{ .compatible = SEC_NFC_DRIVER_NAME,},
 	{},
 };
+MODULE_DEVICE_TABLE(of, nfc_match_table);
 #else
 #define nfc_match_table NULL
 #endif
