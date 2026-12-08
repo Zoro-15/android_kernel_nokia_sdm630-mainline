@@ -3292,10 +3292,49 @@ static struct device_node *mdss_dsi_find_panel_of_node(
 		if (!str2) {
 			strscpy(panel_name, str1, MDSS_MAX_PANEL_LEN);
 		} else {
-			for (i = 0; (str1 + i) < str2; i++)
+			for (i = 0; ((str1 + i) < str2) &&
+			     i < (MDSS_MAX_PANEL_LEN - 1); i++)
 				panel_name[i] = *(str1 + i);
 			panel_name[i] = 0;
 		}
+		pr_info("%s: cmdline:%s panel_name:%s\n",
+			__func__, panel_cfg, panel_name);
+		if (!strcmp(panel_name, NONE_PANEL))
+			goto exit;
+
+		mdss_node = of_parse_phandle(pdev->dev.of_node,
+			"qcom,mdss-mdp", 0);
+		if (!mdss_node) {
+			pr_err("%s: %d: mdss_node null\n",
+			       __func__, __LINE__);
+			return NULL;
+		}
+		dsi_pan_node = of_get_child_by_name(mdss_node, panel_name);
+		of_node_put(mdss_node);
+		if (!dsi_pan_node) {
+			pr_err("%s: invalid pan node \"%s\"\n",
+			       __func__, panel_name);
+			goto end;
+		} else if (str2) {
+			/* extract config node name if present */
+			str1 = str2;
+			str2 = strnstr(str1, "config", strlen(str1));
+			if (str2) {
+				str1 = strnchr(str2, strlen(str2), ':');
+				if (str1) {
+					for (i = 0; ((str2 + i) < str1) &&
+					     i < (MDSS_MAX_PANEL_LEN - 1); i++)
+						cfg_np_name[i] = *(str2 + i);
+					cfg_np_name[i] = 0;
+				} else {
+					strscpy(cfg_np_name, str2,
+						MDSS_MAX_PANEL_LEN);
+				}
+				strscpy(ctrl_pdata->panel_data.dsc_cfg_np_name,
+					cfg_np_name, MDSS_MAX_PANEL_LEN);
+			}
+		}
+
 		return dsi_pan_node;
 	}
 end:
