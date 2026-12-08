@@ -120,6 +120,20 @@ jobs:
             '^CONFIG_FIH_TOUCH=y$' \
             '^CONFIG_MSM_VIDC_3X_V4L2=y$' \
             '^CONFIG_MSM_VIDC_3X_GOVERNORS=y$' \
+            '^CONFIG_MSMB_CAMERA=y$' \
+            '^CONFIG_MSMB_CAMERA_LEGACY=y$' \
+            '^CONFIG_MSM_CAMERA_SENSOR=y$' \
+            '^CONFIG_MSM_CPP=y$' \
+            '^CONFIG_MSM_CCI=y$' \
+            '^CONFIG_MSM_CSIPHY=y$' \
+            '^CONFIG_MSM_CSID=y$' \
+            '^CONFIG_MSM_EEPROM=y$' \
+            '^CONFIG_MSM_ISPIF=y$' \
+            '^CONFIG_MSMB_JPEG=y$' \
+            '^CONFIG_MSM_FD=y$' \
+            '^CONFIG_MSM_JPEGDMA=y$' \
+            '^# CONFIG_VIDEO_QCOM_CAMSS is not set$' \
+            '^# CONFIG_VIDEO_QCOM_VENUS is not set$' \
             '^CONFIG_TOUCHSCREEN_GOODIX=y$' \
             '^CONFIG_TOUCHSCREEN_EDT_FT5X06=y$' \
             '^CONFIG_TOUCHSCREEN_FTS_FIH=y$' \
@@ -130,6 +144,7 @@ jobs:
             '^CONFIG_SEC_NFC_CLK_REQ=y$' \
             '^CONFIG_NFC_NQ=y$' \
             '^CONFIG_NEW_LEDS=y$' \
+            '^CONFIG_LEDS_QPNP_FLASH_V2=m$' \
             '^CONFIG_LEDS_QPNP_HAPTICS=y$' \
             '^CONFIG_GENERIC_ADC_THERMAL=y$' \
             '^CONFIG_CHARGER_QCOM_SMB2=y$' \
@@ -173,6 +188,8 @@ jobs:
             '^CONFIG_FIH_MFD=y$' \
             '^CONFIG_FIH_DDR=y$' \
             '^CONFIG_FIH_APR=y$' \
+            '^CONFIG_FIH_CAMERA_DEV=y$' \
+            '^CONFIG_INPUT_STMVL53L0=m$' \
             '^CONFIG_ION=y$' \
             '^CONFIG_ION_LEGACY=y$' \
             '^CONFIG_ION_SYSTEM_HEAP=y$' \
@@ -208,7 +225,7 @@ jobs:
               exit 1
             fi
           done
-          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS|CONFIG_USB_G_SERIAL|CONFIG_SND_SOC_QCOM|CONFIG_QCOM_APR|CONFIG_PINCTRL_SDM660_LPASS_LPI)=' out/.config; then
+          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_VIDEO_QCOM_CAMSS|CONFIG_INPUT_QCOM_SPMI_HAPTICS|CONFIG_USB_G_SERIAL|CONFIG_SND_SOC_QCOM|CONFIG_QCOM_APR|CONFIG_PINCTRL_SDM660_LPASS_LPI)=' out/.config; then
             echo "ERROR: Conflicting legacy DRM/Venus/SPMI-haptics or USB_G_SERIAL option is enabled in out/.config" >&2
             exit 1
           fi
