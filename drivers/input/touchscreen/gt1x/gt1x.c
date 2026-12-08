@@ -170,7 +170,11 @@ u32 gt1x_get_charger_status(void)
 	union power_supply_propval val = { 0 };
 	int ret;
 
-	psy = power_supply_get_by_name("pmi8998_charger");
+	psy = power_supply_get_by_name("pm660-charger");
+	if (!psy)
+		psy = power_supply_get_by_name("pmi8998-charger");
+	if (!psy)
+		psy = power_supply_get_by_name("pmi8998_charger");
 	if (!psy)
 		psy = power_supply_get_by_name("usb");
 	if (!psy)
@@ -442,6 +446,8 @@ exit_eint:
 
 static struct regulator *vdd_ana;
 static struct regulator *vcc_i2c;
+static bool gt1x_io_requested;
+static bool gt1x_irq_requested;
 
 /**
  * gt1x_parse_dt - parse platform infomation form devices tree.
@@ -457,6 +463,9 @@ static int gt1x_parse_dt(struct device *dev)
     np = dev->of_node;
 	gt1x_int_gpio = of_get_named_gpio(np, "goodix,irq-gpio", 0);
 	gt1x_rst_gpio = of_get_named_gpio(np, "goodix,rst-gpio", 0);
+
+    if (gt1x_int_gpio == -EPROBE_DEFER || gt1x_rst_gpio == -EPROBE_DEFER)
+        return -EPROBE_DEFER;
 
     if (!gpio_is_valid(gt1x_int_gpio) || !gpio_is_valid(gt1x_rst_gpio)) {
         GTP_ERROR("Invalid GPIO, irq-gpio:%d, rst-gpio:%d",
@@ -573,23 +582,31 @@ int gt1x_power_switch(int on)
 
 static void gt1x_remove_gpio_and_power(void)
 {
-    if (gpio_is_valid(gt1x_int_gpio))
-        gpio_free(gt1x_int_gpio);
-
-    if (gpio_is_valid(gt1x_rst_gpio))
-        gpio_free(gt1x_rst_gpio);
-    
-#ifdef GTP_CONFIG_OF      
-    if (vcc_i2c)
-        regulator_put(vcc_i2c);
-
-    if (vdd_ana)
-        regulator_put(vdd_ana);
-#endif
-
-    if (gt1x_i2c_client && gt1x_i2c_client->irq)
+    if (gt1x_irq_requested && gt1x_i2c_client && gt1x_i2c_client->irq) {
         free_irq(gt1x_i2c_client->irq, gt1x_i2c_client);
-    
+        gt1x_irq_requested = false;
+    }
+
+    if (gt1x_io_requested) {
+        if (gpio_is_valid(gt1x_int_gpio))
+            gpio_free(gt1x_int_gpio);
+
+        if (gpio_is_valid(gt1x_rst_gpio))
+            gpio_free(gt1x_rst_gpio);
+        gt1x_io_requested = false;
+    }
+
+#ifdef GTP_CONFIG_OF
+    if (vcc_i2c) {
+        regulator_put(vcc_i2c);
+        vcc_i2c = NULL;
+    }
+
+    if (vdd_ana) {
+        regulator_put(vdd_ana);
+        vdd_ana = NULL;
+    }
+#endif
 }
 
 
@@ -604,25 +621,22 @@ static s32 gt1x_request_io_port(void)
 	ret = gpio_request(GTP_INT_PORT, "GTP_INT_IRQ");
 	if (ret < 0) {
 		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", (s32) GTP_INT_PORT, ret);
-		ret = -ENODEV;
-	} else {
-		GTP_GPIO_AS_INT(GTP_INT_PORT);
-		gt1x_i2c_client->irq = GTP_INT_IRQ;
+		return ret;
 	}
+	GTP_GPIO_AS_INT(GTP_INT_PORT);
+	gt1x_i2c_client->irq = GTP_INT_IRQ;
 
 	ret = gpio_request(GTP_RST_PORT, "GTP_RST_PORT");
 	if (ret < 0) {
 		GTP_ERROR("Failed to request GPIO:%d, ERRNO:%d", (s32) GTP_RST_PORT, ret);
-		ret = -ENODEV;
+		gpio_free(GTP_INT_PORT);
+		return ret;
 	}
 
 	GTP_GPIO_AS_INPUT(GTP_RST_PORT);
-	if (ret < 0) {
-		gpio_free(GTP_RST_PORT);
-		gpio_free(GTP_INT_PORT);
-	}
+	gt1x_io_requested = true;
 
-	return ret;
+	return 0;
 }
 
 /**
@@ -637,22 +651,8 @@ static s32 gt1x_request_irq(void)
 
 	GTP_DEBUG_FUNC();
 	GTP_DEBUG("INT trigger type:%x", gt1x_int_type);
-/*
-	ret = request_irq(gt1x_i2c_client->irq, gt1x_ts_irq_handler, irq_table[gt1x_int_type], gt1x_i2c_client->name, gt1x_i2c_client);
-	if (ret) {
-		GTP_ERROR("Request IRQ failed!ERRNO:%d.", ret);
-		GTP_GPIO_AS_INPUT(GTP_INT_PORT);
-		gpio_free(GTP_INT_PORT);
 
-		return -1;
-	} else {
-		gt1x_irq_disable();
-		return 0;
-	}
-*/
-
-	ret = devm_request_threaded_irq(&gt1x_i2c_client->dev,
-			gt1x_i2c_client->irq,
+	ret = request_threaded_irq(gt1x_i2c_client->irq,
 			gt1x_ts_irq_handler,
 			gt1x_ts_work_thread,
 			irq_table[gt1x_int_type],
@@ -662,6 +662,7 @@ static s32 gt1x_request_irq(void)
 		GTP_ERROR("Request IRQ failed!ERRNO:%d.", ret);
 		return -1;
 	} else {
+		gt1x_irq_requested = true;
 		gt1x_irq_disable();
 		return 0;
 	}
@@ -730,6 +731,8 @@ static s8 gt1x_request_input_dev(void)
 	ret = input_register_device(input_dev);
 	if (ret) {
 		GTP_ERROR("Register %s input device failed", input_dev->name);
+		input_free_device(input_dev);
+		input_dev = NULL;
 		return -ENODEV;
 	}
 
@@ -856,28 +859,40 @@ static int gt1x_ts_probe(struct i2c_client *client)
 
 #ifdef GTP_CONFIG_OF	/* device tree support */
 	if (client->dev.of_node) {
-		gt1x_parse_dt(&client->dev);
+		ret = gt1x_parse_dt(&client->dev);
+		if (ret < 0)
+			return ret;
 	}
 #endif
 
 	/* init pinctrl states */
 	ret  = goodix_pinctrl_init(client);
-	if (ret < 0) 
+	if (ret < 0)
 		GTP_ERROR("Init pinctrl states failed.");
 
 	ret = gt1x_request_io_port();
 	if (ret < 0) {
 		GTP_ERROR("GTP request IO port failed.");
+		gt1x_remove_gpio_and_power();
 		return ret;
 	}
 
-	gt1x_init();
+	ret = gt1x_init();
+	if (ret < 0) {
+		GTP_ERROR("GTP init failed, ret=%d.", ret);
+		gt1x_deinit();
+		gt1x_remove_gpio_and_power();
+		return -ENODEV;
+	}
 
 //	INIT_WORK(&gt1x_work, gt1x_ts_work_func);
 
 	ret = gt1x_request_input_dev();
 	if (ret < 0) {
 		GTP_ERROR("GTP request input dev failed");
+		gt1x_deinit();
+		gt1x_remove_gpio_and_power();
+		return ret;
 	}
 
 	ret = gt1x_request_irq();
