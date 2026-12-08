@@ -413,6 +413,7 @@ static enum power_supply_property smb_properties[] = {
 	POWER_SUPPLY_PROP_MANUFACTURER,
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_STATUS,
@@ -553,6 +554,40 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 
 	return regmap_write(chip->regmap, chip->base + USBIN_CURRENT_LIMIT_CFG,
 			    val_raw);
+}
+
+static inline int smb_get_fast_charge_current(struct smb_chip *chip, int *val)
+{
+	unsigned int reg;
+	int rc = regmap_read(chip->regmap,
+			     chip->base + FAST_CHARGE_CURRENT_CFG, &reg);
+
+	if (rc >= 0)
+		*val = (reg & FAST_CHARGE_CURRENT_SETTING_MASK) *
+		       CURRENT_SCALE_FACTOR;
+	return rc;
+}
+
+static int smb_set_fast_charge_current(struct smb_chip *chip, int val)
+{
+	unsigned int clamped;
+	unsigned int max_ua = 1950000;
+	u8 val_raw;
+
+	if (val < 0)
+		return -EINVAL;
+
+	if (chip->batt_info &&
+	    chip->batt_info->constant_charge_current_max_ua > 0)
+		max_ua = min_t(unsigned int, max_ua,
+			       chip->batt_info->constant_charge_current_max_ua);
+
+	clamped = min_t(unsigned int, val, max_ua);
+	val_raw = clamped / CURRENT_SCALE_FACTOR;
+
+	return regmap_update_bits(chip->regmap,
+				  chip->base + FAST_CHARGE_CURRENT_CFG,
+				  FAST_CHARGE_CURRENT_SETTING_MASK, val_raw);
 }
 
 static void smb_status_change_work(struct work_struct *work)
@@ -728,6 +763,8 @@ static int smb_get_property(struct power_supply *psy,
 		return 0;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		return smb_get_current_limit(chip, &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		return smb_get_fast_charge_current(chip, &val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		return smb_get_iio_chan(chip, chip->usb_in_i_chan,
 					 &val->intval);
@@ -762,6 +799,8 @@ static int smb_set_property(struct power_supply *psy,
 					  USBIN_SUSPEND_BIT, !val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		return smb_set_current_limit(chip, val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		return smb_set_fast_charge_current(chip, val->intval);
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		return smb_set_charge_behaviour(chip, val->intval);
 	default:
@@ -776,6 +815,7 @@ static int smb_property_is_writable(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		return 1;
 	default:

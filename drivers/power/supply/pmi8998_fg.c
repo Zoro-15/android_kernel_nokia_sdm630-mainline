@@ -57,6 +57,7 @@ struct pmi8998_fg_chip {
 	struct mutex behaviour_lock;
 	bool charging_disabled;
 	bool input_suspended;
+	unsigned int system_temp_level;
 };
 
 /************************
@@ -586,10 +587,79 @@ static ssize_t input_current_max_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(input_current_max);
 
+static const int pmi8998_fg_thermal_mitigation_ua[] = {
+	1950000,
+	1500000,
+	1000000,
+	500000,
+	0,
+};
+
+static ssize_t system_temp_level_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	unsigned int level;
+
+	mutex_lock(&chip->behaviour_lock);
+	level = chip->system_temp_level;
+	mutex_unlock(&chip->behaviour_lock);
+
+	return sysfs_emit(buf, "%u\n", level);
+}
+
+static ssize_t system_temp_level_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct power_supply *psy = to_power_supply(dev);
+	struct pmi8998_fg_chip *chip = power_supply_get_drvdata(psy);
+	union power_supply_propval val;
+	unsigned int level;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &level);
+	if (ret < 0)
+		return ret;
+
+	if (level >= ARRAY_SIZE(pmi8998_fg_thermal_mitigation_ua))
+		return -EINVAL;
+
+	if (!chip->chg_psy)
+		return -ENODEV;
+
+	mutex_lock(&chip->behaviour_lock);
+	val.intval = pmi8998_fg_thermal_mitigation_ua[level];
+	ret = power_supply_set_property(chip->chg_psy,
+					POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+					&val);
+	if (ret >= 0)
+		chip->system_temp_level = level;
+	mutex_unlock(&chip->behaviour_lock);
+	if (ret < 0)
+		return ret;
+
+	power_supply_changed(chip->batt_psy);
+	return count;
+}
+static DEVICE_ATTR_RW(system_temp_level);
+
+static ssize_t system_temp_level_max_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	return sysfs_emit(buf, "%zu\n",
+			  ARRAY_SIZE(pmi8998_fg_thermal_mitigation_ua) - 1);
+}
+static DEVICE_ATTR_RO(system_temp_level_max);
+
 static struct attribute *pmi8998_fg_attrs[] = {
 	&dev_attr_charging_enabled.attr,
 	&dev_attr_input_suspend.attr,
 	&dev_attr_input_current_max.attr,
+	&dev_attr_system_temp_level.attr,
+	&dev_attr_system_temp_level_max.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(pmi8998_fg);
