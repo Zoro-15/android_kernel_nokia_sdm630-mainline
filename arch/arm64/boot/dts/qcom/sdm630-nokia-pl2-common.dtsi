@@ -33,6 +33,14 @@
 		serial1 = &blsp2_uart1;
 		mmc0 = &sdhc_1;
 		mmc1 = &sdhc_2;
+		i2c1 = &blsp_i2c1;
+		i2c2 = &blsp_i2c2;
+		i2c3 = &blsp_i2c3;
+		i2c4 = &blsp_i2c4;
+		i2c5 = &blsp_i2c5;
+		i2c6 = &blsp_i2c6;
+		i2c7 = &blsp_i2c7;
+		i2c8 = &blsp_i2c8;
 	};
 
 	chosen {
@@ -1681,3 +1689,4 @@
 
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
+#include "sdm630-nokia-pl2-audio.dtsi"

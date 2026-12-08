@@ -181,6 +181,19 @@ jobs:
             '^CONFIG_QCOM_FASTRPC=y$' \
             '^CONFIG_QCOM_SUBSYSTEM_COMPAT=y$' \
             '^CONFIG_QCOM_SENSORS_SSC=m$' \
+            '^CONFIG_TECHPACK_AUDIO=y$' \
+            '^CONFIG_MSM_QDSP6_APRV2_RPMSG=m$' \
+            '^CONFIG_PINCTRL_LPI_LEGACY=m$' \
+            '^CONFIG_SND_SOC_MSM_QDSP6V2_INTF=m$' \
+            '^CONFIG_SND_SOC_QDSP6V2=m$' \
+            '^CONFIG_SND_SOC_ANALOG_CDC=m$' \
+            '^CONFIG_SND_SOC_DIGITAL_CDC=m$' \
+            '^CONFIG_SND_SOC_TFA9891=m$' \
+            '^CONFIG_SND_SOC_TAS2557=m$' \
+            '^CONFIG_SND_SOC_INT_CODEC=m$' \
+            '^# CONFIG_SND_SOC_QCOM is not set$' \
+            '^# CONFIG_QCOM_APR is not set$' \
+            '^# CONFIG_PINCTRL_SDM660_LPASS_LPI is not set$' \
             '^CONFIG_QCOM_Q6V5_MSS=y$' \
             '^CONFIG_QCOM_Q6V5_PAS=y$' \
             '^CONFIG_QCOM_SYSMON=y$' \
@@ -195,7 +208,7 @@ jobs:
               exit 1
             fi
           done
-          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS|CONFIG_USB_G_SERIAL)=' out/.config; then
+          if grep -qE '^(CONFIG_DRM_MSM|CONFIG_DRM_PANEL_FT8716U|CONFIG_VIDEO_QCOM_VENUS|CONFIG_INPUT_QCOM_SPMI_HAPTICS|CONFIG_USB_G_SERIAL|CONFIG_SND_SOC_QCOM|CONFIG_QCOM_APR|CONFIG_PINCTRL_SDM660_LPASS_LPI)=' out/.config; then
             echo "ERROR: Conflicting legacy DRM/Venus/SPMI-haptics or USB_G_SERIAL option is enabled in out/.config" >&2
             exit 1
           fi
