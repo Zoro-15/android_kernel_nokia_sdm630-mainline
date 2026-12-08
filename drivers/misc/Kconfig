@@ -320,7 +320,7 @@ config QSEECOM
 	  kernel clients.
 
 config QCOM_SENSORS_SSC
-	bool "Qualcomm sensor daemon timer interface (/dev/sensors)"
+	tristate "Qualcomm sensor daemon timer interface (/dev/sensors)"
 	depends on ARM_ARCH_TIMER
 	help
 	  Provides /dev/sensors with the DSPS_IOCTL_READ_SLOW_TIMER ioctl
