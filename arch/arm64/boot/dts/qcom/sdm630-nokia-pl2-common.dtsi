@@ -180,6 +180,16 @@
 		fih-apr,rebootreason = "0x00000000";
 	};
 
+	fih_info_management {
+		compatible = "fih,dt_info";
+		status = "okay";
+		acdbdir = "PL2";
+		adspinfo = "BMBS";
+		ftm_charger_cur_path = "/sys/class/power_supply/battery/input_current_max";
+		ftm_charger_path = "/sys/class/power_supply/battery/charging_enabled";
+		ftm_voltage_path = "/sys/class/power_supply/battery/voltage_now";
+	};
+
 	qcom_seecom: qseecom@86d00000 {
 		compatible = "qcom,qseecom";
 		reg = <0x86d00000 0x2200000>;
