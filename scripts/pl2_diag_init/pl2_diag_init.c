@@ -329,10 +329,10 @@ static void preserve_pl2_modules(void)
 
 static int try_load_pl2_modules(uint64_t elapsed_ms)
 {
-	FILE *fp;
-	char line[256];
-	int loaded = 0;
-	int failed = 0;
+	int mod_dir_fd;
+	int load_fd;
+	pid_t pid;
+	int wstatus = 0;
 
 	if (access("/mnt/pl2_modules/modules.load", R_OK) != 0)
 		return 1;
@@ -341,46 +341,143 @@ static int try_load_pl2_modules(uint64_t elapsed_ms)
 	    !(find_pid1_mount_any("/vendor") && elapsed_ms >= 8000))
 		return 0;
 
-	fp = fopen("/mnt/pl2_modules/modules.load", "re");
-	if (!fp)
+	mod_dir_fd = open("/mnt/pl2_modules", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (mod_dir_fd < 0) {
+		kmsg_diag_print("open /mnt/pl2_modules failed: %d", errno);
 		return 1;
-
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		char mod_path[512];
-		size_t len = strlen(line);
-		int fd;
-		long rc;
-
-		while (len > 0 && (line[len - 1] == '\n' ||
-				   line[len - 1] == '\r' ||
-				   line[len - 1] == ' ' ||
-				   line[len - 1] == '\t'))
-			line[--len] = '\0';
-
-		if (len == 0 || line[0] == '#')
-			continue;
-
-		snprintf(mod_path, sizeof(mod_path), "/mnt/pl2_modules/%s", line);
-		fd = open(mod_path, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) {
-			kmsg_diag_print("module open failed %s: %d",
-					mod_path, errno);
-			failed++;
-			continue;
-		}
-		rc = syscall(__NR_finit_module, fd, "", 0);
-		if (rc != 0 && errno != EEXIST) {
-			kmsg_diag_print("finit_module(%s) failed: %d",
-					line, errno);
-			failed++;
-		} else {
-			loaded++;
-		}
-		close(fd);
 	}
 
-	fclose(fp);
-	kmsg_diag_print("loaded %d pl2_modules (%d failed)", loaded, failed);
+	load_fd = openat(mod_dir_fd, "modules.load", O_RDONLY | O_CLOEXEC);
+	if (load_fd < 0) {
+		kmsg_diag_print("openat modules.load failed: %d", errno);
+		close(mod_dir_fd);
+		return 1;
+	}
+
+	pid = fork();
+	if (pid < 0) {
+		kmsg_diag_print("fork for pl2_modules failed: %d", errno);
+		close(load_fd);
+		close(mod_dir_fd);
+		return 1;
+	}
+
+	if (pid == 0) {
+		int ns_fd;
+		int root_fd;
+		FILE *fp;
+		char line[256];
+		int loaded = 0;
+		int failed = 0;
+
+		ns_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
+		if (ns_fd < 0) {
+			kmsg_diag_print("open /proc/1/ns/mnt failed: %d",
+					errno);
+			close(load_fd);
+			close(mod_dir_fd);
+			_exit(126);
+		}
+		root_fd = open("/proc/1/root",
+			       O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (root_fd < 0) {
+			kmsg_diag_print("open /proc/1/root failed: %d", errno);
+			close(ns_fd);
+			close(load_fd);
+			close(mod_dir_fd);
+			_exit(126);
+		}
+
+		if (setns(ns_fd, CLONE_NEWNS) != 0) {
+			kmsg_diag_print("setns /proc/1/ns/mnt failed: %d",
+					errno);
+			close(root_fd);
+			close(ns_fd);
+			close(load_fd);
+			close(mod_dir_fd);
+			_exit(126);
+		}
+		close(ns_fd);
+
+		if (fchdir(root_fd) != 0 || chroot(".") != 0 ||
+		    chdir("/") != 0) {
+			kmsg_diag_print("chroot to /proc/1/root failed: %d",
+					errno);
+			close(root_fd);
+			close(load_fd);
+			close(mod_dir_fd);
+			_exit(126);
+		}
+		close(root_fd);
+
+		fp = fdopen(load_fd, "r");
+		if (!fp) {
+			kmsg_diag_print("fdopen modules.load failed: %d",
+					errno);
+			close(load_fd);
+			close(mod_dir_fd);
+			_exit(125);
+		}
+
+		while (fgets(line, sizeof(line), fp) != NULL) {
+			const char *mod_name;
+			const char *slash;
+			size_t len = strlen(line);
+			int fd;
+			long rc;
+
+			while (len > 0 && (line[len - 1] == '\n' ||
+					   line[len - 1] == '\r' ||
+					   line[len - 1] == ' ' ||
+					   line[len - 1] == '\t'))
+				line[--len] = '\0';
+
+			if (len == 0 || line[0] == '#')
+				continue;
+
+			slash = strrchr(line, '/');
+			mod_name = slash ? (slash + 1) : line;
+			if (*mod_name == '\0')
+				continue;
+
+			fd = openat(mod_dir_fd, mod_name, O_RDONLY | O_CLOEXEC);
+			if (fd < 0) {
+				kmsg_diag_print("module openat(%s) failed: %d",
+						mod_name, errno);
+				failed++;
+				continue;
+			}
+			rc = syscall(__NR_finit_module, fd, "", 0);
+			if (rc != 0 && errno != EEXIST) {
+				kmsg_diag_print("finit_module(%s) failed: %d",
+						mod_name, errno);
+				failed++;
+			} else {
+				loaded++;
+			}
+			close(fd);
+		}
+
+		fclose(fp);
+		close(mod_dir_fd);
+		kmsg_diag_print("loaded %d pl2_modules (%d failed)",
+				loaded, failed);
+		_exit(0);
+	}
+
+	close(load_fd);
+	close(mod_dir_fd);
+	while (waitpid(pid, &wstatus, 0) < 0) {
+		if (errno != EINTR) {
+			kmsg_diag_print("waitpid pl2_modules failed: %d",
+					errno);
+			return 1;
+		}
+	}
+	if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+		kmsg_diag_print("pl2_modules loader child status=0x%x",
+				wstatus);
+	}
 	return 1;
 }
 
