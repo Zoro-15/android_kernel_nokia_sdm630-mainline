@@ -779,6 +779,11 @@ static int kgsl_do_cache_op(struct page *page, void *addr,
 {
 	if (page != NULL) {
 		unsigned long pfn = page_to_pfn(page) + offset / PAGE_SIZE;
+
+		/* Skip cache maintenance for the shared zero page. */
+		if (is_zero_page(page))
+			return 0;
+
 		/*
 		 *  page_address() returns the kernel virtual address of page.
 		 *  For high memory kernel virtual address exists only if page
@@ -795,10 +800,12 @@ static int kgsl_do_cache_op(struct page *page, void *addr,
 					len = PAGE_SIZE - offset;
 
 				page = pfn_to_page(pfn++);
-				addr = kmap_atomic(page);
-				_cache_op(op, addr + offset,
-						addr + offset + len);
-				kunmap_atomic(addr);
+				if (!is_zero_page(page)) {
+					addr = kmap_atomic(page);
+					_cache_op(op, addr + offset,
+							addr + offset + len);
+					kunmap_atomic(addr);
+				}
 
 				size -= len;
 				offset = 0;
