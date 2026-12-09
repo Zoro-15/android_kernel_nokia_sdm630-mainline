@@ -11,7 +11,7 @@
  *      cleanly (avoiding e2fsck EBUSY), rotates pl2_kmsg.log -> pl2_kmsg.prev.log,
  *      writes bounded /metadata/pl2_kmsg.log with fsync(), and spawns bounded
  *      logcat (-r 1024 -n 1) once /dev/socket/logd appears.
- *   2. Fallback 1 (12s timeout): self-mounts PARTNAME=logdump ext4 inside private
+ *   2. Fallback 1 (18s timeout): self-mounts PARTNAME=logdump ext4 inside private
  *      mount namespace, writes pl2_kmsg.log, fsyncs, and unmounts cleanly.
  *   3. Fallback 2 (15s UDC-idle or pl2.diag_usb=1): binds configfs acm.gs0
  *      (configs/c.2) on UDC a800000.dwc3 and streams /dev/kmsg from t=0.000s
@@ -52,7 +52,7 @@
 #endif
 
 #define KMSG_LOG_MAX_BYTES     (4U * 1024U * 1024U)
-#define META_WAIT_TIMEOUT_MS   12000ULL
+#define META_WAIT_TIMEOUT_MS   18000ULL
 #define META_FALLBACK_RETRY_MS 10000ULL
 #define LOOP_TICK_MS           50
 #define UDC_NAME               "a800000.dwc3"
@@ -60,6 +60,7 @@
 #define CONFIGFS_MNT         "/mnt/config"
 #define GADGET_BASE          CONFIGFS_MNT "/usb_gadget/pl2_diag"
 
+static int g_kmsg_wr_fd = -1;
 static char g_adbkey[4096];
 static size_t g_adbkey_len;
 
@@ -139,6 +140,16 @@ static void kmsg_diag_print(const char *fmt, ...)
 	if (n <= 0)
 		return;
 
+	fd = g_kmsg_wr_fd;
+	if (fd >= 0) {
+		ssize_t wr;
+
+		do {
+			wr = write(fd, out, (size_t)n);
+		} while (wr < 0 && errno == EINTR);
+		return;
+	}
+
 	fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		if (write(fd, out, (size_t)n) < 0) {
@@ -183,15 +194,18 @@ static int verify_blk_mount_fd(int dir_fd)
 }
 
 /*
- * Parses /proc/1/mountinfo to check whether target_mp1 (or optional target_mp2)
- * is mounted with ext4 or f2fs in PID 1's mount namespace.
+ * Parses /proc/1/mountinfo to check that PID 1 has switched root off initramfs
+ * (rootfs/tmpfs) and that target_mp1 (or target_mp2) is mounted with ext4/f2fs.
+ * Waiting for switch-root avoids holding /metadata busy during first_stage_init
+ * check_fs() temporary mounts.
  */
 static int find_pid1_mount(const char *target_mp1, const char *target_mp2,
 			   char *out_mp, size_t out_mp_sz)
 {
 	FILE *fp = fopen("/proc/1/mountinfo", "re");
 	char line[2048];
-	int found = 0;
+	int root_switched = 0;
+	int found_meta = 0;
 
 	if (!fp)
 		return 0;
@@ -218,22 +232,29 @@ static int find_pid1_mount(const char *target_mp1, const char *target_mp2,
 			idx++;
 		}
 
-		if (mp && fstype && is_supported_blk_fs(fstype)) {
-			if (strcmp(mp, target_mp1) == 0 ||
-			    (target_mp2 && strcmp(mp, target_mp2) == 0)) {
-				size_t mplen = strlen(mp);
+		if (!mp || !fstype)
+			continue;
 
-				if (mplen < out_mp_sz) {
-					memcpy(out_mp, mp, mplen + 1);
-					found = 1;
-				}
-				break;
+		if (strcmp(mp, "/") == 0) {
+			root_switched = (strcmp(fstype, "rootfs") != 0 &&
+					 strcmp(fstype, "tmpfs") != 0);
+			continue;
+		}
+
+		if (!found_meta && is_supported_blk_fs(fstype) &&
+		    (strcmp(mp, target_mp1) == 0 ||
+		     (target_mp2 && strcmp(mp, target_mp2) == 0))) {
+			size_t mplen = strlen(mp);
+
+			if (mplen < out_mp_sz) {
+				memcpy(out_mp, mp, mplen + 1);
+				found_meta = 1;
 			}
 		}
 	}
 
 	fclose(fp);
-	return found;
+	return root_switched && found_meta;
 }
 
 static int format_kmsg_record(const char *raw, size_t raw_len,
@@ -495,6 +516,14 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 		"-n", "1",
 		NULL
 	};
+	char *const envp[] = {
+		"PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin",
+		"ANDROID_ROOT=/system",
+		"ANDROID_DATA=/data",
+		"ANDROID_STORAGE=/storage",
+		"HOME=/",
+		NULL
+	};
 
 	root_fd = open("/proc/1/root", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (root_fd < 0) {
@@ -515,8 +544,7 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 		close(root_fd);
 		return -1;
 	}
-	if (fstatat(root_fd, "system/bin/logcat", &st,
-		    AT_SYMLINK_NOFOLLOW) != 0) {
+	if (fstatat(root_fd, "system/bin/logcat", &st, 0) != 0) {
 		if (!*warned_once) {
 			*warned_once = 1;
 			kmsg_diag_print("logd ready, system/bin/logcat missing: %d",
@@ -557,15 +585,21 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 
 		if (null_fd >= 0) {
 			(void)dup2(null_fd, STDIN_FILENO);
-			(void)dup2(null_fd, STDOUT_FILENO);
-			(void)dup2(null_fd, STDERR_FILENO);
+			if (g_kmsg_wr_fd < 0) {
+				(void)dup2(null_fd, STDOUT_FILENO);
+				(void)dup2(null_fd, STDERR_FILENO);
+			}
 			if (null_fd > STDERR_FILENO)
 				close(null_fd);
 		}
+		if (g_kmsg_wr_fd >= 0) {
+			(void)dup2(g_kmsg_wr_fd, STDOUT_FILENO);
+			(void)dup2(g_kmsg_wr_fd, STDERR_FILENO);
+		}
 	}
 
-	execv("/system/bin/logcat", argv);
-	kmsg_diag_print("logcat execv failed: %d", errno);
+	execve("/system/bin/logcat", argv, envp);
+	kmsg_diag_print("logcat execve failed: %d", errno);
 	_exit(127);
 }
 
@@ -1084,12 +1118,12 @@ int main(int argc, char *argv[])
 
 	preload_adbkey();
 
-	kmsg_meta_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-	if (kmsg_meta_fd < 0 && errno == ENOENT) {
+	g_kmsg_wr_fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+	if (g_kmsg_wr_fd < 0 && errno == ENOENT) {
 		(void)mknod("/dev/kmsg", S_IFCHR | 0600, makedev(1, 11));
-		kmsg_meta_fd = open("/dev/kmsg",
-				    O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		g_kmsg_wr_fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	}
+	kmsg_meta_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	kmsg_usb_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
 	if (pipe2(sync_pipe, O_CLOEXEC) != 0) {
