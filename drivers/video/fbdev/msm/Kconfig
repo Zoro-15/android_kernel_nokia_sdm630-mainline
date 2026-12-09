@@ -16,6 +16,8 @@ if FB_MSM
 
 config FB_MSM_MDSS
 	bool "MDSS HW"
+	select EXTCON
+	select I2C
 	select SYNC_FILE
 	select FB_MSM_MDSS_COMMON if FB_MSM_MDSS
 	help
