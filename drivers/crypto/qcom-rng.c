@@ -82,12 +82,8 @@ static int qcom_rng_read(struct qcom_rng *rng, u8 *data, unsigned int max)
 	return currsize;
 }
 
-static int qcom_rng_generate(struct crypto_rng *tfm,
-			     const u8 *src, unsigned int slen,
-			     u8 *dstn, unsigned int dlen)
+static int qcom_rng_read_hw(struct qcom_rng *rng, void *data, unsigned int max)
 {
-	struct qcom_rng_ctx *ctx = crypto_rng_ctx(tfm);
-	struct qcom_rng *rng = ctx->rng;
 	int ret;
 
 	ret = clk_prepare_enable(rng->clk);
@@ -95,16 +91,22 @@ static int qcom_rng_generate(struct crypto_rng *tfm,
 		return ret;
 
 	mutex_lock(&rng->lock);
-
-	ret = qcom_rng_read(rng, dstn, dlen);
-
+	ret = qcom_rng_read(rng, data, max);
 	mutex_unlock(&rng->lock);
+
 	clk_disable_unprepare(rng->clk);
-
-	if (ret >= 0)
-		ret = 0;
-
 	return ret;
+}
+
+static int qcom_rng_generate(struct crypto_rng *tfm,
+			     const u8 *src, unsigned int slen,
+			     u8 *dstn, unsigned int dlen)
+{
+	struct qcom_rng_ctx *ctx = crypto_rng_ctx(tfm);
+	int ret;
+
+	ret = qcom_rng_read_hw(ctx->rng, dstn, dlen);
+	return (ret >= 0) ? 0 : ret;
 }
 
 static int qcom_rng_seed(struct crypto_rng *tfm, const u8 *seed,
@@ -116,8 +118,9 @@ static int qcom_rng_seed(struct crypto_rng *tfm, const u8 *seed,
 static int qcom_hwrng_read(struct hwrng *hwrng, void *data, size_t max, bool wait)
 {
 	struct qcom_rng *qrng = container_of(hwrng, struct qcom_rng, hwrng);
+	unsigned int len = min_t(size_t, max, UINT_MAX);
 
-	return qcom_rng_read(qrng, data, max);
+	return qcom_rng_read_hw(qrng, data, len);
 }
 
 static int qcom_rng_enable(struct qcom_rng *rng)
@@ -238,7 +241,7 @@ static struct qcom_rng_match_data qcom_prng_match_data = {
 
 static struct qcom_rng_match_data qcom_prng_ee_match_data = {
 	.skip_init = true,
-	.hwrng_support = false,
+	.hwrng_support = true,
 };
 
 static struct qcom_rng_match_data qcom_trng_match_data = {
