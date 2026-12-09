@@ -400,10 +400,6 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sm6375-mdss" },
 	{ .compatible = "qcom,sm8150-mdss" },
 	{ .compatible = "qcom,sm8250-mdss" },
-	{ .compatible = "qcom,smmu_mdp_unsec" },
-	{ .compatible = "qcom,smmu_rot_unsec" },
-	{ .compatible = "qcom,smmu_mdp_sec" },
-	{ .compatible = "qcom,smmu_rot_sec" },
 	{ .compatible = "qcom,x1e80100-mdss" },
 	{ }
 };
