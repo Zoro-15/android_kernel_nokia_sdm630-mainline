@@ -1845,11 +1845,11 @@ static int a5xx_microcode_load(struct adreno_device *adreno_dev)
 		ptr = adreno_zap_subsystem_get(&device->pdev->dev,
 				a5xx_core->zap_name);
 
-		/* Fall back to unsecure mode if zap is disabled or unsupported */
+		/* Fall back to unsecure mode only if zap-shader is disabled in DT */
 		if (IS_ERR_OR_NULL(ptr)) {
 			int err = (ptr == NULL) ? -ENODEV : PTR_ERR(ptr);
 
-			if (err == -ENODEV || err == -EOPNOTSUPP) {
+			if (err == -ENODEV) {
 				dev_warn_once(device->dev,
 					"zap unavailable (%d), using unsecure mode\n",
 					err);

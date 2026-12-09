@@ -39,9 +39,10 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 		const char *name)
 {
 	struct device_node *np, *mem_np;
-	const struct firmware *fw;
+	const struct firmware *fw = NULL;
+	const char *dt_fwname = NULL;
 	struct resource r;
-	char *fwname;
+	char *fwname = NULL;
 	void *mem;
 	ssize_t size;
 	int ret;
@@ -52,6 +53,7 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 		return ERR_PTR(-ENODEV);
 	}
 
+	of_property_read_string(np, "firmware-name", &dt_fwname);
 	mem_np = of_parse_phandle(np, "memory-region", 0);
 	of_node_put(np);
 	if (!mem_np)
@@ -62,25 +64,24 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 	if (ret)
 		return ERR_PTR(ret);
 
-	if (!qcom_scm_is_available() ||
-	    !qcom_scm_pas_supported(ADRENO_ZAP_PAS_ID)) {
-		dev_warn_once(dev, "zap: SCM PAS %d not supported\n",
-			      ADRENO_ZAP_PAS_ID);
-		return ERR_PTR(-EOPNOTSUPP);
-	}
+	if (!qcom_scm_is_available())
+		return ERR_PTR(-EPROBE_DEFER);
 
-
-	fwname = kasprintf(GFP_KERNEL, "%s.mdt", name);
+	if (dt_fwname && *dt_fwname)
+		fwname = kstrdup(dt_fwname, GFP_KERNEL);
+	else
+		fwname = kasprintf(GFP_KERNEL, "%s.mdt", name);
 	if (!fwname)
 		return ERR_PTR(-ENOMEM);
 
 	ret = request_firmware(&fw, fwname, dev);
 	if (ret == -ENOENT) {
-		kfree(fwname);
-		fwname = kasprintf(GFP_KERNEL, "%s.elf", name);
-		if (!fwname)
-			return ERR_PTR(-ENOMEM);
-		ret = request_firmware(&fw, fwname, dev);
+		size_t len = strlen(fwname);
+
+		if (len >= 4 && !strcmp(fwname + len - 4, ".mdt")) {
+			memcpy(fwname + len - 4, ".elf", 4);
+			ret = request_firmware(&fw, fwname, dev);
+		}
 	}
 	if (ret) {
 		dev_err(dev, "zap: request %s failed: %d\n", fwname, ret);
@@ -111,12 +112,15 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 	 */
 	ret = qcom_mdt_pas_init(dev, fw, fwname, ADRENO_ZAP_PAS_ID, r.start,
 			NULL);
-	if (!ret) {
-		ret = qcom_mdt_load_no_init(dev, fw, fwname,
-				mem, r.start, size, NULL);
-	}
 	if (ret) {
-		dev_err(dev, "zap: mdt load failed: %d\n", ret);
+		dev_err(dev, "zap: pas_init %s failed: %d\n", fwname, ret);
+		goto out_mem;
+	}
+
+	ret = qcom_mdt_load_no_init(dev, fw, fwname,
+			mem, r.start, size, NULL);
+	if (ret) {
+		dev_err(dev, "zap: mdt load %s failed: %d\n", fwname, ret);
 		goto out_mem;
 	}
 
@@ -127,6 +131,8 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 	 * label; the image only has to be in physical memory.
 	 */
 	ret = qcom_scm_pas_auth_and_reset(ADRENO_ZAP_PAS_ID);
+	if (ret)
+		dev_err(dev, "zap: auth_and_reset %s failed: %d\n", fwname, ret);
 
 out_mem:
 	memunmap(mem);
