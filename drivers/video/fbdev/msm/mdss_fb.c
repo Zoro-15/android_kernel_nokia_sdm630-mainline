@@ -5423,7 +5423,10 @@ int __init mdss_fb_init(void)
 	return 0;
 }
 
-module_init(mdss_fb_init);
+void __exit mdss_fb_exit(void)
+{
+	platform_driver_unregister(&mdss_fb_driver);
+}
 
 int mdss_fb_suspres_panel(struct device *dev, void *data)
 {

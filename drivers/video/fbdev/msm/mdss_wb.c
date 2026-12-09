@@ -212,12 +212,12 @@ static struct platform_driver mdss_wb_driver = {
 	},
 };
 
-static int __init mdss_wb_driver_init(void)
+int __init mdss_wb_driver_init(void)
 {
-	int rc = 0;
-
-	rc = platform_driver_register(&mdss_wb_driver);
-	return rc;
+	return platform_driver_register(&mdss_wb_driver);
 }
 
-module_init(mdss_wb_driver_init);
+void __exit mdss_wb_driver_exit(void)
+{
+	platform_driver_unregister(&mdss_wb_driver);
+}

@@ -260,8 +260,10 @@ int mdss_mdp_splash_cleanup(struct msm_fb_data_type *mfd,
 			use_borderfill) {
 			mdss_fb_release_fbcon_splash(mfd);
 			mdss_mdp_splash_unmap_splash_mem(mfd);
+#ifndef MODULE
 			memblock_phys_free((phys_addr_t)mdp5_data->splash_mem_addr,
 					(phys_addr_t)mdp5_data->splash_mem_size);
+#endif
 			mdss_free_bootmem(mdp5_data->splash_mem_addr,
 					mdp5_data->splash_mem_size);
 		}
@@ -311,9 +313,11 @@ int mdss_mdp_splash_cleanup(struct msm_fb_data_type *mfd,
 	if (mdp5_data->splash_mem_addr &&
 		!mfd->splash_info.iommu_dynamic_attached) {
 		mdss_fb_release_fbcon_splash(mfd);
+#ifndef MODULE
 		/* Give back the reserved memory to the system */
 		memblock_phys_free((phys_addr_t)mdp5_data->splash_mem_addr,
 				(phys_addr_t)mdp5_data->splash_mem_size);
+#endif
 		mdss_free_bootmem(mdp5_data->splash_mem_addr,
 					mdp5_data->splash_mem_size);
 	}
@@ -679,11 +683,13 @@ static __ref int mdss_mdp_splash_parse_dt(struct msm_fb_data_type *mfd)
 		}
 	}
 
+#ifndef MODULE
 	if (!memblock_is_reserved(offsets[0])) {
 		pr_debug("failed to reserve memory for fb splash\n");
 		rc = -EINVAL;
 		goto error;
 	}
+#endif
 
 	mdp5_mdata->splash_mem_addr = offsets[0];
 	mdp5_mdata->splash_mem_size = offsets[1];
@@ -694,8 +700,10 @@ error:
 	if (!rc && !mfd->panel_info->cont_splash_enabled &&
 		mdp5_mdata->splash_mem_addr) {
 		pr_debug("mem reservation not reqd if cont splash disabled\n");
+#ifndef MODULE
 		memblock_phys_free((phys_addr_t)mdp5_mdata->splash_mem_addr,
 				(phys_addr_t)mdp5_mdata->splash_mem_size);
+#endif
 		mdss_free_bootmem(mdp5_mdata->splash_mem_addr,
 					mdp5_mdata->splash_mem_size);
 	} else if (rc && mfd->panel_info->cont_splash_enabled) {

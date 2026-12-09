@@ -289,8 +289,3 @@ module_param_call(dsi_status_disable, param_dsi_status_disable, param_get_uint,
 						&dsi_status_disable, 0644);
 MODULE_PARM_DESC(dsi_status_disable,
 		"Disable DSI status check");
-
-module_init(mdss_dsi_status_init);
-module_exit(mdss_dsi_status_exit);
-
-MODULE_LICENSE("GPL v2");

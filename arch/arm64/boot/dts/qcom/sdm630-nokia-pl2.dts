@@ -49,6 +49,20 @@
 	chosen {
 		stdout-path = "serial0:115200n8";
 		bootargs = "";
+
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer0: framebuffer@9D400000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x9D400000 0x0 (1080 * 1920 * 4)>;
+			width = <1080>;
+			height = <1920>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+			status = "okay";
+		};
 	};
 
 	lcdb_fixed: regulator-lcdb {
