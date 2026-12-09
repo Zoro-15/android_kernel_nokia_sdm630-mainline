@@ -1925,6 +1925,19 @@ static void mdss_fb_stop_disp_thread(struct msm_fb_data_type *mfd)
 	mfd->disp_thread = NULL;
 }
 
+static void mdss_fb_sync_modelist(struct fb_info *fbi)
+{
+	struct fb_videomode mode;
+
+	if (!fbi || !fbi->modelist.next || list_empty(&fbi->modelist))
+		return;
+
+	if (!fb_match_mode(&fbi->var, &fbi->modelist)) {
+		fb_var_to_videomode(&mode, &fbi->var);
+		fb_add_videomode(&mode, &fbi->modelist);
+	}
+}
+
 static void mdss_panel_validate_debugfs_info(struct msm_fb_data_type *mfd)
 {
 	struct mdss_panel_info *panel_info = mfd->panel_info;
@@ -1947,6 +1960,7 @@ static void mdss_panel_validate_debugfs_info(struct msm_fb_data_type *mfd)
 			mdss_fb_validate_split(pdata->panel_info.xres,
 					pdata->next->panel_info.xres, mfd);
 		mdss_panelinfo_to_fb_var(panel_info, var);
+		mdss_fb_sync_modelist(fbi);
 		if (mdss_fb_send_panel_event(mfd, MDSS_EVENT_CHECK_PARAMS,
 							panel_info))
 			pr_err("Failed to send panel event CHECK_PARAMS\n");
@@ -2060,6 +2074,7 @@ static int mdss_fb_blank_unblank(struct msm_fb_data_type *mfd)
 		 * Update this info in the upstream structs.
 		 */
 		mdss_panelinfo_to_fb_var(panel_info, var);
+		mdss_fb_sync_modelist(mfd->fbi);
 
 		/* Start the work thread to signal idle time */
 		if (mfd->idle_time)
@@ -3585,6 +3600,7 @@ static void mdss_fb_update_resolution(struct msm_fb_data_type *mfd,
 	var->xres_virtual = var->xres;
 	var->yres_virtual = pinfo->yres * mfd->fb_page;
 	mdss_panelinfo_to_fb_var(pinfo, var);
+	mdss_fb_sync_modelist(mfd->fbi);
 }
 
 int mdss_fb_atomic_commit(struct fb_info *info,
