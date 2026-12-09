@@ -254,6 +254,9 @@ def main() -> int:
         raise ValueError("Input ramdisk does not contain 'prop.default'")
 
     upsert_reg_file(entries, "force_debuggable", b"", 0o644)
+    # /product/etc/build.prop in the 4.19 ROM sets ro.bpf.kver_override=5.10.239;
+    # adb_debug.prop loads after partition build.props, so restoring 6.18.0 fixes
+    # libnetd_updatable getsockoptTest() expecting EPERM (<=6.0) instead of EINVAL (6.1+).
     upsert_reg_file(
         entries,
         "adb_debug.prop",
@@ -262,6 +265,7 @@ def main() -> int:
             "ro.debuggable=1\n"
             "ro.force.debuggable=1\n"
             "ro.secure=0\n"
+            "ro.bpf.kver_override=6.18.0\n"
         ).encode("utf-8"),
         0o644,
     )
