@@ -9,7 +9,6 @@
 #include "pm660.dtsi"
 #include "pm660l.dtsi"
 #include <dt-bindings/clock/qcom,mdss-dsi-pll-8953.h>
-#include <dt-bindings/interconnect/qcom,rpm-icc.h>
 #include <dt-bindings/interconnect/qcom,sdm660.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 
@@ -530,12 +529,12 @@
 			<22 512 0 6400000>, <23 512 0 6400000>,
 			<22 512 0 6400000>, <23 512 0 6400000>;
 
-		interconnects = <&mnoc MASTER_MDP_P0 RPM_ALWAYS_TAG
-				 &bimc SLAVE_EBI RPM_ALWAYS_TAG>,
-				<&mnoc MASTER_MDP_P1 RPM_ALWAYS_TAG
-				 &bimc SLAVE_EBI RPM_ALWAYS_TAG>,
-				<&gnoc MASTER_APSS_PROC RPM_ACTIVE_TAG
-				 &mnoc SLAVE_DISPLAY_CFG RPM_ACTIVE_TAG>;
+		interconnects = <&mnoc MASTER_MDP_P0
+				 &bimc SLAVE_EBI>,
+				<&mnoc MASTER_MDP_P1
+				 &bimc SLAVE_EBI>,
+				<&gnoc MASTER_APSS_PROC
+				 &mnoc SLAVE_DISPLAY_CFG>;
 		interconnect-names = "mdp-ddr", "mdp1-ddr", "display-cfg";
 
 		qcom,mdss-pref-prim-intf = "dsi";
@@ -712,8 +711,8 @@
 			<22 512 0 0>,
 			<22 512 0 6400000>;
 
-		interconnects = <&mnoc MASTER_MDP_P0 RPM_ALWAYS_TAG
-				 &bimc SLAVE_EBI RPM_ALWAYS_TAG>;
+		interconnects = <&mnoc MASTER_MDP_P0
+				 &bimc SLAVE_EBI>;
 		interconnect-names = "mdp-ddr";
 
 		ranges = <0x0c994000 0x0c994000 0x400>,
@@ -850,10 +849,10 @@
 			<22 512 0 6400000>,
 			<22 512 0 6400000>;
 
-		interconnects = <&mnoc MASTER_MDP_P0 RPM_ALWAYS_TAG
-				 &bimc SLAVE_EBI RPM_ALWAYS_TAG>,
-				<&gnoc MASTER_APSS_PROC RPM_ACTIVE_TAG
-				 &mnoc SLAVE_DISPLAY_CFG RPM_ACTIVE_TAG>;
+		interconnects = <&mnoc MASTER_MDP_P0
+				 &bimc SLAVE_EBI>,
+				<&gnoc MASTER_APSS_PROC
+				 &mnoc SLAVE_DISPLAY_CFG>;
 		interconnect-names = "mdp-ddr", "display-cfg";
 
 		clocks = <&mmcc MDSS_AHB_CLK>,
