@@ -179,7 +179,7 @@ jobs:
             '^# CONFIG_FB_SIMPLE is not set$' \
             '^CONFIG_FRAMEBUFFER_CONSOLE=y$' \
             '^# CONFIG_FRAMEBUFFER_CONSOLE_DEFERRED_TAKEOVER is not set$' \
-            '^CONFIG_CMDLINE="console=tty0 ignore_loglevel clk_ignore_unused pd_ignore_unused"$' \
+            '^CONFIG_CMDLINE="console=tty0 ignore_loglevel"$' \
             '^CONFIG_CMDLINE_EXTEND=y$' \
             '^# CONFIG_DRM is not set$' \
             '^# CONFIG_QCOM_QSEECOM is not set$' \
@@ -416,7 +416,7 @@ jobs:
             BOOT_MODE="recovery"
           fi
 
-          CMDLINE="androidboot.hardware=qcom ${EXTRA_CMDLINE}androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel panic=10 clk_ignore_unused pd_ignore_unused cpuidle.off=1 firmware_class.path=/lib/firmware,/vendor/firmware,/vendor/firmware_mnt/image"
+          CMDLINE="androidboot.hardware=qcom ${EXTRA_CMDLINE}androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel panic=10 firmware_class.path=/lib/firmware,/vendor/firmware,/vendor/firmware_mnt/image"
           BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${BOOT_MODE}.img"
 
           python3 mkbootimg.py \
