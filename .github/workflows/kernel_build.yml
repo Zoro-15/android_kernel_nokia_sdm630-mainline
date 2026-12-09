@@ -116,7 +116,7 @@ jobs:
             --header_version 0 \
             --cmdline "$CMDLINE" \
             --os_version 17.0.0 \
-            --os_patch_level 2026-11 \
+            --os_patch_level 2026-12 \
             -o "$BOOT_IMG"
 
           if [ ! -s "$BOOT_IMG" ]; then
