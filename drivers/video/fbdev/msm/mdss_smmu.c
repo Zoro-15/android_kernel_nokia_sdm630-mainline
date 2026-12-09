@@ -549,6 +549,10 @@ static int mdss_smmu_map_v2(int domain, phys_addr_t iova, phys_addr_t phys,
 		return -EINVAL;
 	}
 
+	if (mdss_smmu->domain &&
+	    mdss_smmu->domain->type == IOMMU_DOMAIN_IDENTITY)
+		return (iova == phys) ? 0 : -EINVAL;
+
 	return iommu_map(mdss_smmu->domain,
 			iova, phys, gfp_order, prot, GFP_KERNEL);
 }
@@ -561,6 +565,10 @@ static void mdss_smmu_unmap_v2(int domain, unsigned long iova, int gfp_order)
 		pr_err("not able to get smmu context\n");
 		return;
 	}
+
+	if (mdss_smmu->domain &&
+	    mdss_smmu->domain->type == IOMMU_DOMAIN_IDENTITY)
+		return;
 
 	iommu_unmap(mdss_smmu->domain, iova, gfp_order);
 }
