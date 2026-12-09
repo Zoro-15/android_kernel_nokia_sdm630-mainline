@@ -644,16 +644,16 @@ static inline bool mdss_has_quirk(struct mdss_data_type *mdata,
 		mdss_reg_r(&mdata->mdss_io, offset, 0)
 
 int __init mdss_smmu_driver_init(void);
-void __exit mdss_smmu_driver_cleanup(void);
+void mdss_smmu_driver_cleanup(void);
 int __init mdss_rotator_init(void);
-void __exit mdss_rotator_exit(void);
+void mdss_rotator_exit(void);
 int __init mdss_dsi_init(void);
-void __exit mdss_dsi_exit(void);
+void mdss_dsi_exit(void);
 int __init mdss_dsi_status_init(void);
-void __exit mdss_dsi_status_exit(void);
+void mdss_dsi_status_exit(void);
 int __init mdss_wb_driver_init(void);
-void __exit mdss_wb_driver_exit(void);
+void mdss_wb_driver_exit(void);
 int __init mdss_fb_init(void);
-void __exit mdss_fb_exit(void);
+void mdss_fb_exit(void);
 
 #endif /* MDSS_H */
