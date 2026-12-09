@@ -18,6 +18,7 @@
 #include <linux/mdss_io_util.h>
 #include <linux/fb.h>
 #include <linux/init.h>
+#include <linux/io.h>
 #include <linux/ioport.h>
 #include <linux/kernel.h>
 #include <linux/memory.h>
@@ -2563,6 +2564,27 @@ static int mdss_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	return rc;
 }
 
+static void mdss_fb_fillrect(struct fb_info *info,
+			     const struct fb_fillrect *rect)
+{
+	if (info->screen_base)
+		cfb_fillrect(info, rect);
+}
+
+static void mdss_fb_copyarea(struct fb_info *info,
+			     const struct fb_copyarea *area)
+{
+	if (info->screen_base)
+		cfb_copyarea(info, area);
+}
+
+static void mdss_fb_imageblit(struct fb_info *info,
+			      const struct fb_image *image)
+{
+	if (info->screen_base)
+		cfb_imageblit(info, image);
+}
+
 static struct fb_ops mdss_fb_ops = {
 	.owner = THIS_MODULE,
 	.fb_open_file = mdss_fb_open,
@@ -2571,6 +2593,9 @@ static struct fb_ops mdss_fb_ops = {
 	.fb_set_par = mdss_fb_set_par,	/* set the video mode */
 	.fb_blank = mdss_fb_blank,	/* blank display */
 	.fb_pan_display = mdss_fb_pan_display,	/* pan display */
+	.fb_fillrect = mdss_fb_fillrect,
+	.fb_copyarea = mdss_fb_copyarea,
+	.fb_imageblit = mdss_fb_imageblit,
 	.fb_ioctl_file = mdss_fb_ioctl,	/* perform fb specific ioctl */
 /* 32-bit compat deferred: no 32-bit client identified (plan Q5). */
 #ifdef CONFIG_FB_MSM_MDSS_COMPAT32
@@ -2834,6 +2859,24 @@ static int mdss_fb_register(struct msm_fb_data_type *mfd)
 
 	if (mdss_fb_alloc_fbmem(mfd))
 		pr_warn("unable to allocate fb memory in fb register\n");
+
+	if (IS_ENABLED(CONFIG_FRAMEBUFFER_CONSOLE) && mfd->index == 0 &&
+	    !fbi->screen_base && panel_info->cont_splash_enabled) {
+		struct device_node *splash_np;
+		struct resource res;
+		resource_size_t map_size = PAGE_ALIGN(fix->line_length * var->yres);
+
+		splash_np = of_find_node_by_name(NULL, "splash_region");
+		if (splash_np && !of_address_to_resource(splash_np, 0, &res) &&
+		    resource_size(&res) >= map_size) {
+			fbi->screen_base = devm_ioremap_wc(&mfd->pdev->dev,
+							   res.start, map_size);
+			if (fbi->screen_base)
+				pr_info("fb%d: mapped cont_splash %pa (%pa bytes) for fbcon\n",
+					mfd->index, &res.start, &map_size);
+		}
+		of_node_put(splash_np);
+	}
 
 	mfd->op_enable = true;
 
