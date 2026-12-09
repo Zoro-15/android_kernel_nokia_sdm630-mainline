@@ -51,10 +51,11 @@
 #define F2FS_SUPER_MAGIC 0xf2f52010
 #endif
 
-#define KMSG_LOG_MAX_BYTES   (4U * 1024U * 1024U)
-#define META_WAIT_TIMEOUT_MS 12000ULL
-#define LOOP_TICK_MS         50
-#define UDC_NAME             "a800000.dwc3"
+#define KMSG_LOG_MAX_BYTES     (4U * 1024U * 1024U)
+#define META_WAIT_TIMEOUT_MS   12000ULL
+#define META_FALLBACK_RETRY_MS 10000ULL
+#define LOOP_TICK_MS           50
+#define UDC_NAME               "a800000.dwc3"
 #define UDC_STATE_PATH       "/sys/class/udc/" UDC_NAME "/state"
 #define CONFIGFS_MNT         "/mnt/config"
 #define GADGET_BASE          CONFIGFS_MNT "/usb_gadget/pl2_diag"
@@ -462,7 +463,7 @@ static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 
 	dir_fd = open("/mnt/logdump", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (dir_fd >= 0) {
-		out_fd = open_metadata_kmsg_file(dir_fd, 0);
+		out_fd = open_metadata_kmsg_file(dir_fd, *wrote_fallback);
 		if (out_fd >= 0) {
 			(void)drain_kmsg_to_file(kmsg_fd, out_fd,
 						 bytes_written, capped);
@@ -479,10 +480,12 @@ static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 		(void)umount2("/mnt/logdump", MNT_DETACH);
 }
 
-static pid_t spawn_logcat(void)
+static pid_t spawn_logcat(int *warned_once)
 {
 	pid_t pid;
 	int ns_fd;
+	int root_fd;
+	struct stat st;
 	char *const argv[] = {
 		"/system/bin/logcat",
 		"-b", "all",
@@ -493,14 +496,30 @@ static pid_t spawn_logcat(void)
 		NULL
 	};
 
-	if (access("/proc/1/root/dev/socket/logd", F_OK) != 0)
-		return -1;
-	if (access("/proc/1/root/system/bin/logcat", X_OK) != 0)
+	root_fd = open("/proc/1/root", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (root_fd < 0)
 		return -1;
 
+	if (faccessat(root_fd, "dev/socket/logd", F_OK, 0) != 0) {
+		close(root_fd);
+		return -1;
+	}
+	if (fstatat(root_fd, "system/bin/logcat", &st,
+		    AT_SYMLINK_NOFOLLOW) != 0) {
+		if (!*warned_once) {
+			*warned_once = 1;
+			kmsg_diag_print("logd ready, system/bin/logcat missing: %d",
+					errno);
+		}
+		close(root_fd);
+		return -1;
+	}
+
 	pid = fork();
-	if (pid != 0)
+	if (pid != 0) {
+		close(root_fd);
 		return pid;
+	}
 
 	ns_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
 	if (ns_fd < 0)
@@ -509,8 +528,18 @@ static pid_t spawn_logcat(void)
 		_exit(126);
 	close(ns_fd);
 
-	if (chdir("/proc/1/root") != 0 || chroot(".") != 0 || chdir("/") != 0)
+	if (fchdir(root_fd) != 0)
 		_exit(126);
+	close(root_fd);
+
+	if (chroot(".") != 0 || chdir("/") != 0)
+		_exit(126);
+
+	if (access("/system/bin/logcat", X_OK) != 0) {
+		kmsg_diag_print("logcat access(/system/bin/logcat) failed: %d",
+				errno);
+		_exit(126);
+	}
 
 	{
 		int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -525,6 +554,7 @@ static pid_t spawn_logcat(void)
 	}
 
 	execv("/system/bin/logcat", argv);
+	kmsg_diag_print("logcat execv failed: %d", errno);
 	_exit(127);
 }
 
@@ -800,23 +830,25 @@ static int try_install_adbkey(void)
 	return 1;
 }
 
-static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
+static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd)
 {
 	char cmdline[4096];
 	int force_usb = 0;
 	uint64_t start_ms;
 	uint64_t last_sync_ms;
 	uint64_t last_logcat_try_ms = 0;
+	uint64_t last_fallback_ms = 0;
+	uint64_t last_usb_try_ms = 0;
 	int meta_dir_fd = -1;
 	int kmsg_out_fd = -1;
 	size_t meta_bytes = 0;
 	int meta_capped = 0;
-	int meta_fallback_done = 0;
 	int wrote_fallback = 0;
 	int logcat_rotated = 0;
+	int logcat_warned = 0;
+	int logcat_exits_logged = 0;
 	int dirty_since_sync = 0;
 	pid_t logcat_pid = -1;
-	int usb_attempted = 0;
 	int usb_gadget_ready = 0;
 	int tty_fd = -1;
 	unsigned int tty_port = 0;
@@ -838,6 +870,9 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 	(void)mount("tmpfs", "/mnt", "tmpfs",
 		    MS_NOSUID | MS_NODEV, "size=2M,mode=0755");
 
+	if (sync_write_fd >= 0)
+		close(sync_write_fd);
+
 	if (read_str_file("/proc/cmdline", cmdline, sizeof(cmdline)) == 0)
 		force_usb = cmdline_has_token(cmdline, "pl2.diag_usb=1");
 
@@ -855,6 +890,10 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 				    meta_mp, sizeof(meta_mp))) {
 			char proc_meta_path[256];
 
+			if (meta_dir_fd >= 0) {
+				close(meta_dir_fd);
+				meta_dir_fd = -1;
+			}
 			snprintf(proc_meta_path, sizeof(proc_meta_path),
 				 "/proc/1/root%s", meta_mp);
 			meta_dir_fd = open(proc_meta_path,
@@ -872,6 +911,9 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 					kmsg_diag_print(
 						"logging kmsg to %s/pl2_kmsg.log",
 						meta_mp);
+				} else {
+					close(meta_dir_fd);
+					meta_dir_fd = -1;
 				}
 			} else if (meta_dir_fd >= 0) {
 				close(meta_dir_fd);
@@ -887,6 +929,10 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 			else if (rc < 0) {
 				close(kmsg_out_fd);
 				kmsg_out_fd = -1;
+				if (meta_dir_fd >= 0) {
+					close(meta_dir_fd);
+					meta_dir_fd = -1;
+				}
 			}
 			if (kmsg_out_fd >= 0 && dirty_since_sync &&
 			    (now_ms - last_sync_ms >= 500 || meta_capped)) {
@@ -894,9 +940,11 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 				last_sync_ms = now_ms;
 				dirty_since_sync = 0;
 			}
-		} else if (!meta_fallback_done &&
-			   elapsed_ms >= META_WAIT_TIMEOUT_MS) {
-			meta_fallback_done = 1;
+		} else if (!meta_capped &&
+			   elapsed_ms >= META_WAIT_TIMEOUT_MS &&
+			   (last_fallback_ms == 0 ||
+			    now_ms - last_fallback_ms >= META_FALLBACK_RETRY_MS)) {
+			last_fallback_ms = now_ms;
 			run_metadata_fallback(kmsg_meta_fd, &meta_bytes,
 					      &meta_capped, &wrote_fallback);
 		}
@@ -904,13 +952,23 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 		if (logcat_pid > 0) {
 			pid_t r = waitpid(logcat_pid, &wstatus, WNOHANG);
 
-			if (r == logcat_pid)
+			if (r == logcat_pid) {
+				if (logcat_exits_logged < 5) {
+					logcat_exits_logged++;
+					if (WIFEXITED(wstatus))
+						kmsg_diag_print("logcat exited status=%d",
+								WEXITSTATUS(wstatus));
+					else if (WIFSIGNALED(wstatus))
+						kmsg_diag_print("logcat killed sig=%d",
+								WTERMSIG(wstatus));
+				}
 				logcat_pid = -1;
+			}
 		}
 		if (meta_dir_fd >= 0 && logcat_pid < 0 &&
 		    (now_ms - last_logcat_try_ms >= 2000)) {
 			last_logcat_try_ms = now_ms;
-			logcat_pid = spawn_logcat();
+			logcat_pid = spawn_logcat(&logcat_warned);
 			if (logcat_pid > 0) {
 				kmsg_diag_print("started logcat pid=%d",
 						(int)logcat_pid);
@@ -920,8 +978,11 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd)
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey();
 
-		if (!usb_attempted && force_usb) {
-			usb_attempted = 1;
+		if (force_usb && !usb_gadget_ready &&
+		    elapsed_ms <= 30000ULL &&
+		    (last_usb_try_ms == 0 ||
+		     now_ms - last_usb_try_ms >= 2000)) {
+			last_usb_try_ms = now_ms;
 			if (setup_usb_acm_gadget(&tty_port) == 0) {
 				usb_gadget_ready = 1;
 				tty_fd = open_ttygs(tty_port);
@@ -1000,6 +1061,7 @@ int main(int argc, char *argv[])
 {
 	int kmsg_meta_fd;
 	int kmsg_usb_fd;
+	int sync_pipe[2] = { -1, -1 };
 	pid_t pid;
 
 	(void)argc;
@@ -1019,10 +1081,33 @@ int main(int argc, char *argv[])
 	}
 	kmsg_usb_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
+	if (pipe2(sync_pipe, O_CLOEXEC) != 0) {
+		sync_pipe[0] = -1;
+		sync_pipe[1] = -1;
+	}
+
 	pid = fork();
 	if (pid == 0) {
-		run_diag_worker(kmsg_meta_fd, kmsg_usb_fd);
+		if (sync_pipe[0] >= 0)
+			close(sync_pipe[0]);
+		run_diag_worker(kmsg_meta_fd, kmsg_usb_fd, sync_pipe[1]);
 		_exit(0);
+	}
+
+	if (sync_pipe[1] >= 0)
+		close(sync_pipe[1]);
+	if (sync_pipe[0] >= 0) {
+		if (pid > 0) {
+			char ch;
+
+			for (;;) {
+				ssize_t r = read(sync_pipe[0], &ch, 1);
+
+				if (r == 0 || (r < 0 && errno != EINTR))
+					break;
+			}
+		}
+		close(sync_pipe[0]);
 	}
 
 	if (kmsg_meta_fd >= 0)

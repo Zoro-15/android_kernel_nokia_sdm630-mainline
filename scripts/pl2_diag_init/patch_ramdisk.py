@@ -205,6 +205,21 @@ def patch_prop_default(text: str) -> str:
             text,
             flags=re.MULTILINE,
         )
+
+    text = re.sub(
+        r"^ro\.bpf\.kver_override=.*(?:\r?\n)?",
+        "",
+        text,
+        flags=re.MULTILINE,
+    )
+
+    if re.search(r"^ro\.build\.version\.security_patch=", text, flags=re.MULTILINE):
+        text = re.sub(
+            r"^ro\.build\.version\.security_patch=.*$",
+            "ro.build.version.security_patch=2026-12-05",
+            text,
+            flags=re.MULTILINE,
+        )
     return text
 
 
