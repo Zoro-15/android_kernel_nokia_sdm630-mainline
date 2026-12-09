@@ -480,7 +480,7 @@ static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 		(void)umount2("/mnt/logdump", MNT_DETACH);
 }
 
-static pid_t spawn_logcat(int *warned_once)
+static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 {
 	pid_t pid;
 	int ns_fd;
@@ -497,10 +497,21 @@ static pid_t spawn_logcat(int *warned_once)
 	};
 
 	root_fd = open("/proc/1/root", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (root_fd < 0)
+	if (root_fd < 0) {
+		if (!*warned_once && elapsed_ms >= 15000ULL) {
+			*warned_once = 1;
+			kmsg_diag_print("logcat: open(/proc/1/root) failed: %d",
+					errno);
+		}
 		return -1;
+	}
 
-	if (faccessat(root_fd, "dev/socket/logd", F_OK, 0) != 0) {
+	if (fstatat(root_fd, "dev/socket/logd", &st, 0) != 0) {
+		if (!*warned_once && elapsed_ms >= 15000ULL) {
+			*warned_once = 1;
+			kmsg_diag_print("logcat: dev/socket/logd check failed: %d",
+					errno);
+		}
 		close(root_fd);
 		return -1;
 	}
@@ -935,7 +946,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 				}
 			}
 			if (kmsg_out_fd >= 0 && dirty_since_sync &&
-			    (now_ms - last_sync_ms >= 500 || meta_capped)) {
+			    (now_ms - last_sync_ms >= 200 || meta_capped)) {
 				(void)fsync(kmsg_out_fd);
 				last_sync_ms = now_ms;
 				dirty_since_sync = 0;
@@ -968,7 +979,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 		if (meta_dir_fd >= 0 && logcat_pid < 0 &&
 		    (now_ms - last_logcat_try_ms >= 2000)) {
 			last_logcat_try_ms = now_ms;
-			logcat_pid = spawn_logcat(&logcat_warned);
+			logcat_pid = spawn_logcat(elapsed_ms, &logcat_warned);
 			if (logcat_pid > 0) {
 				kmsg_diag_print("started logcat pid=%d",
 						(int)logcat_pid);
