@@ -4882,7 +4882,12 @@ static int mdss_dsi_register_driver(void)
 	return platform_driver_register(&mdss_dsi_driver);
 }
 
-static int __init mdss_dsi_driver_init(void)
+static int mdss_dsi_ctrl_register_driver(void)
+{
+	return platform_driver_register(&mdss_dsi_ctrl_driver);
+}
+
+int __init mdss_dsi_init(void)
 {
 	int ret;
 
@@ -4892,35 +4897,18 @@ static int __init mdss_dsi_driver_init(void)
 		return ret;
 	}
 
-	return ret;
-}
-module_init(mdss_dsi_driver_init);
-
-
-static int mdss_dsi_ctrl_register_driver(void)
-{
-	return platform_driver_register(&mdss_dsi_ctrl_driver);
-}
-
-static int __init mdss_dsi_ctrl_driver_init(void)
-{
-	int ret;
-
 	ret = mdss_dsi_ctrl_register_driver();
 	if (ret) {
 		pr_err("mdss_dsi_ctrl_register_driver() failed!\n");
+		platform_driver_unregister(&mdss_dsi_driver);
 		return ret;
 	}
 
-	return ret;
+	return 0;
 }
-module_init(mdss_dsi_ctrl_driver_init);
 
-static void __exit mdss_dsi_driver_cleanup(void)
+void __exit mdss_dsi_exit(void)
 {
 	platform_driver_unregister(&mdss_dsi_ctrl_driver);
+	platform_driver_unregister(&mdss_dsi_driver);
 }
-module_exit(mdss_dsi_driver_cleanup);
-
-MODULE_LICENSE("GPL v2");
-MODULE_DESCRIPTION("DSI controller driver");

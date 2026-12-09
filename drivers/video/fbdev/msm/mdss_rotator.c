@@ -3035,18 +3035,12 @@ static struct platform_driver mdss_rotator_driver = {
 	}
 };
 
-static int __init mdss_rotator_init(void)
+int __init mdss_rotator_init(void)
 {
 	return platform_driver_register(&mdss_rotator_driver);
 }
 
-static void __exit mdss_rotator_exit(void)
+void __exit mdss_rotator_exit(void)
 {
-	return platform_driver_unregister(&mdss_rotator_driver);
+	platform_driver_unregister(&mdss_rotator_driver);
 }
-
-module_init(mdss_rotator_init);
-module_exit(mdss_rotator_exit);
-
-MODULE_DESCRIPTION("MSM Rotator driver");
-MODULE_LICENSE("GPL v2");

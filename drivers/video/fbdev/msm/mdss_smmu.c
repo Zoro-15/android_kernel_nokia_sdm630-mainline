@@ -934,7 +934,7 @@ static int mdss_smmu_register_driver(void)
 	return ret;
 }
 
-static int __init mdss_smmu_driver_init(void)
+int __init mdss_smmu_driver_init(void)
 {
 	int ret;
 
@@ -944,9 +944,8 @@ static int __init mdss_smmu_driver_init(void)
 
 	return ret;
 }
-module_init(mdss_smmu_driver_init);
 
-static void __exit mdss_smmu_driver_cleanup(void)
+void __exit mdss_smmu_driver_cleanup(void)
 {
 	struct mdss_smmu_private *prv = mdss_smmu_get_private();
 	struct msm_smmu_notifier_data *node;
@@ -959,7 +958,3 @@ static void __exit mdss_smmu_driver_cleanup(void)
 	}
 	platform_driver_unregister(&mdss_smmu_driver);
 }
-module_exit(mdss_smmu_driver_cleanup);
-
-MODULE_LICENSE("GPL v2");
-MODULE_DESCRIPTION("MDSS SMMU driver");

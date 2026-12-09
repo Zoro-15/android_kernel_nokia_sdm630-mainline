@@ -2941,11 +2941,16 @@ int mdss_panel_get_intf_status(u32 disp_num, u32 intf_type)
  */
 static int mdss_mdp_cold_boot;
 
+#ifdef MODULE
+module_param_named(cold_boot, mdss_mdp_cold_boot, int, 0600);
+MODULE_PARM_DESC(cold_boot, "force cold-boot display path instead of cont_splash handoff");
+#else
 static int __init mdss_mdp_cold_boot_setup(char *val)
 {
 	return kstrtoint(val, 0, &mdss_mdp_cold_boot);
 }
 early_param("mdss_mdp_cold_boot", mdss_mdp_cold_boot_setup);
+#endif
 
 /*
  * mdss_mdp_quiesce_boot_intr() - mask and ack the MDP interrupt sources
@@ -5513,14 +5518,80 @@ static int __init mdss_mdp_driver_init(void)
 {
 	int ret;
 
+	ret = mdss_smmu_driver_init();
+	if (ret) {
+		pr_err("mdss_smmu_driver_init() failed!\n");
+		return ret;
+	}
+
 	ret = mdss_mdp_register_driver();
 	if (ret) {
 		pr_err("mdp_register_driver() failed!\n");
-		return ret;
+		goto err_smmu;
+	}
+
+	ret = mdss_rotator_init();
+	if (ret) {
+		pr_err("mdss_rotator_init() failed!\n");
+		goto err_mdp;
+	}
+
+	ret = mdss_dsi_init();
+	if (ret) {
+		pr_err("mdss_dsi_init() failed!\n");
+		goto err_rot;
+	}
+
+	ret = mdss_dsi_status_init();
+	if (ret) {
+		pr_err("mdss_dsi_status_init() failed!\n");
+		goto err_dsi;
+	}
+
+#ifdef CONFIG_FB_MSM_MDSS_WRITEBACK
+	ret = mdss_wb_driver_init();
+	if (ret) {
+		pr_err("mdss_wb_driver_init() failed!\n");
+		goto err_dsi_status;
+	}
+#endif
+
+	ret = mdss_fb_init();
+	if (ret) {
+		pr_err("mdss_fb_init() failed!\n");
+		goto err_wb;
 	}
 
 	return 0;
 
+err_wb:
+#ifdef CONFIG_FB_MSM_MDSS_WRITEBACK
+	mdss_wb_driver_exit();
+err_dsi_status:
+#endif
+	mdss_dsi_status_exit();
+err_dsi:
+	mdss_dsi_exit();
+err_rot:
+	mdss_rotator_exit();
+err_mdp:
+	platform_driver_unregister(&mdss_mdp_driver);
+err_smmu:
+	mdss_smmu_driver_cleanup();
+	return ret;
+}
+
+static void __exit mdss_mdp_driver_exit(void)
+{
+	mdss_fb_exit();
+#ifdef CONFIG_FB_MSM_MDSS_WRITEBACK
+	mdss_wb_driver_exit();
+#endif
+	mdss_dsi_status_exit();
+	mdss_dsi_exit();
+	mdss_rotator_exit();
+	platform_driver_unregister(&mdss_mdp_driver);
+	mdss_smmu_driver_cleanup();
 }
 
 module_param_string(panel, mdss_mdp_panel, MDSS_MAX_PANEL_LEN, 0600);
@@ -5542,3 +5613,6 @@ MODULE_PARM_DESC(panel, "lk supplied panel selection string");
 MODULE_PARM_DESC(panel,
 	"panel=<lk_cfg>:<pan_intf>:<pan_intf_cfg>:<panel_topology_cfg>");
 module_init(mdss_mdp_driver_init);
+module_exit(mdss_mdp_driver_exit);
+MODULE_LICENSE("GPL v2");
+MODULE_DESCRIPTION("MSM MDSS display driver");
