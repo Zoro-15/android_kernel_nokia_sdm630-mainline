@@ -2273,6 +2273,7 @@ void mdss_fb_release_fbcon_splash(struct msm_fb_data_type *mfd)
 
 	splash_base = mfd->fbcon_splash_base;
 	mfd->fbcon_splash_base = NULL;
+	mfd->fbcon_splash_stride = 0;
 	if (mfd->fbi && mfd->fbi->screen_base == splash_base)
 		mfd->fbi->screen_base = NULL;
 	devm_iounmap(&mfd->pdev->dev, splash_base);
@@ -2603,25 +2604,48 @@ static int mdss_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	return rc;
 }
 
+static struct fb_info *mdss_fb_cfb_info(struct fb_info *info,
+					struct fb_info *splash_info)
+{
+	struct msm_fb_data_type *mfd = (struct msm_fb_data_type *)info->par;
+
+	if (mfd && mfd->fbcon_splash_base &&
+	    info->screen_base == mfd->fbcon_splash_base &&
+	    mfd->fbcon_splash_stride &&
+	    mfd->fbcon_splash_stride != info->fix.line_length) {
+		*splash_info = *info;
+		splash_info->fix.line_length = mfd->fbcon_splash_stride;
+		return splash_info;
+	}
+
+	return info;
+}
+
 static void mdss_fb_fillrect(struct fb_info *info,
 			     const struct fb_fillrect *rect)
 {
+	struct fb_info splash_info;
+
 	if (info->screen_base)
-		cfb_fillrect(info, rect);
+		cfb_fillrect(mdss_fb_cfb_info(info, &splash_info), rect);
 }
 
 static void mdss_fb_copyarea(struct fb_info *info,
 			     const struct fb_copyarea *area)
 {
+	struct fb_info splash_info;
+
 	if (info->screen_base)
-		cfb_copyarea(info, area);
+		cfb_copyarea(mdss_fb_cfb_info(info, &splash_info), area);
 }
 
 static void mdss_fb_imageblit(struct fb_info *info,
 			      const struct fb_image *image)
 {
+	struct fb_info splash_info;
+
 	if (info->screen_base)
-		cfb_imageblit(info, image);
+		cfb_imageblit(mdss_fb_cfb_info(info, &splash_info), image);
 }
 
 static struct fb_ops mdss_fb_ops = {
@@ -2901,9 +2925,25 @@ static int mdss_fb_register(struct msm_fb_data_type *mfd)
 
 	if (IS_ENABLED(CONFIG_FRAMEBUFFER_CONSOLE) && mfd->index == 0 &&
 	    !fbi->screen_base && panel_info->cont_splash_enabled) {
-		struct device_node *splash_np;
+		struct device_node *splash_np, *simplefb_np;
 		struct resource res;
-		resource_size_t map_size = PAGE_ALIGN(fix->line_length * var->yres);
+		u32 splash_stride = var->xres * bpp;
+		resource_size_t map_size;
+
+		simplefb_np = of_find_compatible_node(NULL, NULL,
+						      "simple-framebuffer");
+		if (simplefb_np) {
+			u32 dt_stride = 0;
+
+			if (!of_property_read_u32(simplefb_np, "stride",
+						  &dt_stride) &&
+			    dt_stride >= splash_stride)
+				splash_stride = dt_stride;
+			of_node_put(simplefb_np);
+		}
+
+		map_size = PAGE_ALIGN((resource_size_t)splash_stride *
+				      var->yres);
 
 		splash_np = of_find_node_by_name(NULL, "splash_region");
 		if (splash_np && !of_address_to_resource(splash_np, 0, &res) &&
@@ -2912,8 +2952,10 @@ static int mdss_fb_register(struct msm_fb_data_type *mfd)
 							   res.start, map_size);
 			if (fbi->screen_base) {
 				mfd->fbcon_splash_base = fbi->screen_base;
-				pr_info("fb%d: mapped cont_splash %pa (%pa bytes) for fbcon\n",
-					mfd->index, &res.start, &map_size);
+				mfd->fbcon_splash_stride = splash_stride;
+				pr_info("fb%d: mapped cont_splash %pa (%pa bytes, stride %u) for fbcon\n",
+					mfd->index, &res.start, &map_size,
+					splash_stride);
 			}
 		}
 		of_node_put(splash_np);
