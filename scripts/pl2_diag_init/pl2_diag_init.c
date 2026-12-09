@@ -501,11 +501,13 @@ static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 		(void)umount2("/mnt/logdump", MNT_DETACH);
 }
 
-static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
+static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once,
+			  int cached_root_fd, int cached_mnt_ns_fd)
 {
 	pid_t pid;
 	int ns_fd;
 	int root_fd;
+	int close_root = 1;
 	struct stat st;
 	char *const argv[] = {
 		"/system/bin/logcat",
@@ -526,6 +528,10 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 	};
 
 	root_fd = open("/proc/1/root", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (root_fd < 0 && cached_root_fd >= 0) {
+		root_fd = cached_root_fd;
+		close_root = 0;
+	}
 	if (root_fd < 0) {
 		if (!*warned_once && elapsed_ms >= 15000ULL) {
 			*warned_once = 1;
@@ -541,7 +547,8 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 			kmsg_diag_print("logcat: dev/socket/logd check failed: %d",
 					errno);
 		}
-		close(root_fd);
+		if (close_root)
+			close(root_fd);
 		return -1;
 	}
 	if (fstatat(root_fd, "system/bin/logcat", &st, 0) != 0) {
@@ -550,17 +557,21 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once)
 			kmsg_diag_print("logd ready, system/bin/logcat missing: %d",
 					errno);
 		}
-		close(root_fd);
+		if (close_root)
+			close(root_fd);
 		return -1;
 	}
 
 	pid = fork();
 	if (pid != 0) {
-		close(root_fd);
+		if (close_root)
+			close(root_fd);
 		return pid;
 	}
 
 	ns_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
+	if (ns_fd < 0 && cached_mnt_ns_fd >= 0)
+		ns_fd = cached_mnt_ns_fd;
 	if (ns_fd < 0)
 		_exit(126);
 	if (setns(ns_fd, CLONE_NEWNS) != 0)
@@ -885,6 +896,8 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 	uint64_t last_fallback_ms = 0;
 	uint64_t last_usb_try_ms = 0;
 	int meta_dir_fd = -1;
+	int pid1_root_fd = -1;
+	int pid1_mnt_ns_fd = -1;
 	int kmsg_out_fd = -1;
 	size_t meta_bytes = 0;
 	int meta_capped = 0;
@@ -945,6 +958,12 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 					   O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 			if (meta_dir_fd >= 0 &&
 			    verify_blk_mount_fd(meta_dir_fd)) {
+				if (pid1_root_fd < 0)
+					pid1_root_fd = open("/proc/1/root",
+							    O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+				if (pid1_mnt_ns_fd < 0)
+					pid1_mnt_ns_fd = open("/proc/1/ns/mnt",
+							      O_RDONLY | O_CLOEXEC);
 				if (!logcat_rotated) {
 					rotate_metadata_logcat_file(meta_dir_fd);
 					logcat_rotated = 1;
@@ -1013,7 +1032,8 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 		if (meta_dir_fd >= 0 && logcat_pid < 0 &&
 		    (now_ms - last_logcat_try_ms >= 2000)) {
 			last_logcat_try_ms = now_ms;
-			logcat_pid = spawn_logcat(elapsed_ms, &logcat_warned);
+			logcat_pid = spawn_logcat(elapsed_ms, &logcat_warned,
+						  pid1_root_fd, pid1_mnt_ns_fd);
 			if (logcat_pid > 0) {
 				kmsg_diag_print("started logcat pid=%d",
 						(int)logcat_pid);
