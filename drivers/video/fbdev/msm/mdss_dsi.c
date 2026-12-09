@@ -156,7 +156,8 @@ static void mdss_dsi_pm_qos_remove_request(struct dsi_shared_data *sdata)
 		sdata->pm_qos_req_cnt--;
 		if (!sdata->pm_qos_req_cnt) {
 			pr_debug("%s: remove request\n", __func__);
-			cpu_latency_qos_remove_request(&mdss_dsi_pm_qos_request);
+			if (cpu_latency_qos_request_active(&mdss_dsi_pm_qos_request))
+				cpu_latency_qos_remove_request(&mdss_dsi_pm_qos_request);
 		}
 	} else {
 		pr_warn("%s: unbalanced pm_qos ref count\n", __func__);
@@ -167,7 +168,8 @@ static void mdss_dsi_pm_qos_remove_request(struct dsi_shared_data *sdata)
 static void mdss_dsi_pm_qos_update_request(int val)
 {
 	pr_debug("%s: update request %d\n", __func__, val);
-	cpu_latency_qos_update_request(&mdss_dsi_pm_qos_request, val);
+	if (cpu_latency_qos_request_active(&mdss_dsi_pm_qos_request))
+		cpu_latency_qos_update_request(&mdss_dsi_pm_qos_request, val);
 }
 
 static int mdss_dsi_pinctrl_set_state(struct mdss_dsi_ctrl_pdata *ctrl_pdata,
