@@ -3040,7 +3040,7 @@ int __init mdss_rotator_init(void)
 	return platform_driver_register(&mdss_rotator_driver);
 }
 
-void __exit mdss_rotator_exit(void)
+void mdss_rotator_exit(void)
 {
 	platform_driver_unregister(&mdss_rotator_driver);
 }

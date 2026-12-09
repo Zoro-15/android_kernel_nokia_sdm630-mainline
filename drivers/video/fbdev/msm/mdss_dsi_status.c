@@ -272,7 +272,7 @@ int __init mdss_dsi_status_init(void)
 	return rc;
 }
 
-void __exit mdss_dsi_status_exit(void)
+void mdss_dsi_status_exit(void)
 {
 	fb_unregister_client(&pstatus_data->fb_notifier);
 	cancel_delayed_work_sync(&pstatus_data->check_status);

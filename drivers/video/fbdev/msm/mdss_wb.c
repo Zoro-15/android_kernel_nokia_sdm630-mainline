@@ -217,7 +217,7 @@ int __init mdss_wb_driver_init(void)
 	return platform_driver_register(&mdss_wb_driver);
 }
 
-void __exit mdss_wb_driver_exit(void)
+void mdss_wb_driver_exit(void)
 {
 	platform_driver_unregister(&mdss_wb_driver);
 }

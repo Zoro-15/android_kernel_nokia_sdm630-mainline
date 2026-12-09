@@ -4907,7 +4907,7 @@ int __init mdss_dsi_init(void)
 	return 0;
 }
 
-void __exit mdss_dsi_exit(void)
+void mdss_dsi_exit(void)
 {
 	platform_driver_unregister(&mdss_dsi_ctrl_driver);
 	platform_driver_unregister(&mdss_dsi_driver);

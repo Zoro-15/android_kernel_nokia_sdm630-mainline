@@ -5614,5 +5614,6 @@ MODULE_PARM_DESC(panel,
 	"panel=<lk_cfg>:<pan_intf>:<pan_intf_cfg>:<panel_topology_cfg>");
 module_init(mdss_mdp_driver_init);
 module_exit(mdss_mdp_driver_exit);
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("MSM MDSS display driver");

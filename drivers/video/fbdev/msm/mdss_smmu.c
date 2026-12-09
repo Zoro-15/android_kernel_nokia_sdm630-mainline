@@ -945,7 +945,7 @@ int __init mdss_smmu_driver_init(void)
 	return ret;
 }
 
-void __exit mdss_smmu_driver_cleanup(void)
+void mdss_smmu_driver_cleanup(void)
 {
 	struct mdss_smmu_private *prv = mdss_smmu_get_private();
 	struct msm_smmu_notifier_data *node;

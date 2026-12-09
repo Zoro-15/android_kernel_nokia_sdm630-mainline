@@ -5423,7 +5423,7 @@ int __init mdss_fb_init(void)
 	return 0;
 }
 
-void __exit mdss_fb_exit(void)
+void mdss_fb_exit(void)
 {
 	platform_driver_unregister(&mdss_fb_driver);
 }
