@@ -356,6 +356,7 @@ struct msm_fb_data_type {
 	struct sg_table *fb_table;
 	struct iosys_map fbmem_map;
 	char __iomem *fbcon_splash_base;
+	u32 fbcon_splash_stride;
 
 	bool mdss_fb_split_stored;
 
