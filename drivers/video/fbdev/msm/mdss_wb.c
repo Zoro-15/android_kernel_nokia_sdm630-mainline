@@ -14,6 +14,7 @@
 #include <linux/types.h>
 #include <linux/version.h>
 #include <linux/extcon.h>
+#include <linux/extcon-provider.h>
 
 #include "mdss_panel.h"
 #include "mdss_wb.h"
