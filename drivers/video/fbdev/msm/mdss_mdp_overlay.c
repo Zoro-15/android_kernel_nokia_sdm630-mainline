@@ -3188,7 +3188,8 @@ static void mdss_mdp_overlay_pan_display(struct msm_fb_data_type *mfd)
 	}
 	mutex_unlock(&mdp5_data->ov_lock);
 
-	if ((fbi->var.activate & FB_ACTIVATE_VBL) ||
+	if ((fbi->var.activate & FB_ACTIVATE_MASK) == FB_ACTIVATE_NOW ||
+	    (fbi->var.activate & FB_ACTIVATE_VBL) ||
 	    (fbi->var.activate & FB_ACTIVATE_FORCE))
 		mfd->mdp.kickoff_fnc(mfd, NULL);
 

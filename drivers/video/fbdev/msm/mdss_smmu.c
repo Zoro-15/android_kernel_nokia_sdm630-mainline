@@ -553,6 +553,10 @@ static int mdss_smmu_map_v2(int domain, phys_addr_t iova, phys_addr_t phys,
 	    mdss_smmu->domain->type == IOMMU_DOMAIN_IDENTITY)
 		return (iova == phys) ? 0 : -EINVAL;
 
+	if (mdss_smmu->domain &&
+	    iommu_iova_to_phys(mdss_smmu->domain, iova) == phys)
+		return 0;
+
 	return iommu_map(mdss_smmu->domain,
 			iova, phys, gfp_order, prot, GFP_KERNEL);
 }
