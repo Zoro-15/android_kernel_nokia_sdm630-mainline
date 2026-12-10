@@ -637,7 +637,7 @@ static int dump_d_state_stacks(int pid1_root_fd)
 		return 0;
 	}
 
-	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
+	while ((pde = readdir(proc_dir)) != NULL && dumped < 24) {
 		char task_rel[300];
 		int task_fd;
 		DIR *task_dir;
@@ -657,7 +657,7 @@ static int dump_d_state_stacks(int pid1_root_fd)
 			continue;
 		}
 
-		while ((tde = readdir(task_dir)) != NULL && dumped < 12) {
+		while ((tde = readdir(task_dir)) != NULL && dumped < 24) {
 			char stat_rel[300];
 			char stack_rel[300];
 			char stat_buf[512];
@@ -920,15 +920,22 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 					kmsg_diag_print("open hung_task_timeout_secs err=%d",
 							errno);
 				}
+				hfd = openat(pid1_root_fd,
+					     "proc/sys/kernel/hung_task_warnings",
+					     O_WRONLY | O_CLOEXEC);
+				if (hfd >= 0) {
+					(void)!write(hfd, "65535\n", 6);
+					close(hfd);
+				}
 				hung_task_set = 1;
 			}
 		}
 
-		if (elapsed_ms >= 120000ULL) {
+		if (elapsed_ms >= 150000ULL) {
 			static uint64_t last_d_dump_ms;
 			static int d_dump_count;
 
-			if (d_dump_count < 3 &&
+			if (d_dump_count < 15 &&
 			    (last_d_dump_ms == 0 ||
 			     now_ms - last_d_dump_ms >= 30000ULL)) {
 				last_d_dump_ms = now_ms;
