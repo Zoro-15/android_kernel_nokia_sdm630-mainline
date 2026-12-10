@@ -805,6 +805,104 @@ error:
 	return error;
 }
 
+static int goodix_i2c_write_readback(struct i2c_client *client, u16 reg,
+				     const u8 *buf, int len)
+{
+	u8 rb[4];
+	int error;
+
+	if (len > sizeof(rb))
+		return -EINVAL;
+
+	error = goodix_i2c_write(client, reg, buf, len);
+	if (error)
+		return error;
+
+	error = goodix_i2c_read(client, reg, rb, len);
+	if (error)
+		return error;
+
+	return memcmp(buf, rb, len) ? -EIO : 0;
+}
+
+static int goodix_gt1152_incell_reset(struct goodix_ts_data *ts)
+{
+	static const u8 magic1[] = { 0x2B, 0x24 };
+	static const u8 magic2[] = { 0xE1, 0xD3 };
+	static const u8 rst_status[] = { 0x00, 0x56, 0xAA };
+	u8 val;
+	int retry, error;
+
+	for (retry = 0; retry < 5; retry++) {
+		error = goodix_reset_no_int_sync(ts);
+		if (error)
+			return error;
+
+		error = goodix_i2c_read(ts->client, 0x4220, &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x0C;
+		error = goodix_i2c_write_readback(ts->client,
+						  GOODIX_REG_MISCTL_SWRST,
+						  &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x00;
+		error = goodix_i2c_write_readback(ts->client, 0x4305, &val, 1);
+		if (error)
+			continue;
+
+		error = goodix_i2c_write_readback(ts->client, 0x42C4,
+						  magic1, sizeof(magic1));
+		if (error)
+			continue;
+
+		error = goodix_i2c_write_readback(ts->client, 0x42E4,
+						  magic2, sizeof(magic2));
+		if (error)
+			continue;
+
+		val = 0x01;
+		error = goodix_i2c_write_readback(ts->client, 0x4305, &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x08;
+		error = goodix_i2c_write_readback(ts->client,
+						  GOODIX_REG_MISCTL_SWRST,
+						  &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	error = goodix_int_sync(ts);
+	if (error)
+		return error;
+
+	goodix_i2c_write(ts->client, GOODIX_REG_COMMAND + 1,
+			 rst_status, sizeof(rst_status));
+	goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND, 0xAA);
+	msleep(10);
+
+	return 0;
+}
+
 /**
  * goodix_reset - Reset device during power on
  *
@@ -813,6 +911,9 @@ error:
 static int goodix_reset(struct goodix_ts_data *ts)
 {
 	int error;
+
+	if (of_device_is_compatible(ts->client->dev.of_node, "goodix,gt1152"))
+		return goodix_gt1152_incell_reset(ts);
 
 	error = goodix_reset_no_int_sync(ts);
 	if (error)
