@@ -1115,11 +1115,50 @@ static bool q6v5_phdr_valid(const struct elf32_phdr *phdr)
 	return true;
 }
 
+static void q6v5_assign_fih_nv_mem(struct q6v5 *qproc)
+{
+	static bool fih_nv_assigned;
+	struct device_node *np;
+	struct reserved_mem *rmem;
+	struct qcom_scm_vmperm perms[2] = {
+		{ .vmid = QCOM_SCM_VMID_HLOS, .perm = QCOM_SCM_PERM_RW },
+		{ .vmid = QCOM_SCM_VMID_MSS_MSA, .perm = QCOM_SCM_PERM_RW },
+	};
+	u64 src_perms = BIT(QCOM_SCM_VMID_HLOS);
+	int ret;
+
+	if (fih_nv_assigned)
+		return;
+
+	np = of_find_node_by_name(NULL, "fih_nv");
+	if (!np)
+		return;
+
+	rmem = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!rmem)
+		return;
+
+	ret = qcom_scm_assign_mem(rmem->base, rmem->size, &src_perms,
+				  perms, ARRAY_SIZE(perms));
+	if (ret) {
+		dev_err(qproc->dev, "failed to assign fih_nv %pa+%pa to modem: %d\n",
+			&rmem->base, &rmem->size, ret);
+		return;
+	}
+
+	fih_nv_assigned = true;
+	dev_info(qproc->dev, "assigned fih_nv %pa+%pa to modem + HLOS\n",
+		 &rmem->base, &rmem->size);
+}
+
 static int q6v5_mba_load(struct q6v5 *qproc)
 {
 	int ret;
 	int xfermemop_ret;
 	bool mba_load_err = false;
+
+	q6v5_assign_fih_nv_mem(qproc);
 
 	ret = qcom_q6v5_prepare(&qproc->q6v5);
 	if (ret)
