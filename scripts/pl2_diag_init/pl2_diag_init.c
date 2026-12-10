@@ -1009,7 +1009,7 @@ static int dump_d_state_stacks(void)
 		return;
 
 	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
-		char task_path[128];
+		char task_path[300];
 		DIR *task_dir;
 		struct dirent *tde;
 
@@ -1023,8 +1023,8 @@ static int dump_d_state_stacks(void)
 			continue;
 
 		while ((tde = readdir(task_dir)) != NULL && dumped < 12) {
-			char stat_path[192];
-			char stack_path[192];
+			char stat_path[560];
+			char stack_path[560];
 			char stat_buf[512];
 			char stack_buf[2048];
 			char *rparen;
