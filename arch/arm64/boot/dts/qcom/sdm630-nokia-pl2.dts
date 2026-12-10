@@ -91,7 +91,7 @@
 		pstore_region@ACB00000 {
 			reg = <0x00 0xacb00000 0x00 0x200000>;
 			compatible = "ramoops";
-			record-size = <4096>;
+			record-size = <0x20000>;
 			console-size = <262144>;
 			ftrace-size = <4096>;
 			pmsg-size = <4096>;
