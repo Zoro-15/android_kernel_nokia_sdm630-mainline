@@ -1,0 +1,87 @@
+name: Build Loadable Kernel Modules (PL2)
+
+on:
+  push:
+    branches: [ display-branch ]
+  workflow_dispatch:
+    inputs:
+      module_dirs:
+        description: 'Space-separated M=<dir> paths to build (leave empty to build all configured =m modules)'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  build-modules:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache flex \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libssl-dev libelf-dev dwarves python3 cpio
+
+      - name: Prepare defconfig and modules_prepare
+        run: |
+          mkdir -p out
+          make O=out ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
+          make -j"$(nproc --all)" O=out ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error" modules_prepare
+
+      - name: Build kernel modules
+        id: build
+        run: |
+          set -o pipefail
+          DIRS="${{ github.event.inputs.module_dirs }}"
+          : > build.log
+          BUILD_RC=0
+          if [ -n "$DIRS" ]; then
+            for dir in $DIRS; do
+              echo "=== Building M=$dir ===" | tee -a build.log
+              make -k -j"$(nproc --all)" O=out ARCH=arm64 SUBARCH=arm64 \
+                CROSS_COMPILE=aarch64-linux-gnu- \
+                KCFLAGS="-Wno-error" KBUILD_MODPOST_WARN=1 \
+                M="$dir" modules 2>&1 | tee -a build.log || BUILD_RC=$?
+            done
+          else
+            echo "=== Building all configured modules ===" | tee -a build.log
+            make -k -j"$(nproc --all)" O=out ARCH=arm64 SUBARCH=arm64 \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              KCFLAGS="-Wno-error" KBUILD_MODPOST_WARN=1 \
+              modules 2>&1 | tee -a build.log || BUILD_RC=$?
+          fi
+          grep -E "error:|fatal error:|undefined reference|multiple definition|recipe for target.*failed|make.*Error [0-9]+" build.log > errors_summary.txt || true
+          exit $BUILD_RC
+
+      - name: Strip and collect .ko artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
+          DIRS="${{ github.event.inputs.module_dirs }}"
+          if [ -n "$DIRS" ]; then
+            for dir in $DIRS; do
+              find "out/$dir" -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
+            done
+          else
+            find out -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
+          fi
+          if ls artifacts/*.ko >/dev/null 2>&1; then
+            aarch64-linux-gnu-strip --strip-unneeded artifacts/*.ko
+            ls -1 artifacts/*.ko | xargs -n1 basename > artifacts/modules.load
+          fi
+          cp build.log artifacts/ 2>/dev/null || true
+          cp errors_summary.txt artifacts/ 2>/dev/null || true
+
+      - name: Upload module artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pl2-ko-modules
+          path: artifacts/
