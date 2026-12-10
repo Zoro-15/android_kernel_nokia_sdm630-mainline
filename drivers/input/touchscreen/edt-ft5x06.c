@@ -16,6 +16,10 @@
 
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#ifdef CONFIG_FB
+#include <linux/fb.h>
+#include <linux/notifier.h>
+#endif
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -146,6 +150,10 @@ struct edt_ft5x06_ts_data {
 	enum edt_ver version;
 	unsigned int crc_errors;
 	unsigned int header_errors;
+#ifdef CONFIG_FB
+	struct notifier_block fb_notif;
+	bool fb_suspended;
+#endif
 };
 
 struct edt_i2c_chip_data {
@@ -1133,6 +1141,49 @@ static void edt_ft5x06_disable_regulators(void *arg)
 	regulator_disable(data->iovcc);
 }
 
+#ifdef CONFIG_FB
+static int edt_ft5x06_fb_notifier_cb(struct notifier_block *nb,
+				     unsigned long event, void *data)
+{
+	struct edt_ft5x06_ts_data *tsdata =
+		container_of(nb, struct edt_ft5x06_ts_data, fb_notif);
+	struct fb_event *evdata = data;
+	int *blank;
+
+	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
+		return NOTIFY_DONE;
+
+	blank = evdata->data;
+	if (*blank == FB_BLANK_UNBLANK) {
+		if (tsdata->fb_suspended) {
+			if (tsdata->reset_gpio) {
+				gpiod_set_value_cansleep(tsdata->reset_gpio, 1);
+				usleep_range(5000, 6000);
+				gpiod_set_value_cansleep(tsdata->reset_gpio, 0);
+				msleep(200);
+			}
+			edt_ft5x06_restore_reg_parameters(tsdata);
+			enable_irq(tsdata->client->irq);
+			tsdata->fb_suspended = false;
+		}
+	} else {
+		if (!tsdata->fb_suspended) {
+			disable_irq(tsdata->client->irq);
+			tsdata->fb_suspended = true;
+		}
+	}
+
+	return NOTIFY_OK;
+}
+
+static void edt_ft5x06_fb_unregister(void *arg)
+{
+	struct edt_ft5x06_ts_data *tsdata = arg;
+
+	fb_unregister_client(&tsdata->fb_notif);
+}
+#endif
+
 static int edt_ft5x06_ts_probe(struct i2c_client *client)
 {
 	const struct i2c_device_id *id = i2c_client_get_device_id(client);
@@ -1218,6 +1269,8 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 						     "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(tsdata->reset_gpio)) {
 		error = PTR_ERR(tsdata->reset_gpio);
+		if (error == -EBUSY)
+			return -EPROBE_DEFER;
 		dev_err(&client->dev,
 			"Failed to request GPIO reset pin, error %d\n", error);
 		return error;
@@ -1347,6 +1400,21 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 
 	edt_ft5x06_ts_prepare_debugfs(tsdata);
 
+#ifdef CONFIG_FB
+	tsdata->fb_notif.notifier_call = edt_ft5x06_fb_notifier_cb;
+	error = fb_register_client(&tsdata->fb_notif);
+	if (error) {
+		dev_warn(&client->dev, "failed to register fb_notifier: %d\n",
+			 error);
+	} else {
+		error = devm_add_action_or_reset(&client->dev,
+						 edt_ft5x06_fb_unregister,
+						 tsdata);
+		if (error)
+			return error;
+	}
+#endif
+
 	dev_dbg(&client->dev,
 		"EDT FT5x06 initialized: IRQ %d, WAKE pin %d, Reset pin %d.\n",
 		client->irq,
@@ -1372,6 +1440,11 @@ static int edt_ft5x06_ts_suspend(struct device *dev)
 
 	if (device_may_wakeup(dev))
 		return 0;
+
+#ifdef CONFIG_FB
+	if (tsdata->fb_suspended)
+		return 0;
+#endif
 
 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
 		return 0;
@@ -1414,6 +1487,11 @@ static int edt_ft5x06_ts_resume(struct device *dev)
 
 	if (device_may_wakeup(dev))
 		return 0;
+
+#ifdef CONFIG_FB
+	if (tsdata->fb_suspended)
+		return 0;
+#endif
 
 	if (tsdata->suspend_mode == EDT_PMODE_NOT_SUPPORTED)
 		return 0;
