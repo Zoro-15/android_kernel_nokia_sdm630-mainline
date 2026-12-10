@@ -1448,6 +1448,7 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 		if (fb->suspended) {
 			if (goodix_resume(&fb->ts->client->dev) == 0) {
 				fb->suspended = false;
+				fb->ts->fb_suspended = false;
 				fb->initial_unblank_synced = true;
 			}
 		} else if (!fb->initial_unblank_synced) {
@@ -1466,6 +1467,7 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 			 */
 			goodix_free_irq(fb->ts);
 			fb->suspended = true;
+			fb->ts->fb_suspended = true;
 			fb->initial_unblank_synced = true;
 		}
 	}
@@ -1725,7 +1727,35 @@ static int goodix_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(goodix_pm_ops, goodix_suspend, goodix_resume);
+static int goodix_pm_suspend(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct goodix_ts_data *ts = i2c_get_clientdata(client);
+
+	/*
+	 * On shared-IOVDD incell panels, FB_EVENT_BLANK already freed the IRQ
+	 * and dropped touch power before system suspend runs.
+	 */
+	if (ts->fb_suspended)
+		return 0;
+
+	return goodix_suspend(dev);
+}
+
+static int goodix_pm_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct goodix_ts_data *ts = i2c_get_clientdata(client);
+
+	/* FB_BLANK_UNBLANK will re-init once panel/touch IOVDD is restored. */
+	if (ts->fb_suspended)
+		return 0;
+
+	return goodix_resume(dev);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(goodix_pm_ops, goodix_pm_suspend,
+				goodix_pm_resume);
 
 static const struct i2c_device_id goodix_ts_id[] = {
 	{ "GDIX1001:00" },
