@@ -1058,8 +1058,13 @@ static int dump_d_state_stacks(void)
 				 "/proc/%s/task/%s/stack",
 				 pde->d_name, tde->d_name);
 			fd = open(stack_path, O_RDONLY | O_CLOEXEC);
-			if (fd < 0)
+			if (fd < 0) {
+				kmsg_diag_print("D %s/%s: stack open err=%d",
+						pde->d_name, tde->d_name,
+						errno);
+				dumped++;
 				continue;
+			}
 			n = read(fd, stack_buf, sizeof(stack_buf) - 1);
 			close(fd);
 			if (n <= 0)
@@ -1288,6 +1293,27 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey(elapsed_ms, pid1_root_fd);
+
+		if (elapsed_ms >= 30000ULL) {
+			static int hung_task_set;
+
+			if (!hung_task_set) {
+				int hfd = open("/proc/sys/kernel/hung_task_timeout_secs",
+					       O_WRONLY | O_CLOEXEC);
+				if (hfd >= 0) {
+					if (write(hfd, "30\n", 3) == 3)
+						kmsg_diag_print("set hung_task_timeout_secs=30");
+					else
+						kmsg_diag_print("write hung_task_timeout_secs err=%d",
+								errno);
+					close(hfd);
+				} else {
+					kmsg_diag_print("open hung_task_timeout_secs err=%d",
+							errno);
+				}
+				hung_task_set = 1;
+			}
+		}
 
 		if (elapsed_ms >= 120000ULL) {
 			static uint64_t last_d_dump_ms;
