@@ -935,6 +935,43 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 	spin_lock_init(&smmu_domain->cb_lock);
 	smmu_domain->domain.pgsize_bitmap = smmu->pgsize_bitmap;
 
+	/*
+	 * Firmware-requested direct mappings (e.g. MDSS cont_splash via
+	 * iommu-addresses) are mapped by iommu_create_device_direct_mappings()
+	 * before attach_dev runs. Pre-allocate the context bank and pgtable
+	 * ops here when a device has direct regions so map_pages succeeds.
+	 */
+	{
+		LIST_HEAD(resv_regions);
+		struct iommu_resv_region *entry;
+		bool has_direct = false;
+
+		iommu_dma_get_resv_regions(dev, &resv_regions);
+		list_for_each_entry(entry, &resv_regions, list) {
+			if (entry->type == IOMMU_RESV_DIRECT ||
+			    entry->type == IOMMU_RESV_DIRECT_RELAXABLE) {
+				has_direct = true;
+				break;
+			}
+		}
+		iommu_put_resv_regions(dev, &resv_regions);
+
+		if (has_direct) {
+			int ret = arm_smmu_rpm_get(smmu);
+
+			if (ret < 0) {
+				kfree(smmu_domain);
+				return NULL;
+			}
+			ret = arm_smmu_init_domain_context(smmu_domain, smmu, dev);
+			arm_smmu_rpm_put(smmu);
+			if (ret < 0) {
+				kfree(smmu_domain);
+				return NULL;
+			}
+		}
+	}
+
 	return &smmu_domain->domain;
 }
 
@@ -1369,8 +1406,7 @@ static phys_addr_t arm_smmu_iova_to_phys_hard(struct iommu_domain *domain,
 	phys = arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_PAR);
 	spin_unlock_irqrestore(&smmu_domain->cb_lock, flags);
 	if (phys & ARM_SMMU_CB_PAR_F) {
-		dev_err(dev, "translation fault!\n");
-		dev_err(dev, "PAR = 0x%llx\n", phys);
+		dev_dbg(dev, "translation fault! PAR = 0x%llx\n", phys);
 		goto out;
 	}
 
