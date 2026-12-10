@@ -6,9 +6,11 @@
 #ifndef __KGSL_PWRCTRL_H
 #define __KGSL_PWRCTRL_H
 
+#include <linux/atomic.h>
 #include <linux/clk.h>
 #include <linux/interrupt.h>
 #include <linux/pm_qos.h>
+#include <linux/workqueue.h>
 #include <soc/qcom/cx_ipeak.h>
 
 /*****************************************************************************
@@ -16,6 +18,12 @@
  ****************************************************************************/
 #define KGSL_PWRFLAGS_ON   1
 #define KGSL_PWRFLAGS_OFF  0
+
+#define KGSL_PWRFLAGS_POWER_ON 0
+#define KGSL_PWRFLAGS_CLK_ON   1
+#define KGSL_PWRFLAGS_AXI_ON   2
+#define KGSL_PWRFLAGS_IRQ_ON   3
+#define KGSL_PWRFLAGS_NAP_OFF  5
 
 #define KGSL_PWRLEVEL_TURBO 0
 
@@ -191,6 +199,8 @@ struct gpu_cx_ipeak_client {
  * gpu_cx_ipeak_client - CX Ipeak clients used by GPU
  */
 
+struct dev_pm_domain_list;
+
 struct kgsl_pwrctrl {
 	int interrupt_num;
 	struct clk *grp_clks[KGSL_MAX_CLKS];
@@ -224,6 +234,8 @@ struct kgsl_pwrctrl {
 	struct dev_pm_qos_request *cpu_qos;
 	struct cpumask cpu_qos_mask;
 	s32 cpu_qos_value;
+	atomic_t cpu_qos_target;
+	struct work_struct cpu_qos_work;
 	struct mutex cpu_qos_lock; /* protects cpu_qos, its mask and value */
 	struct irq_affinity_notify cpu_qos_notify;
 	unsigned int pm_qos_active_latency;
@@ -253,6 +265,9 @@ struct kgsl_pwrctrl {
 	unsigned int gpu_bimc_int_clk_freq;
 	bool gpu_bimc_interface_enabled;
 	struct gpu_cx_ipeak_client gpu_ipeak_client[2];
+	struct dev_pm_domain_list *pd_list;
+	struct device *mx_pd_dev;
+	unsigned int mx_level;
 };
 
 int kgsl_pwrctrl_init(struct kgsl_device *device);

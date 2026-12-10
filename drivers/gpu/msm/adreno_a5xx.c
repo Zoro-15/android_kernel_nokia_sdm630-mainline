@@ -169,7 +169,6 @@ static void a5xx_platform_setup(struct adreno_device *adreno_dev)
 
 	/* Setup defaults that might get changed by the fuse bits */
 	adreno_dev->lm_leakage = A530_DEFAULT_LEAKAGE;
-	adreno_dev->speed_bin = 0;
 
 	/* Set the GPU busy counter to use for frequency scaling */
 	adreno_dev->perfctr_pwr_lo = A5XX_RBBM_PERFCTR_RBBM_0_LO;
@@ -1846,9 +1845,18 @@ static int a5xx_microcode_load(struct adreno_device *adreno_dev)
 		ptr = adreno_zap_subsystem_get(&device->pdev->dev,
 				a5xx_core->zap_name);
 
-		/* Return error if the zap shader cannot be loaded */
-		if (IS_ERR_OR_NULL(ptr))
-			return (ptr == NULL) ? -ENODEV : PTR_ERR(ptr);
+		/* Fall back to unsecure mode only if zap-shader is disabled in DT */
+		if (IS_ERR_OR_NULL(ptr)) {
+			int err = (ptr == NULL) ? -ENODEV : PTR_ERR(ptr);
+
+			if (err == -ENODEV) {
+				dev_warn_once(device->dev,
+					"zap unavailable (%d), using unsecure mode\n",
+					err);
+				return 0;
+			}
+			return err;
+		}
 		adreno_dev->zap_loaded = 1;
 	}
 
@@ -2956,9 +2964,23 @@ static void a5xx_irq_storm_worker(struct work_struct *work)
 			struct adreno_device, irq_storm_work);
 	struct kgsl_device *device = &adreno_dev->dev;
 	struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
-	unsigned int status;
+	unsigned int status = 0;
+	int retry = 1024;
 
 	mutex_lock(&device->mutex);
+
+	/*
+	 * Ensure clocks and power are active before touching RBBM registers;
+	 * reading unclocked RBBM_INT_0_STATUS returns 0xffffffff and would
+	 * otherwise spin forever while holding device->mutex.
+	 */
+	if (kgsl_active_count_get(device)) {
+		gpudev->irq->mask |= BIT(A5XX_INT_CP_CACHE_FLUSH_TS);
+		clear_bit(ADRENO_DEVICE_CACHE_FLUSH_TS_SUSPENDED,
+			  &adreno_dev->priv);
+		mutex_unlock(&device->mutex);
+		return;
+	}
 
 	/* Wait for the storm to clear up */
 	do {
@@ -2966,7 +2988,15 @@ static void a5xx_irq_storm_worker(struct work_struct *work)
 				BIT(A5XX_INT_CP_CACHE_FLUSH_TS));
 		adreno_readreg(adreno_dev, ADRENO_REG_RBBM_INT_0_STATUS,
 				&status);
-	} while (status & BIT(A5XX_INT_CP_CACHE_FLUSH_TS));
+		if (!(status & BIT(A5XX_INT_CP_CACHE_FLUSH_TS)))
+			break;
+		udelay(1);
+	} while (--retry);
+
+	if (status & BIT(A5XX_INT_CP_CACHE_FLUSH_TS))
+		dev_err(device->dev,
+			"A5XX_INT_CP_CACHE_FLUSH_TS stuck set (status=0x%x)\n",
+			status);
 
 	/* Re-enable the interrupt bit in the mask */
 	gpudev->irq->mask |= BIT(A5XX_INT_CP_CACHE_FLUSH_TS);
@@ -2975,6 +3005,7 @@ static void a5xx_irq_storm_worker(struct work_struct *work)
 	clear_bit(ADRENO_DEVICE_CACHE_FLUSH_TS_SUSPENDED, &adreno_dev->priv);
 
 	dev_warn(device->dev, "Re-enabled A5XX_INT_CP_CACHE_FLUSH_TS\n");
+	kgsl_active_count_put(device);
 	mutex_unlock(&device->mutex);
 
 	/* Reschedule just to make sure everything retires */

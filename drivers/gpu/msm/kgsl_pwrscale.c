@@ -510,6 +510,41 @@ static inline bool _check_maxfreq(u32 flags)
 #endif
 
 /*
+ * kgsl_devfreq_freq_to_level - round a devfreq request to a power level
+ * @pwr: kgsl_pwrctrl structure for the device
+ * @freq: requested frequency in Hz
+ * @flags: devfreq flags, see devfreq_recommended_opp()
+ *
+ * msm-adreno-tz only ever asks for table frequencies, but generic governors
+ * (such as simple_ondemand) and PM QoS limits compare in kHz or request
+ * intermediate frequencies. Round like devfreq_recommended_opp(): to the
+ * slowest level at or above @freq, or, when DEVFREQ_FLAG_LEAST_UPPER_BOUND
+ * is set, to the fastest level at or below it, within [max_pwrlevel ..
+ * min_pwrlevel]. pwrlevels[] runs from fastest (0) to slowest level.
+ */
+static int kgsl_devfreq_freq_to_level(struct kgsl_pwrctrl *pwr,
+		unsigned long freq, u32 flags)
+{
+	unsigned long khz = freq / 1000;
+	int i;
+
+	if (pwr->max_pwrlevel > pwr->min_pwrlevel)
+		return pwr->max_pwrlevel;
+
+	if (flags & DEVFREQ_FLAG_LEAST_UPPER_BOUND) {
+		for (i = (int)pwr->max_pwrlevel; i <= (int)pwr->min_pwrlevel; i++)
+			if (pwr->pwrlevels[i].gpu_freq / 1000 <= khz)
+				return i;
+		return pwr->min_pwrlevel;
+	}
+
+	for (i = (int)pwr->min_pwrlevel; i >= (int)pwr->max_pwrlevel; i--)
+		if (pwr->pwrlevels[i].gpu_freq / 1000 >= khz)
+			return i;
+	return pwr->max_pwrlevel;
+}
+
+/*
  * kgsl_devfreq_target - devfreq_dev_profile.target callback
  * @dev: see devfreq.h
  * @freq: see devfreq.h
@@ -523,7 +558,6 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 	struct kgsl_pwrctrl *pwr;
 	struct kgsl_pwrlevel *pwr_level;
 	int level;
-	unsigned int i;
 	unsigned long cur_freq, rec_freq;
 
 	if (device == NULL)
@@ -552,20 +586,11 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 
 	/* If the governor recommends a new frequency, update it here */
 	if (rec_freq != cur_freq) {
-		level = pwr->max_pwrlevel;
-		/*
-		 * Array index of pwrlevels[] should be within the permitted
-		 * power levels, i.e., from max_pwrlevel to min_pwrlevel.
-		 */
-		for (i = pwr->min_pwrlevel; (i >= pwr->max_pwrlevel
-					  && i <= pwr->min_pwrlevel); i--)
-			if (rec_freq <= pwr->pwrlevels[i].gpu_freq) {
-				if (pwr->thermal_cycle == CYCLE_ACTIVE)
-					level = _thermal_adjust(pwr, i);
-				else
-					level = popp_trans2(device, i);
-				break;
-			}
+		level = kgsl_devfreq_freq_to_level(pwr, rec_freq, flags);
+		if (pwr->thermal_cycle == CYCLE_ACTIVE)
+			level = _thermal_adjust(pwr, level);
+		else
+			level = popp_trans2(device, level);
 		if (level != pwr->active_pwrlevel)
 			kgsl_pwrctrl_pwrlevel_change(device, level);
 	} else if (popp_stable(device)) {
@@ -1035,7 +1060,9 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 	}
 
 	devfreq = devfreq_add_device(dev, &pwrscale->gpu_profile.profile,
-			governor, pwrscale->gpu_profile.private_data);
+			governor,
+			(!governor || strcmp(governor, "msm-adreno-tz")) ?
+				NULL : pwrscale->gpu_profile.private_data);
 	if (IS_ERR(devfreq)) {
 		device->pwrscale.enabled = false;
 		return PTR_ERR(devfreq);

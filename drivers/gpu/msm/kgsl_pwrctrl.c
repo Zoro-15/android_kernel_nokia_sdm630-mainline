@@ -11,6 +11,9 @@
 #include <linux/cpu.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/of.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -22,12 +25,6 @@
 #include "kgsl_pwrscale.h"
 #include "kgsl_trace.h"
 #include "kgsl_trace_power.h"
-
-#define KGSL_PWRFLAGS_POWER_ON 0
-#define KGSL_PWRFLAGS_CLK_ON   1
-#define KGSL_PWRFLAGS_AXI_ON   2
-#define KGSL_PWRFLAGS_IRQ_ON   3
-#define KGSL_PWRFLAGS_NAP_OFF  5
 
 #define UPDATE_BUSY_VAL		1000000
 
@@ -248,6 +245,52 @@ static int kgsl_bus_scale_request(struct kgsl_device *device,
 	return ret;
 }
 
+static unsigned int kgsl_pwrctrl_get_mx_level(struct kgsl_device *device,
+		unsigned int freq)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	struct dev_pm_opp *opp;
+	unsigned long opp_freq = freq;
+	unsigned int level;
+
+	if (!pwr->mx_pd_dev || !freq)
+		return 0;
+
+	opp = dev_pm_opp_find_freq_ceil(&device->pdev->dev, &opp_freq);
+	if (IS_ERR(opp)) {
+		opp_freq = freq;
+		opp = dev_pm_opp_find_freq_floor(&device->pdev->dev, &opp_freq);
+	}
+	if (IS_ERR(opp))
+		return 0;
+
+	level = dev_pm_opp_get_level(opp);
+	dev_pm_opp_put(opp);
+
+	return (level == OPP_LEVEL_UNSET) ? 0 : level;
+}
+
+static int kgsl_pwrctrl_set_mx_level(struct kgsl_device *device,
+		unsigned int level)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	int ret;
+
+	if (!pwr->mx_pd_dev || !level || level == pwr->mx_level)
+		return 0;
+
+	ret = dev_pm_genpd_set_performance_state(pwr->mx_pd_dev, level);
+	if (ret) {
+		dev_err(device->dev,
+			"Failed to set MX performance state %u: %d\n",
+			level, ret);
+		return ret;
+	}
+
+	pwr->mx_level = level;
+	return 0;
+}
+
 /**
  * kgsl_clk_set_rate() - set GPU clock rate
  * @device: Pointer to the kgsl_device struct
@@ -258,19 +301,37 @@ int kgsl_clk_set_rate(struct kgsl_device *device,
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct kgsl_pwrlevel *pl = &pwr->pwrlevels[pwrlevel];
+	unsigned int mx_level = 0;
 	int ret = 0;
 
 	/* GMU scales GPU freq */
-	if (gmu_core_gpmu_isenabled(device))
+	if (gmu_core_gpmu_isenabled(device)) {
 		ret = gmu_core_dcvs_set(device, pwrlevel, INVALID_DCVS_IDX);
-	else
-		/* Linux clock driver scales GPU freq */
-		ret = kgsl_pwrctrl_clk_set_rate(pwr->grp_clks[0],
-			pl->gpu_freq, clocks[0]);
+		if (ret)
+			dev_err(device->dev, "GPU clk freq set failure: %d\n",
+				     ret);
+		return ret;
+	}
 
-	if (ret)
+	mx_level = kgsl_pwrctrl_get_mx_level(device, pl->gpu_freq);
+	if (mx_level > pwr->mx_level) {
+		ret = kgsl_pwrctrl_set_mx_level(device, mx_level);
+		if (ret)
+			return ret;
+	}
+
+	/* Linux clock driver scales GPU freq */
+	ret = kgsl_pwrctrl_clk_set_rate(pwr->grp_clks[0],
+		pl->gpu_freq, clocks[0]);
+
+	if (ret) {
 		dev_err(device->dev, "GPU clk freq set failure: %d\n",
 			     ret);
+		return ret;
+	}
+
+	if (mx_level && mx_level < pwr->mx_level)
+		kgsl_pwrctrl_set_mx_level(device, mx_level);
 
 	return ret;
 }
@@ -784,6 +845,17 @@ static void _cpu_latency_apply(struct kgsl_pwrctrl *pwr)
 	}
 }
 
+static void _cpu_latency_work(struct work_struct *work)
+{
+	struct kgsl_pwrctrl *pwr = container_of(work, struct kgsl_pwrctrl,
+						cpu_qos_work);
+
+	mutex_lock(&pwr->cpu_qos_lock);
+	pwr->cpu_qos_value = atomic_read(&pwr->cpu_qos_target);
+	_cpu_latency_apply(pwr);
+	mutex_unlock(&pwr->cpu_qos_lock);
+}
+
 static void _cpu_latency_affinity_notify(struct irq_affinity_notify *notify,
 					 const cpumask_t *mask)
 {
@@ -823,6 +895,8 @@ int kgsl_pwrctrl_cpu_latency_init(struct kgsl_device *device)
 
 	mutex_init(&pwr->cpu_qos_lock);
 	pwr->cpu_qos_value = PM_QOS_DEFAULT_VALUE;
+	atomic_set(&pwr->cpu_qos_target, PM_QOS_DEFAULT_VALUE);
+	INIT_WORK(&pwr->cpu_qos_work, _cpu_latency_work);
 
 	affinity = irq_get_affinity_mask(pwr->interrupt_num);
 	cpumask_copy(&pwr->cpu_qos_mask, affinity ? affinity : cpu_possible_mask);
@@ -865,6 +939,7 @@ void kgsl_pwrctrl_cpu_latency_exit(struct kgsl_device *device)
 		return;
 
 	irq_set_affinity_notifier(pwr->interrupt_num, NULL);
+	cancel_work_sync(&pwr->cpu_qos_work);
 
 	for_each_possible_cpu(cpu)
 		if (dev_pm_qos_request_active(&pwr->cpu_qos[cpu]))
@@ -879,6 +954,11 @@ void kgsl_pwrctrl_cpu_latency_exit(struct kgsl_device *device)
  * @device: Pointer to the kgsl_device struct
  * @value: the allowed CPU latency in microseconds, or PM_QOS_DEFAULT_VALUE
  * to drop the vote
+ *
+ * Callers hold device->mutex, while dev_pm_qos_update_request() acquires
+ * dev_pm_qos_mtx. Devfreq sysfs stores (e.g. min_freq) acquire
+ * dev_pm_qos_mtx -> df->lock -> device->mutex via qos notifiers, so defer
+ * dev_pm_qos updates to system_wq to avoid AB-BA lock inversion.
  */
 void kgsl_pwrctrl_cpu_latency_set(struct kgsl_device *device, s32 value)
 {
@@ -887,10 +967,8 @@ void kgsl_pwrctrl_cpu_latency_set(struct kgsl_device *device, s32 value)
 	if (!pwr->cpu_qos)
 		return;
 
-	mutex_lock(&pwr->cpu_qos_lock);
-	pwr->cpu_qos_value = value;
-	_cpu_latency_apply(pwr);
-	mutex_unlock(&pwr->cpu_qos_lock);
+	atomic_set(&pwr->cpu_qos_target, value);
+	schedule_work(&pwr->cpu_qos_work);
 }
 
 /**
@@ -2491,6 +2569,29 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 				device->pdev->dev.of_node,
 				"qcom,l2pc-update-queue");
 
+	if (!pdev->dev.pm_domain) {
+		result = devm_pm_domain_attach_list(&pdev->dev, NULL,
+						    &pwr->pd_list);
+		if (result < 0)
+			goto error_cleanup_regulators;
+	}
+
+	{
+		int mx_idx = of_property_match_string(pdev->dev.of_node,
+				"power-domain-names", "mx");
+
+		if (pwr->pd_list) {
+			if (mx_idx >= 0 && mx_idx < pwr->pd_list->num_pds)
+				pwr->mx_pd_dev = pwr->pd_list->pd_devs[mx_idx];
+		} else if (pdev->dev.pm_domain && mx_idx == 0) {
+			pwr->mx_pd_dev = &pdev->dev;
+		}
+	}
+
+	kgsl_pwrctrl_set_mx_level(device,
+		kgsl_pwrctrl_get_mx_level(device,
+			pwr->pwrlevels[pwr->num_pwrlevels - 1].gpu_freq));
+
 	pm_runtime_enable(&pdev->dev);
 
 	gpu_cfg_node =
@@ -2658,6 +2759,12 @@ void kgsl_pwrctrl_close(struct kgsl_device *device)
 	_close_pcl(pwr);
 
 	_close_gpu_cfg(pwr);
+
+	if (pwr->mx_pd_dev && pwr->mx_level) {
+		dev_pm_genpd_set_performance_state(pwr->mx_pd_dev, 0);
+		pwr->mx_level = 0;
+	}
+	pwr->mx_pd_dev = NULL;
 
 	pm_runtime_disable(&device->pdev->dev);
 

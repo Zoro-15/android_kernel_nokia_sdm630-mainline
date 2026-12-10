@@ -3,11 +3,13 @@
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/clk-provider.h>
 #include <linux/of.h>
 
 #include "adreno.h"
 #include "kgsl_device.h"
 #include "kgsl_gmu_core.h"
+#include "kgsl_pwrctrl.h"
 #include "kgsl_trace.h"
 
 #undef MODULE_PARAM_PREFIX
@@ -336,11 +338,19 @@ void gmu_core_dev_cooperative_reset(struct kgsl_device *device)
 bool gmu_core_dev_gx_is_on(struct kgsl_device *device)
 {
 	struct gmu_dev_ops *ops = GMU_DEVICE_OPS(device);
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	struct clk *clk;
 
 	if (ops && ops->gx_is_on)
 		return ops->gx_is_on(device);
 
-	return true;
+	if (gmu_core_isenabled(device) || gmu_core_gpmu_isenabled(device))
+		return true;
+
+	clk = pwr->grp_clks[0] ? pwr->grp_clks[0] : pwr->grp_clks[1];
+	return test_bit(KGSL_PWRFLAGS_POWER_ON, &pwr->power_flags) &&
+		test_bit(KGSL_PWRFLAGS_CLK_ON, &pwr->power_flags) &&
+		(!clk || __clk_is_enabled(clk));
 }
 
 bool gmu_core_dev_cx_is_on(struct kgsl_device *device)
