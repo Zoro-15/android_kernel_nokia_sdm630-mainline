@@ -1006,7 +1006,7 @@ static int dump_d_state_stacks(void)
 
 	proc_dir = opendir("/proc");
 	if (!proc_dir)
-		return;
+		return 0;
 
 	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
 		char task_path[300];
