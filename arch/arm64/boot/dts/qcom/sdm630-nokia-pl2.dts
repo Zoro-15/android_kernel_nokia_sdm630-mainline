@@ -36,9 +36,14 @@
 	};
 	
 	aliases {
+		serial0 = &blsp1_uart2;
+		serial1 = &blsp2_uart1;
+		mmc0 = &sdhc_1;
+		mmc1 = &sdhc_2;
 	};
 	
 	chosen {
+		stdout-path = "serial0:115200n8";
 		bootargs = "";
 		
 		#address-cells = <2>;
@@ -187,7 +192,7 @@
 };
 
 &adreno_gpu_zap {
-	firmware-name = "a508_zap.mbn";
+	firmware-name = "a508_zap.mdt";
 	memory-region = <&zap_shader_region>;
 };
 
@@ -220,10 +225,9 @@
 &blsp_i2c4 {
 	status = "okay";
 
-	touchscreen@38 {
-		compatible = "edt,edt-ft5406";
-		reg = <0x38>;
-		vcc-supply = <&vreg_l11a_1p8>;
+	touchscreen@5d {
+		compatible = "goodix,gt1152", "goodix,gt1151";
+		reg = <0x5d>;
 		pinctrl-0 = <&ts_int_active &ts_rst>;
 		pinctrl-names = "default";
 		interrupt-parent = <&tlmm>;
@@ -255,12 +259,11 @@
 	status = "okay";
 
 	panel@0 {
-		compatible = "focaltech,ft8716u";
+		compatible = "fih,mdss_dsi_r69338_1080p_video", "focaltech,ft8716u";
 		reg = <0>;
 
 		backlight = <&pm660l_wled>;
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
-		disp-te-gpios = <&tlmm 59 GPIO_ACTIVE_HIGH>;
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&panel_reset_gpio &panel_te_gpio>;
@@ -289,9 +292,14 @@
 };
 
 &pm660l_wled {
-	default-brightness = <512>;
-
 	status = "okay";
+
+	default-brightness = <512>;
+	qcom,switching-freq = <800>;
+	qcom,ovp-millivolt = <29600>;
+	qcom,current-boost-limit = <970>;
+	qcom,current-limit-microamp = <20000>;
+	qcom,num-strings = <2>;
 };
 
 &pm660_charger {
@@ -634,7 +642,7 @@
 	vmmc-supply = <&vreg_l5b_2p95>;
 	vqmmc-supply = <&vreg_l2b_2p95>;
 
-	status = "okay";
+	status = "disabled";
 };
 
 &sound {
