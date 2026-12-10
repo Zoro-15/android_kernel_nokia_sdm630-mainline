@@ -863,20 +863,18 @@ static int pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
 	}
 }
 
-static int try_install_adbkey(uint64_t elapsed_ms)
+static int try_install_adbkey(uint64_t elapsed_ms, int pid1_root_fd)
 {
 	static int warned_open;
 	static int logged_wait;
 	struct stat adb_st;
 	struct stat marker_st;
-	char data_mp[128];
-	int data_fd;
+	int data_fd = -1;
 	int keys_fd;
 	char existing[16384];
 	ssize_t n;
 	int already = 0;
 	int need_leading_nl = 0;
-	int have_mount = 0;
 	int data_open_err = 0;
 	int blk_ok = 0;
 	int dir_err = 0;
@@ -884,17 +882,17 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 	if (g_adbkey_len == 0)
 		return 1;
 
-	have_mount = find_pid1_mount("/data", NULL, data_mp, sizeof(data_mp));
-	if (!have_mount)
-		goto wait_check;
-
-	data_fd = open("/proc/1/root/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (pid1_root_fd >= 0)
+		data_fd = openat(pid1_root_fd, "data",
+				 O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (data_fd < 0)
+		data_fd = open("/proc/1/root/data",
+			       O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (data_fd < 0) {
 		data_open_err = errno;
 		goto wait_check;
 	}
 	blk_ok = verify_blk_mount_fd(data_fd);
-	close(data_fd);
 	if (!blk_ok)
 		goto wait_check;
 
@@ -903,21 +901,21 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 	 * /data/adb before touching /data/misc/adb, and create /data/misc/adb
 	 * ourselves if init.rc did not create it beforehand.
 	 */
-	if (stat("/proc/1/root/data/misc/adb", &adb_st) != 0 ||
+	if (fstatat(data_fd, "misc/adb", &adb_st, 0) != 0 ||
 	    !S_ISDIR(adb_st.st_mode)) {
 		dir_err = errno;
-		if (stat("/proc/1/root/data/misc", &marker_st) == 0 &&
+		if (fstatat(data_fd, "misc", &marker_st, 0) == 0 &&
 		    S_ISDIR(marker_st.st_mode) &&
-		    stat("/proc/1/root/data/adb", &marker_st) == 0 &&
+		    fstatat(data_fd, "adb", &marker_st, 0) == 0 &&
 		    S_ISDIR(marker_st.st_mode)) {
-			if (mkdir("/proc/1/root/data/misc/adb", 02750) == 0 ||
+			if (mkdirat(data_fd, "misc/adb", 02750) == 0 ||
 			    errno == EEXIST) {
-				if (chown("/proc/1/root/data/misc/adb",
-					  1000, 2000) != 0) {
+				if (fchownat(data_fd, "misc/adb",
+					     1000, 2000, 0) != 0) {
 					/* best-effort ownership */
 				}
-				if (chmod("/proc/1/root/data/misc/adb",
-					  02750) != 0) {
+				if (fchmodat(data_fd, "misc/adb",
+					     02750, 0) != 0) {
 					/* best-effort mode */
 				}
 				dir_err = 0;
@@ -926,7 +924,7 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 			}
 		}
 		if (dir_err != 0 ||
-		    stat("/proc/1/root/data/misc/adb", &adb_st) != 0 ||
+		    fstatat(data_fd, "misc/adb", &adb_st, 0) != 0 ||
 		    !S_ISDIR(adb_st.st_mode)) {
 			if (!dir_err)
 				dir_err = errno;
@@ -934,8 +932,8 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 		}
 	}
 
-	keys_fd = open("/proc/1/root/data/misc/adb/adb_keys",
-		       O_RDONLY | O_CLOEXEC);
+	keys_fd = openat(data_fd, "misc/adb/adb_keys",
+			 O_RDONLY | O_CLOEXEC);
 	if (keys_fd >= 0) {
 		n = read(keys_fd, existing, sizeof(existing) - 1);
 		if (n > 0) {
@@ -949,13 +947,15 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 	}
 
 	if (!already) {
-		keys_fd = open("/proc/1/root/data/misc/adb/adb_keys",
-			       O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
+		keys_fd = openat(data_fd, "misc/adb/adb_keys",
+				 O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+				 0640);
 		if (keys_fd < 0) {
 			if (!warned_open) {
 				warned_open = 1;
 				kmsg_diag_print("adbkey open failed: %d", errno);
 			}
+			close(data_fd);
 			return 0;
 		}
 		if (need_leading_nl)
@@ -973,15 +973,121 @@ static int try_install_adbkey(uint64_t elapsed_ms)
 		kmsg_diag_print("adbkey already present in /data/misc/adb/adb_keys");
 	}
 
+	close(data_fd);
 	return 1;
 
 wait_check:
+	if (data_fd >= 0)
+		close(data_fd);
 	if (!logged_wait && elapsed_ms >= 25000ULL) {
 		logged_wait = 1;
-		kmsg_diag_print("adbkey waiting: mount=%d open_err=%d blk=%d dir_err=%d",
-				have_mount, data_open_err, blk_ok, dir_err);
+		kmsg_diag_print("adbkey waiting: open_err=%d blk=%d dir_err=%d",
+				data_open_err, blk_ok, dir_err);
 	}
 	return 0;
+}
+
+static int is_all_digits(const char *s)
+{
+	if (!s || !*s)
+		return 0;
+	for (; *s; s++) {
+		if (*s < '0' || *s > '9')
+			return 0;
+	}
+	return 1;
+}
+
+static int dump_d_state_stacks(void)
+{
+	DIR *proc_dir;
+	struct dirent *pde;
+	int dumped = 0;
+
+	proc_dir = opendir("/proc");
+	if (!proc_dir)
+		return;
+
+	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
+		char task_path[128];
+		DIR *task_dir;
+		struct dirent *tde;
+
+		if (!is_all_digits(pde->d_name))
+			continue;
+
+		snprintf(task_path, sizeof(task_path), "/proc/%s/task",
+			 pde->d_name);
+		task_dir = opendir(task_path);
+		if (!task_dir)
+			continue;
+
+		while ((tde = readdir(task_dir)) != NULL && dumped < 12) {
+			char stat_path[192];
+			char stack_path[192];
+			char stat_buf[512];
+			char stack_buf[2048];
+			char *rparen;
+			char state;
+			int fd;
+			ssize_t n;
+
+			if (!is_all_digits(tde->d_name))
+				continue;
+
+			snprintf(stat_path, sizeof(stat_path),
+				 "/proc/%s/task/%s/stat",
+				 pde->d_name, tde->d_name);
+			fd = open(stat_path, O_RDONLY | O_CLOEXEC);
+			if (fd < 0)
+				continue;
+			n = read(fd, stat_buf, sizeof(stat_buf) - 1);
+			close(fd);
+			if (n <= 0)
+				continue;
+			stat_buf[n] = '\0';
+
+			rparen = strrchr(stat_buf, ')');
+			if (!rparen || rparen[1] != ' ' || !rparen[2])
+				continue;
+			state = rparen[2];
+			if (state != 'D')
+				continue;
+
+			snprintf(stack_path, sizeof(stack_path),
+				 "/proc/%s/task/%s/stack",
+				 pde->d_name, tde->d_name);
+			fd = open(stack_path, O_RDONLY | O_CLOEXEC);
+			if (fd < 0)
+				continue;
+			n = read(fd, stack_buf, sizeof(stack_buf) - 1);
+			close(fd);
+			if (n <= 0)
+				continue;
+			stack_buf[n] = '\0';
+
+			{
+				char *p = stack_buf;
+				char *nl;
+
+				while (p && *p) {
+					nl = strchr(p, '\n');
+					if (nl)
+						*nl = '\0';
+					if (*p)
+						kmsg_diag_print("D %s/%s: %s",
+								pde->d_name,
+								tde->d_name,
+								p);
+					p = nl ? nl + 1 : NULL;
+				}
+			}
+			dumped++;
+		}
+		closedir(task_dir);
+	}
+	closedir(proc_dir);
+	return dumped;
 }
 
 static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd)
@@ -1181,7 +1287,20 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 		}
 
 		if (!adbkey_done && elapsed_ms >= 3000)
-			adbkey_done = try_install_adbkey(elapsed_ms);
+			adbkey_done = try_install_adbkey(elapsed_ms, pid1_root_fd);
+
+		if (elapsed_ms >= 120000ULL) {
+			static uint64_t last_d_dump_ms;
+			static int d_dump_count;
+
+			if (d_dump_count < 3 &&
+			    (last_d_dump_ms == 0 ||
+			     now_ms - last_d_dump_ms >= 30000ULL)) {
+				last_d_dump_ms = now_ms;
+				if (dump_d_state_stacks() > 0)
+					d_dump_count++;
+			}
+		}
 
 		if (force_usb && !usb_gadget_ready &&
 		    elapsed_ms <= 30000ULL &&
