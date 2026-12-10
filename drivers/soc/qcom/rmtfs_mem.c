@@ -15,6 +15,9 @@
 #include <linux/uaccess.h>
 #include <linux/io.h>
 #include <linux/firmware/qcom/qcom_scm.h>
+#ifdef CONFIG_UIO
+#include <linux/uio_driver.h>
+#endif
 
 #define QCOM_RMTFS_MEM_DEV_MAX	(MINORMASK + 1)
 #define NUM_MAX_VMIDS		2
@@ -32,6 +35,9 @@ struct qcom_rmtfs_mem {
 	unsigned int client_id;
 
 	u64 perms;
+#ifdef CONFIG_UIO
+	struct uio_info uio;
+#endif
 };
 
 static ssize_t qcom_rmtfs_mem_show(struct device *dev,
@@ -168,6 +174,23 @@ static void qcom_rmtfs_mem_release_device(struct device *dev)
 	kfree(rmtfs_mem);
 }
 
+#ifdef CONFIG_UIO
+static int qcom_rmtfs_uio_mmap(struct uio_info *info, struct vm_area_struct *vma)
+{
+	unsigned long requested_pages = vma_pages(vma);
+	unsigned long actual_pages = (info->mem[0].size + PAGE_SIZE - 1) >> PAGE_SHIFT;
+
+	if (requested_pages > actual_pages)
+		return -EINVAL;
+
+	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+	return remap_pfn_range(vma, vma->vm_start,
+			       info->mem[0].addr >> PAGE_SHIFT,
+			       vma->vm_end - vma->vm_start,
+			       vma->vm_page_prot);
+}
+#endif
+
 static int qcom_rmtfs_mem_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
@@ -235,6 +258,22 @@ static int qcom_rmtfs_mem_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "failed to add cdev: %d\n", ret);
 		goto put_device;
 	}
+
+#ifdef CONFIG_UIO
+	rmtfs_mem->uio.name = "rmtfs";
+	rmtfs_mem->uio.version = "1.0";
+	rmtfs_mem->uio.irq = UIO_IRQ_NONE;
+	rmtfs_mem->uio.mem[0].addr = rmtfs_mem->addr;
+	rmtfs_mem->uio.mem[0].size = rmtfs_mem->size;
+	rmtfs_mem->uio.mem[0].memtype = UIO_MEM_PHYS;
+	rmtfs_mem->uio.mmap = qcom_rmtfs_uio_mmap;
+
+	ret = devm_uio_register_device(&pdev->dev, &rmtfs_mem->uio);
+	if (ret == -EPROBE_DEFER)
+		goto remove_cdev;
+	if (ret)
+		dev_warn(&pdev->dev, "failed to register rmtfs UIO device: %d\n", ret);
+#endif
 
 	num_vmids = of_property_count_u32_elems(node, "qcom,vmid");
 	if (num_vmids == -EINVAL) {
