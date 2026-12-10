@@ -449,6 +449,21 @@ static void rotate_metadata_logcat_file(int dir_fd)
 		       dir_fd, "pl2_logcat.prev.log");
 	(void)renameat(dir_fd, "pl2_logcat.log.1",
 		       dir_fd, "pl2_logcat.prev.log.1");
+	(void)renameat(dir_fd, "pl2_logcat.log.2",
+		       dir_fd, "pl2_logcat.prev.log.2");
+	(void)renameat(dir_fd, "pl2_logcat_err.log",
+		       dir_fd, "pl2_logcat_err.prev.log");
+	(void)renameat(dir_fd, "pl2_logcat_err.log.1",
+		       dir_fd, "pl2_logcat_err.prev.log.1");
+}
+
+static void fsync_metadata_file(int dir_fd, const char *name)
+{
+	int fd = openat(dir_fd, name, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		(void)fsync(fd);
+		close(fd);
+	}
 }
 
 static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
@@ -501,23 +516,15 @@ static void run_metadata_fallback(int kmsg_fd, size_t *bytes_written,
 		(void)umount2("/mnt/logdump", MNT_DETACH);
 }
 
-static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once,
-			  int cached_root_fd, int cached_mnt_ns_fd)
+static pid_t spawn_logcat_args(uint64_t elapsed_ms, int *warned_once,
+			       int cached_root_fd, int cached_mnt_ns_fd,
+			       char *const argv[])
 {
 	pid_t pid;
 	int ns_fd;
 	int root_fd;
 	int close_root = 1;
 	struct stat st;
-	char *const argv[] = {
-		"/system/bin/logcat",
-		"-b", "all",
-		"-v", "threadtime",
-		"-f", "/metadata/pl2_logcat.log",
-		"-r", "1024",
-		"-n", "1",
-		NULL
-	};
 	char *const envp[] = {
 		"PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin",
 		"ANDROID_ROOT=/system",
@@ -612,6 +619,41 @@ static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once,
 	execve("/system/bin/logcat", argv, envp);
 	kmsg_diag_print("logcat execve failed: %d", errno);
 	_exit(127);
+}
+
+static pid_t spawn_logcat(uint64_t elapsed_ms, int *warned_once,
+			  int cached_root_fd, int cached_mnt_ns_fd)
+{
+	char *const argv[] = {
+		"/system/bin/logcat",
+		"-b", "main,system,crash",
+		"-v", "threadtime",
+		"-f", "/metadata/pl2_logcat.log",
+		"-r", "4096",
+		"-n", "2",
+		NULL
+	};
+
+	return spawn_logcat_args(elapsed_ms, warned_once, cached_root_fd,
+				 cached_mnt_ns_fd, argv);
+}
+
+static pid_t spawn_logcat_err(uint64_t elapsed_ms, int *warned_once,
+			      int cached_root_fd, int cached_mnt_ns_fd)
+{
+	char *const argv[] = {
+		"/system/bin/logcat",
+		"-b", "main,system,crash",
+		"-v", "threadtime",
+		"-f", "/metadata/pl2_logcat_err.log",
+		"-r", "2048",
+		"-n", "1",
+		"*:E",
+		NULL
+	};
+
+	return spawn_logcat_args(elapsed_ms, warned_once, cached_root_fd,
+				 cached_mnt_ns_fd, argv);
 }
 
 static int udc_is_configured(void)
@@ -892,6 +934,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 	int force_usb = 0;
 	uint64_t start_ms;
 	uint64_t last_sync_ms;
+	uint64_t last_logcat_sync_ms = 0;
 	uint64_t last_logcat_try_ms = 0;
 	uint64_t last_fallback_ms = 0;
 	uint64_t last_usb_try_ms = 0;
@@ -907,6 +950,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 	int logcat_exits_logged = 0;
 	int dirty_since_sync = 0;
 	pid_t logcat_pid = -1;
+	pid_t logcat_err_pid = -1;
 	int usb_gadget_ready = 0;
 	int tty_fd = -1;
 	unsigned int tty_port = 0;
@@ -1029,15 +1073,43 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 				logcat_pid = -1;
 			}
 		}
-		if (meta_dir_fd >= 0 && logcat_pid < 0 &&
+		if (logcat_err_pid > 0) {
+			pid_t r = waitpid(logcat_err_pid, &wstatus, WNOHANG);
+
+			if (r == logcat_err_pid)
+				logcat_err_pid = -1;
+		}
+		if (meta_dir_fd >= 0 &&
+		    (logcat_pid < 0 || logcat_err_pid < 0) &&
 		    (now_ms - last_logcat_try_ms >= 2000)) {
 			last_logcat_try_ms = now_ms;
-			logcat_pid = spawn_logcat(elapsed_ms, &logcat_warned,
-						  pid1_root_fd, pid1_mnt_ns_fd);
-			if (logcat_pid > 0) {
-				kmsg_diag_print("started logcat pid=%d",
-						(int)logcat_pid);
+			if (logcat_pid < 0) {
+				logcat_pid = spawn_logcat(elapsed_ms,
+							  &logcat_warned,
+							  pid1_root_fd,
+							  pid1_mnt_ns_fd);
+				if (logcat_pid > 0) {
+					kmsg_diag_print("started logcat pid=%d",
+							(int)logcat_pid);
+				}
 			}
+			if (logcat_err_pid < 0) {
+				logcat_err_pid = spawn_logcat_err(
+					elapsed_ms, &logcat_warned,
+					pid1_root_fd, pid1_mnt_ns_fd);
+				if (logcat_err_pid > 0) {
+					kmsg_diag_print("started logcat_err pid=%d",
+							(int)logcat_err_pid);
+				}
+			}
+		}
+		if (meta_dir_fd >= 0 &&
+		    (logcat_pid > 0 || logcat_err_pid > 0) &&
+		    (now_ms - last_logcat_sync_ms >= 500)) {
+			last_logcat_sync_ms = now_ms;
+			fsync_metadata_file(meta_dir_fd, "pl2_logcat.log");
+			fsync_metadata_file(meta_dir_fd, "pl2_logcat_err.log");
+			(void)fsync(meta_dir_fd);
 		}
 
 		if (!adbkey_done && elapsed_ms >= 3000)
