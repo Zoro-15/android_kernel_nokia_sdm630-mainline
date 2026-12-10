@@ -1424,6 +1424,7 @@ struct goodix_fb_state {
 	struct goodix_ts_data *ts;
 	struct notifier_block fb_notif;
 	bool suspended;
+	bool initial_unblank_synced;
 };
 
 static int goodix_fb_notifier_cb(struct notifier_block *nb,
@@ -1439,9 +1440,22 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 
 	blank = evdata->data;
 	if (*blank == FB_BLANK_UNBLANK) {
+		/*
+		 * Shared-reset incell panels (e.g. PL2 R69338/GT1152) can reset
+		 * the touch controller when MDSS probes/powers up after Goodix
+		 * probe. Re-sync on the first UNBLANK even if never blanked.
+		 */
 		if (fb->suspended) {
-			if (goodix_resume(&fb->ts->client->dev) == 0)
+			if (goodix_resume(&fb->ts->client->dev) == 0) {
 				fb->suspended = false;
+				fb->initial_unblank_synced = true;
+			}
+		} else if (!fb->initial_unblank_synced) {
+			goodix_free_irq(fb->ts);
+			if (goodix_resume(&fb->ts->client->dev) == 0)
+				fb->initial_unblank_synced = true;
+			else
+				goodix_request_irq(fb->ts);
 		}
 	} else {
 		if (!fb->suspended) {
@@ -1452,6 +1466,7 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 			 */
 			goodix_free_irq(fb->ts);
 			fb->suspended = true;
+			fb->initial_unblank_synced = true;
 		}
 	}
 
