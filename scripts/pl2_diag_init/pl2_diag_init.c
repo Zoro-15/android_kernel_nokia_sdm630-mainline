@@ -13,8 +13,6 @@
  *      /dev/socket/logd appears.
  *   2. Optional ADB key injection: if /pl2_adbkey.pub was packed into ramdisk,
  *      appends it to /data/misc/adb/adb_keys once /data mounts.
- *   3. Hung-task diagnostics: restores hung_task_timeout_secs=30 after init.rc
- *      zeros it and dumps D-state /proc/<pid>/task/<tid>/stack traces.
  */
 
 #define _GNU_SOURCE
@@ -605,131 +603,6 @@ wait_check:
 	return 0;
 }
 
-static int is_all_digits(const char *s)
-{
-	if (!s || !*s)
-		return 0;
-	for (; *s; s++) {
-		if (*s < '0' || *s > '9')
-			return 0;
-	}
-	return 1;
-}
-
-static int dump_d_state_stacks(int pid1_root_fd)
-{
-	int proc_fd;
-	DIR *proc_dir;
-	struct dirent *pde;
-	int dumped = 0;
-
-	proc_fd = (pid1_root_fd >= 0)
-		? openat(pid1_root_fd, "proc",
-			 O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-		: open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (proc_fd < 0) {
-		kmsg_diag_print("D-dump: open proc err=%d", errno);
-		return 0;
-	}
-	proc_dir = fdopendir(proc_fd);
-	if (!proc_dir) {
-		close(proc_fd);
-		return 0;
-	}
-
-	while ((pde = readdir(proc_dir)) != NULL && dumped < 24) {
-		char task_rel[300];
-		int task_fd;
-		DIR *task_dir;
-		struct dirent *tde;
-
-		if (!is_all_digits(pde->d_name))
-			continue;
-
-		snprintf(task_rel, sizeof(task_rel), "%s/task", pde->d_name);
-		task_fd = openat(dirfd(proc_dir), task_rel,
-				 O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-		if (task_fd < 0)
-			continue;
-		task_dir = fdopendir(task_fd);
-		if (!task_dir) {
-			close(task_fd);
-			continue;
-		}
-
-		while ((tde = readdir(task_dir)) != NULL && dumped < 24) {
-			char stat_rel[300];
-			char stack_rel[300];
-			char stat_buf[512];
-			char stack_buf[2048];
-			char *rparen;
-			char state;
-			int fd;
-			ssize_t n;
-
-			if (!is_all_digits(tde->d_name))
-				continue;
-
-			snprintf(stat_rel, sizeof(stat_rel),
-				 "%s/stat", tde->d_name);
-			fd = openat(dirfd(task_dir), stat_rel,
-				    O_RDONLY | O_CLOEXEC);
-			if (fd < 0)
-				continue;
-			n = read(fd, stat_buf, sizeof(stat_buf) - 1);
-			close(fd);
-			if (n <= 0)
-				continue;
-			stat_buf[n] = '\0';
-
-			rparen = strrchr(stat_buf, ')');
-			if (!rparen || rparen[1] != ' ' || !rparen[2])
-				continue;
-			state = rparen[2];
-			if (state != 'D')
-				continue;
-
-			snprintf(stack_rel, sizeof(stack_rel),
-				 "%s/stack", tde->d_name);
-			fd = openat(dirfd(task_dir), stack_rel,
-				    O_RDONLY | O_CLOEXEC);
-			if (fd < 0) {
-				kmsg_diag_print("D %s/%s: stack open err=%d",
-						pde->d_name, tde->d_name,
-						errno);
-				dumped++;
-				continue;
-			}
-			n = read(fd, stack_buf, sizeof(stack_buf) - 1);
-			close(fd);
-			if (n <= 0)
-				continue;
-			stack_buf[n] = '\0';
-
-			{
-				char *p = stack_buf;
-				char *nl;
-
-				while (p && *p) {
-					nl = strchr(p, '\n');
-					if (nl)
-						*nl = '\0';
-					if (*p)
-						kmsg_diag_print("D %s/%s: %s",
-								pde->d_name,
-								tde->d_name,
-								p);
-					p = nl ? nl + 1 : NULL;
-				}
-			}
-			dumped++;
-		}
-		closedir(task_dir);
-	}
-	closedir(proc_dir);
-	return dumped;
-}
-
 static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 {
 	uint64_t start_ms;
@@ -901,48 +774,6 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey(elapsed_ms, pid1_root_fd);
-
-		if (elapsed_ms >= 30000ULL && pid1_root_fd >= 0) {
-			static int hung_task_set;
-
-			if (!hung_task_set) {
-				int hfd = openat(pid1_root_fd,
-						 "proc/sys/kernel/hung_task_timeout_secs",
-						 O_WRONLY | O_CLOEXEC);
-				if (hfd >= 0) {
-					if (write(hfd, "30\n", 3) == 3)
-						kmsg_diag_print("set hung_task_timeout_secs=30");
-					else
-						kmsg_diag_print("write hung_task_timeout_secs err=%d",
-								errno);
-					close(hfd);
-				} else {
-					kmsg_diag_print("open hung_task_timeout_secs err=%d",
-							errno);
-				}
-				hfd = openat(pid1_root_fd,
-					     "proc/sys/kernel/hung_task_warnings",
-					     O_WRONLY | O_CLOEXEC);
-				if (hfd >= 0) {
-					(void)!write(hfd, "65535\n", 6);
-					close(hfd);
-				}
-				hung_task_set = 1;
-			}
-		}
-
-		if (elapsed_ms >= 150000ULL) {
-			static uint64_t last_d_dump_ms;
-			static int d_dump_count;
-
-			if (d_dump_count < 15 &&
-			    (last_d_dump_ms == 0 ||
-			     now_ms - last_d_dump_ms >= 30000ULL)) {
-				last_d_dump_ms = now_ms;
-				if (dump_d_state_stacks(pid1_root_fd) > 0)
-					d_dump_count++;
-			}
-		}
 
 		if (kmsg_out_fd >= 0 && !meta_capped && kmsg_meta_fd >= 0) {
 			struct pollfd pfd = {
