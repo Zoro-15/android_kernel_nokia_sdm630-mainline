@@ -845,6 +845,17 @@ static void _cpu_latency_apply(struct kgsl_pwrctrl *pwr)
 	}
 }
 
+static void _cpu_latency_work(struct work_struct *work)
+{
+	struct kgsl_pwrctrl *pwr = container_of(work, struct kgsl_pwrctrl,
+						cpu_qos_work);
+
+	mutex_lock(&pwr->cpu_qos_lock);
+	pwr->cpu_qos_value = atomic_read(&pwr->cpu_qos_target);
+	_cpu_latency_apply(pwr);
+	mutex_unlock(&pwr->cpu_qos_lock);
+}
+
 static void _cpu_latency_affinity_notify(struct irq_affinity_notify *notify,
 					 const cpumask_t *mask)
 {
@@ -884,6 +895,8 @@ int kgsl_pwrctrl_cpu_latency_init(struct kgsl_device *device)
 
 	mutex_init(&pwr->cpu_qos_lock);
 	pwr->cpu_qos_value = PM_QOS_DEFAULT_VALUE;
+	atomic_set(&pwr->cpu_qos_target, PM_QOS_DEFAULT_VALUE);
+	INIT_WORK(&pwr->cpu_qos_work, _cpu_latency_work);
 
 	affinity = irq_get_affinity_mask(pwr->interrupt_num);
 	cpumask_copy(&pwr->cpu_qos_mask, affinity ? affinity : cpu_possible_mask);
@@ -926,6 +939,7 @@ void kgsl_pwrctrl_cpu_latency_exit(struct kgsl_device *device)
 		return;
 
 	irq_set_affinity_notifier(pwr->interrupt_num, NULL);
+	cancel_work_sync(&pwr->cpu_qos_work);
 
 	for_each_possible_cpu(cpu)
 		if (dev_pm_qos_request_active(&pwr->cpu_qos[cpu]))
@@ -940,6 +954,11 @@ void kgsl_pwrctrl_cpu_latency_exit(struct kgsl_device *device)
  * @device: Pointer to the kgsl_device struct
  * @value: the allowed CPU latency in microseconds, or PM_QOS_DEFAULT_VALUE
  * to drop the vote
+ *
+ * Callers hold device->mutex, while dev_pm_qos_update_request() acquires
+ * dev_pm_qos_mtx. Devfreq sysfs stores (e.g. min_freq) acquire
+ * dev_pm_qos_mtx -> df->lock -> device->mutex via qos notifiers, so defer
+ * dev_pm_qos updates to system_wq to avoid AB-BA lock inversion.
  */
 void kgsl_pwrctrl_cpu_latency_set(struct kgsl_device *device, s32 value)
 {
@@ -948,10 +967,8 @@ void kgsl_pwrctrl_cpu_latency_set(struct kgsl_device *device, s32 value)
 	if (!pwr->cpu_qos)
 		return;
 
-	mutex_lock(&pwr->cpu_qos_lock);
-	pwr->cpu_qos_value = value;
-	_cpu_latency_apply(pwr);
-	mutex_unlock(&pwr->cpu_qos_lock);
+	atomic_set(&pwr->cpu_qos_target, value);
+	schedule_work(&pwr->cpu_qos_work);
 }
 
 /**
