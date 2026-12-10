@@ -39,6 +39,7 @@
 #define GOODIX_CONFIG_MIN_LENGTH	186
 #define GOODIX_CONFIG_911_LENGTH	186
 #define GOODIX_CONFIG_967_LENGTH	228
+#define GOODIX_CONFIG_GT1152_LENGTH	239
 #define GOODIX_CONFIG_GT9X_LENGTH	240
 
 #define GOODIX_BUFFER_STATUS_READY	BIT(7)
@@ -75,6 +76,13 @@ static const struct goodix_chip_data gt1x_chip_data = {
 	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
 };
 
+static const struct goodix_chip_data gt1152_chip_data = {
+	.config_addr		= GOODIX_GT1X_REG_CONFIG_DATA,
+	.config_len		= GOODIX_CONFIG_GT1152_LENGTH,
+	.check_config		= goodix_check_cfg_16,
+	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
+};
+
 static const struct goodix_chip_data gt911_chip_data = {
 	.config_addr		= GOODIX_GT9X_REG_CONFIG_DATA,
 	.config_len		= GOODIX_CONFIG_911_LENGTH,
@@ -98,7 +106,7 @@ static const struct goodix_chip_data gt9x_chip_data = {
 
 static const struct goodix_chip_id goodix_chip_ids[] = {
 	{ .id = "1151", .data = &gt1x_chip_data },
-	{ .id = "1152", .data = &gt1x_chip_data },
+	{ .id = "1152", .data = &gt1152_chip_data },
 	{ .id = "1158", .data = &gt1x_chip_data },
 	{ .id = "5663", .data = &gt1x_chip_data },
 	{ .id = "5688", .data = &gt1x_chip_data },
