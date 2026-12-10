@@ -21,6 +21,7 @@
 #include <linux/platform_data/x86/soc.h>
 #include <linux/slab.h>
 #include <linux/acpi.h>
+#include <linux/fb.h>
 #include <linux/of.h>
 #include <linux/unaligned.h>
 #include "goodix.h"
@@ -1307,6 +1308,80 @@ static void goodix_disable_regulators(void *arg)
 	regulator_disable(ts->avdd28);
 }
 
+static int goodix_resume(struct device *dev);
+
+#ifdef CONFIG_FB
+struct goodix_fb_state {
+	struct goodix_ts_data *ts;
+	struct notifier_block fb_notif;
+	bool suspended;
+};
+
+static int goodix_fb_notifier_cb(struct notifier_block *nb,
+				   unsigned long event, void *data)
+{
+	struct goodix_fb_state *fb =
+		container_of(nb, struct goodix_fb_state, fb_notif);
+	struct fb_event *evdata = data;
+	int *blank;
+
+	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
+		return NOTIFY_DONE;
+
+	blank = evdata->data;
+	if (*blank == FB_BLANK_UNBLANK) {
+		if (fb->suspended) {
+			if (goodix_resume(&fb->ts->client->dev) == 0)
+				fb->suspended = false;
+		}
+	} else {
+		if (!fb->suspended) {
+			/*
+			 * Shared-IOVDD panels (e.g. PL2 R69338/GT1152) drop
+			 * panel/touch IOVDD before FB_EVENT_BLANK fires, so
+			 * free the IRQ cleanly without requiring I2C writes.
+			 */
+			goodix_free_irq(fb->ts);
+			fb->suspended = true;
+		}
+	}
+
+	return NOTIFY_OK;
+}
+
+static void goodix_fb_unregister(void *arg)
+{
+	struct goodix_fb_state *fb = arg;
+
+	fb_unregister_client(&fb->fb_notif);
+}
+
+static int goodix_register_fb_notifier(struct goodix_ts_data *ts)
+{
+	struct goodix_fb_state *fb;
+	int error;
+
+	fb = devm_kzalloc(&ts->client->dev, sizeof(*fb), GFP_KERNEL);
+	if (!fb)
+		return -ENOMEM;
+
+	fb->ts = ts;
+	fb->fb_notif.notifier_call = goodix_fb_notifier_cb;
+
+	error = fb_register_client(&fb->fb_notif);
+	if (error)
+		return error;
+
+	return devm_add_action_or_reset(&ts->client->dev,
+					goodix_fb_unregister, fb);
+}
+#else
+static inline int goodix_register_fb_notifier(struct goodix_ts_data *ts)
+{
+	return 0;
+}
+#endif
+
 static int goodix_ts_probe(struct i2c_client *client)
 {
 	struct goodix_ts_data *ts;
@@ -1414,6 +1489,10 @@ reset:
 		if (error)
 			return error;
 	}
+
+	error = goodix_register_fb_notifier(ts);
+	if (error)
+		return error;
 
 	return 0;
 }
