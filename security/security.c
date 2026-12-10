@@ -3064,6 +3064,7 @@ int security_mmap_addr(unsigned long addr)
 {
 	return call_int_hook(mmap_addr, addr);
 }
+EXPORT_SYMBOL_GPL(security_mmap_addr);
 
 /**
  * security_file_mprotect() - Check if changing memory protections is allowed
