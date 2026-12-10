@@ -63,6 +63,7 @@
 static int g_kmsg_wr_fd = -1;
 static char g_adbkey[4096];
 static size_t g_adbkey_len;
+static int g_adbkey_preload_err;
 
 static uint64_t monotonic_ms(void)
 {
@@ -862,37 +863,76 @@ static int pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
 	}
 }
 
-static int try_install_adbkey(void)
+static int try_install_adbkey(uint64_t elapsed_ms)
 {
 	static int warned_open;
+	static int logged_wait;
 	struct stat adb_st;
+	struct stat marker_st;
 	char data_mp[128];
 	int data_fd;
 	int keys_fd;
 	char existing[16384];
 	ssize_t n;
 	int already = 0;
-
 	int need_leading_nl = 0;
+	int have_mount = 0;
+	int data_open_err = 0;
+	int blk_ok = 0;
+	int dir_err = 0;
 
 	if (g_adbkey_len == 0)
 		return 1;
-	if (!find_pid1_mount("/data", NULL, data_mp, sizeof(data_mp)))
-		return 0;
+
+	have_mount = find_pid1_mount("/data", NULL, data_mp, sizeof(data_mp));
+	if (!have_mount)
+		goto wait_check;
 
 	data_fd = open("/proc/1/root/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (data_fd < 0)
-		return 0;
-	if (!verify_blk_mount_fd(data_fd)) {
-		close(data_fd);
-		return 0;
+	if (data_fd < 0) {
+		data_open_err = errno;
+		goto wait_check;
 	}
+	blk_ok = verify_blk_mount_fd(data_fd);
 	close(data_fd);
+	if (!blk_ok)
+		goto wait_check;
 
-	/* Wait for init post-fs-data + fscrypt to create /data/misc/adb */
+	/*
+	 * Wait for init post-fs-data + fscrypt to initialize /data/misc and
+	 * /data/adb before touching /data/misc/adb, and create /data/misc/adb
+	 * ourselves if init.rc did not create it beforehand.
+	 */
 	if (stat("/proc/1/root/data/misc/adb", &adb_st) != 0 ||
-	    !S_ISDIR(adb_st.st_mode))
-		return 0;
+	    !S_ISDIR(adb_st.st_mode)) {
+		dir_err = errno;
+		if (stat("/proc/1/root/data/misc", &marker_st) == 0 &&
+		    S_ISDIR(marker_st.st_mode) &&
+		    stat("/proc/1/root/data/adb", &marker_st) == 0 &&
+		    S_ISDIR(marker_st.st_mode)) {
+			if (mkdir("/proc/1/root/data/misc/adb", 02750) == 0 ||
+			    errno == EEXIST) {
+				if (chown("/proc/1/root/data/misc/adb",
+					  1000, 2000) != 0) {
+					/* best-effort ownership */
+				}
+				if (chmod("/proc/1/root/data/misc/adb",
+					  02750) != 0) {
+					/* best-effort mode */
+				}
+				dir_err = 0;
+			} else {
+				dir_err = errno;
+			}
+		}
+		if (dir_err != 0 ||
+		    stat("/proc/1/root/data/misc/adb", &adb_st) != 0 ||
+		    !S_ISDIR(adb_st.st_mode)) {
+			if (!dir_err)
+				dir_err = errno;
+			goto wait_check;
+		}
+	}
 
 	keys_fd = open("/proc/1/root/data/misc/adb/adb_keys",
 		       O_RDONLY | O_CLOEXEC);
@@ -929,9 +969,19 @@ static int try_install_adbkey(void)
 		(void)fsync(keys_fd);
 		close(keys_fd);
 		kmsg_diag_print("installed /pl2_adbkey.pub into /data/misc/adb/adb_keys");
+	} else {
+		kmsg_diag_print("adbkey already present in /data/misc/adb/adb_keys");
 	}
 
 	return 1;
+
+wait_check:
+	if (!logged_wait && elapsed_ms >= 25000ULL) {
+		logged_wait = 1;
+		kmsg_diag_print("adbkey waiting: mount=%d open_err=%d blk=%d dir_err=%d",
+				have_mount, data_open_err, blk_ok, dir_err);
+	}
+	return 0;
 }
 
 static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd)
@@ -964,6 +1014,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 	size_t usb_pending_len = 0;
 	size_t usb_pending_off = 0;
 	int adbkey_done = (g_adbkey_len == 0);
+	int adbkey_logged = 0;
 
 	(void)setsid();
 	(void)signal(SIGPIPE, SIG_IGN);
@@ -1118,8 +1169,19 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 			(void)fsync(meta_dir_fd);
 		}
 
+		if (!adbkey_logged && kmsg_out_fd >= 0) {
+			adbkey_logged = 1;
+			if (g_adbkey_len > 0)
+				kmsg_diag_print("preloaded /pl2_adbkey.pub (%zu bytes)",
+						g_adbkey_len);
+			else if (g_adbkey_preload_err != 0 &&
+				 g_adbkey_preload_err != ENOENT)
+				kmsg_diag_print("preload /pl2_adbkey.pub failed: %d",
+						g_adbkey_preload_err);
+		}
+
 		if (!adbkey_done && elapsed_ms >= 3000)
-			adbkey_done = try_install_adbkey();
+			adbkey_done = try_install_adbkey(elapsed_ms);
 
 		if (force_usb && !usb_gadget_ready &&
 		    elapsed_ms <= 30000ULL &&
@@ -1185,9 +1247,13 @@ static void preload_adbkey(void)
 	int fd = open("/pl2_adbkey.pub", O_RDONLY | O_CLOEXEC);
 	ssize_t n;
 
-	if (fd < 0)
+	if (fd < 0) {
+		g_adbkey_preload_err = errno;
 		return;
+	}
 	n = read(fd, g_adbkey, sizeof(g_adbkey) - 1);
+	if (n < 0)
+		g_adbkey_preload_err = errno;
 	close(fd);
 	if (n > 0) {
 		while (n > 0 && (g_adbkey[n - 1] == '\n' ||
@@ -1197,6 +1263,8 @@ static void preload_adbkey(void)
 			n--;
 		g_adbkey[n] = '\0';
 		g_adbkey_len = (size_t)n;
+	} else if (n == 0) {
+		g_adbkey_preload_err = ENODATA;
 	}
 }
 
