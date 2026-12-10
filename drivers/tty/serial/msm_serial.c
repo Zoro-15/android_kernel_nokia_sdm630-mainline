@@ -183,6 +183,7 @@ struct msm_port {
 	int			is_uartdm;
 	unsigned int		old_snap_state;
 	bool			break_detected;
+	bool			is_hs_uart;
 	struct msm_dma		tx_dma;
 	struct msm_dma		rx_dma;
 };
@@ -1544,6 +1545,19 @@ static void msm_poll_put_char(struct uart_port *port, unsigned char c)
 }
 #endif
 
+static int msm_ioctl(struct uart_port *port, unsigned int cmd,
+		     unsigned long arg)
+{
+	switch (cmd) {
+	case 0x544D: /* TIOCPMGET */
+	case 0x544E: /* TIOCPMPUT */
+	case 0x544F: /* TIOCPMACT */
+		return 0;
+	default:
+		return -ENOIOCTLCMD;
+	}
+}
+
 static const struct uart_ops msm_uart_pops = {
 	.tx_empty = msm_tx_empty,
 	.set_mctrl = msm_set_mctrl,
@@ -1561,6 +1575,7 @@ static const struct uart_ops msm_uart_pops = {
 	.request_port = msm_request_port,
 	.config_port = msm_config_port,
 	.verify_port = msm_verify_port,
+	.ioctl = msm_ioctl,
 	.pm = msm_power,
 #ifdef CONFIG_CONSOLE_POLL
 	.poll_get_char	= msm_poll_get_char,
@@ -1785,6 +1800,13 @@ static struct uart_driver msm_uart_driver = {
 	.cons = MSM_CONSOLE,
 };
 
+static struct uart_driver msm_hs_uart_driver = {
+	.owner = THIS_MODULE,
+	.driver_name = "msm_serial_hs",
+	.dev_name = "ttyHS",
+	.nr = 2,
+};
+
 static atomic_t msm_uart_next_id = ATOMIC_INIT(0);
 
 static const struct of_device_id msm_uartdm_table[] = {
@@ -1859,7 +1881,14 @@ static int msm_serial_probe(struct platform_device *pdev)
 	port->irq = irq;
 	port->has_sysrq = IS_ENABLED(CONFIG_SERIAL_MSM_CONSOLE);
 
+	msm_port->is_hs_uart = of_property_read_bool(pdev->dev.of_node,
+						     "qcom,bt-hs-uart");
 	platform_set_drvdata(pdev, port);
+
+	if (msm_port->is_hs_uart) {
+		port->line = 0;
+		return uart_add_one_port(&msm_hs_uart_driver, port);
+	}
 
 	return uart_add_one_port(&msm_uart_driver, port);
 }
@@ -1867,8 +1896,10 @@ static int msm_serial_probe(struct platform_device *pdev)
 static void msm_serial_remove(struct platform_device *pdev)
 {
 	struct uart_port *port = platform_get_drvdata(pdev);
+	struct msm_port *msm_port = to_msm_port(port);
 
-	uart_remove_one_port(&msm_uart_driver, port);
+	uart_remove_one_port(msm_port->is_hs_uart ? &msm_hs_uart_driver
+						  : &msm_uart_driver, port);
 }
 
 static const struct of_device_id msm_match_table[] = {
@@ -1882,7 +1913,8 @@ static int __maybe_unused msm_serial_suspend(struct device *dev)
 {
 	struct msm_port *port = dev_get_drvdata(dev);
 
-	uart_suspend_port(&msm_uart_driver, &port->uart);
+	uart_suspend_port(port->is_hs_uart ? &msm_hs_uart_driver
+					   : &msm_uart_driver, &port->uart);
 
 	return 0;
 }
@@ -1891,7 +1923,8 @@ static int __maybe_unused msm_serial_resume(struct device *dev)
 {
 	struct msm_port *port = dev_get_drvdata(dev);
 
-	uart_resume_port(&msm_uart_driver, &port->uart);
+	uart_resume_port(port->is_hs_uart ? &msm_hs_uart_driver
+					  : &msm_uart_driver, &port->uart);
 
 	return 0;
 }
@@ -1918,9 +1951,17 @@ static int __init msm_serial_init(void)
 	if (unlikely(ret))
 		return ret;
 
-	ret = platform_driver_register(&msm_platform_driver);
-	if (unlikely(ret))
+	ret = uart_register_driver(&msm_hs_uart_driver);
+	if (unlikely(ret)) {
 		uart_unregister_driver(&msm_uart_driver);
+		return ret;
+	}
+
+	ret = platform_driver_register(&msm_platform_driver);
+	if (unlikely(ret)) {
+		uart_unregister_driver(&msm_hs_uart_driver);
+		uart_unregister_driver(&msm_uart_driver);
+	}
 
 	pr_info("msm_serial: driver initialized\n");
 
@@ -1930,6 +1971,7 @@ static int __init msm_serial_init(void)
 static void __exit msm_serial_exit(void)
 {
 	platform_driver_unregister(&msm_platform_driver);
+	uart_unregister_driver(&msm_hs_uart_driver);
 	uart_unregister_driver(&msm_uart_driver);
 }
 
