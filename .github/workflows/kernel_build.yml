@@ -162,7 +162,7 @@ jobs:
           echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build.log ]; then
-            grep -iE "warning|error|undefined reference|multiple definition|missing|Unexpected|fatal error:|recipe for target.*failed" build.log | head -n 200 > build_logs/errors_summary.txt || true
+            grep -iE "error:|fatal error:|undefined reference|multiple definition|recipe for target.*failed|make.*Error [0-9]+" build.log | head -n 200 > build_logs/errors_summary.txt || true
             cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
             gzip -c build.log > build_logs/build.log.gz
           else
