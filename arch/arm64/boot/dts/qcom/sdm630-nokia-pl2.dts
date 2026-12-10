@@ -17,19 +17,19 @@
 
 / {
 	chassis-type = "handset";
-	
+
 	model = "HMD Global Nokia 6.1";
 
 	// Some versions of the bootloader on this phone do weird things when
 	// this is not identical to downstream. However, the bootloader that
 	// Android 10 uses seems to accept these without any problems.
 	compatible = "nokia,6.1", "qcom,sdm630";
-	
-	
+
+
 	qcom,msm-id = <0x13e 0x00>;
 	qcom,board-id = <0x08 0x00>;
 	qcom,pmic-id = <0x1001b 0x101011a 0x00 0x00 0x1001b 0x201011a 0x00 0x00>;
-	
+
 	battery: battery {
 		compatible = "simple-battery";
 
@@ -37,14 +37,14 @@
 		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4400000>;
 	};
-	
+
 	aliases {
 		serial0 = &blsp1_uart2;
 		serial1 = &blsp2_uart1;
 		mmc0 = &sdhc_1;
 		mmc1 = &sdhc_2;
 	};
-	
+
 	chosen {
 		stdout-path = "serial0:115200n8";
 		bootargs = "";
@@ -72,7 +72,7 @@
 		regulator-boot-on;
 		regulator-always-on;
 	};
-	
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -80,17 +80,17 @@
 		regulator-always-on;
 		regulator-boot-on;
 	};
-	
+
 	reserved-memory {
 		ranges;
 		#address-cells = <0x02>;
 		#size-cells = <0x02>;
-
+		/* fix overlap at 0x85800000
 		removed_region0@85800000 {
 			reg = <0x00 0x85800000 0x00 0x3700000>;
 			no-map;
 		};
-
+		*/
 		adsp_region {
 			size = <0x00 0x800000>;
 			reusable;
@@ -223,7 +223,7 @@
 		qcom,retention;
 		qcom,global_pt;
 	};
-	
+
 	/*
 	 * Until we hook up type-c detection, we
 	 * have to stick with this. But it works.
@@ -232,7 +232,7 @@
 		compatible = "linux,extcon-usb-gpio";
 		id-gpios = <&tlmm 58 GPIO_ACTIVE_HIGH>;
 	};
-	
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -1227,7 +1227,7 @@
 	mmc-hs200-1_8v;
 	mmc-hs400-1_8v;
 	vmmc-supply = <&vreg_l4b_2p95>;
-	vqmmc-supply = <&vreg_l8a_1p8>;  
+	vqmmc-supply = <&vreg_l8a_1p8>;
 
 	status = "okay";
 };
