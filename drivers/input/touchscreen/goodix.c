@@ -21,6 +21,7 @@
 #include <linux/platform_data/x86/soc.h>
 #include <linux/slab.h>
 #include <linux/acpi.h>
+#include <linux/fb.h>
 #include <linux/of.h>
 #include <linux/unaligned.h>
 #include "goodix.h"
@@ -38,6 +39,7 @@
 #define GOODIX_CONFIG_MIN_LENGTH	186
 #define GOODIX_CONFIG_911_LENGTH	186
 #define GOODIX_CONFIG_967_LENGTH	228
+#define GOODIX_CONFIG_GT1152_LENGTH	239
 #define GOODIX_CONFIG_GT9X_LENGTH	240
 
 #define GOODIX_BUFFER_STATUS_READY	BIT(7)
@@ -74,6 +76,13 @@ static const struct goodix_chip_data gt1x_chip_data = {
 	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
 };
 
+static const struct goodix_chip_data gt1152_chip_data = {
+	.config_addr		= GOODIX_GT1X_REG_CONFIG_DATA,
+	.config_len		= GOODIX_CONFIG_GT1152_LENGTH,
+	.check_config		= goodix_check_cfg_16,
+	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
+};
+
 static const struct goodix_chip_data gt911_chip_data = {
 	.config_addr		= GOODIX_GT9X_REG_CONFIG_DATA,
 	.config_len		= GOODIX_CONFIG_911_LENGTH,
@@ -97,6 +106,7 @@ static const struct goodix_chip_data gt9x_chip_data = {
 
 static const struct goodix_chip_id goodix_chip_ids[] = {
 	{ .id = "1151", .data = &gt1x_chip_data },
+	{ .id = "1152", .data = &gt1152_chip_data },
 	{ .id = "1158", .data = &gt1x_chip_data },
 	{ .id = "5663", .data = &gt1x_chip_data },
 	{ .id = "5688", .data = &gt1x_chip_data },
@@ -803,6 +813,104 @@ error:
 	return error;
 }
 
+static int goodix_i2c_write_readback(struct i2c_client *client, u16 reg,
+				     const u8 *buf, int len)
+{
+	u8 rb[4];
+	int error;
+
+	if (len > sizeof(rb))
+		return -EINVAL;
+
+	error = goodix_i2c_write(client, reg, buf, len);
+	if (error)
+		return error;
+
+	error = goodix_i2c_read(client, reg, rb, len);
+	if (error)
+		return error;
+
+	return memcmp(buf, rb, len) ? -EIO : 0;
+}
+
+static int goodix_gt1152_incell_reset(struct goodix_ts_data *ts)
+{
+	static const u8 magic1[] = { 0x2B, 0x24 };
+	static const u8 magic2[] = { 0xE1, 0xD3 };
+	static const u8 rst_status[] = { 0x00, 0x56, 0xAA };
+	u8 val;
+	int retry, error;
+
+	for (retry = 0; retry < 5; retry++) {
+		error = goodix_reset_no_int_sync(ts);
+		if (error)
+			return error;
+
+		error = goodix_i2c_read(ts->client, 0x4220, &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x0C;
+		error = goodix_i2c_write_readback(ts->client,
+						  GOODIX_REG_MISCTL_SWRST,
+						  &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x00;
+		error = goodix_i2c_write_readback(ts->client, 0x4305, &val, 1);
+		if (error)
+			continue;
+
+		error = goodix_i2c_write_readback(ts->client, 0x42C4,
+						  magic1, sizeof(magic1));
+		if (error)
+			continue;
+
+		error = goodix_i2c_write_readback(ts->client, 0x42E4,
+						  magic2, sizeof(magic2));
+		if (error)
+			continue;
+
+		val = 0x01;
+		error = goodix_i2c_write_readback(ts->client, 0x4305, &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	for (retry = 0; retry < 5; retry++) {
+		val = 0x08;
+		error = goodix_i2c_write_readback(ts->client,
+						  GOODIX_REG_MISCTL_SWRST,
+						  &val, 1);
+		if (!error)
+			break;
+	}
+	if (error)
+		return error;
+
+	error = goodix_int_sync(ts);
+	if (error)
+		return error;
+
+	goodix_i2c_write(ts->client, GOODIX_REG_COMMAND + 1,
+			 rst_status, sizeof(rst_status));
+	goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND, 0xAA);
+	msleep(10);
+
+	return 0;
+}
+
 /**
  * goodix_reset - Reset device during power on
  *
@@ -811,6 +919,9 @@ error:
 static int goodix_reset(struct goodix_ts_data *ts)
 {
 	int error;
+
+	if (of_device_is_compatible(ts->client->dev.of_node, "goodix,gt1152"))
+		return goodix_gt1152_incell_reset(ts);
 
 	error = goodix_reset_no_int_sync(ts);
 	if (error)
@@ -1021,7 +1132,7 @@ retry_get_irq_gpio:
 	default:
 		if (ts->gpiod_int && ts->gpiod_rst) {
 			ts->reset_controller_at_probe = true;
-			ts->load_cfg_from_disk = true;
+			ts->load_cfg_from_disk = false;
 			ts->irq_pin_access_method = IRQ_PIN_ACCESS_GPIO;
 		}
 	}
@@ -1057,7 +1168,8 @@ static void goodix_read_config(struct goodix_ts_data *ts)
 	}
 
 	ts->int_trigger_type = ts->config[TRIGGER_LOC] & 0x03;
-	ts->max_touch_num = ts->config[MAX_CONTACTS_LOC] & 0x0f;
+	ts->max_touch_num = min(ts->config[MAX_CONTACTS_LOC] & 0x0f,
+				GOODIX_MAX_CONTACTS);
 
 	x_max = get_unaligned_le16(&ts->config[RESOLUTION_LOC]);
 	y_max = get_unaligned_le16(&ts->config[RESOLUTION_LOC + 2]);
@@ -1305,6 +1417,97 @@ static void goodix_disable_regulators(void *arg)
 	regulator_disable(ts->avdd28);
 }
 
+static int goodix_resume(struct device *dev);
+
+#ifdef CONFIG_FB
+struct goodix_fb_state {
+	struct goodix_ts_data *ts;
+	struct notifier_block fb_notif;
+	bool suspended;
+	bool initial_unblank_synced;
+};
+
+static int goodix_fb_notifier_cb(struct notifier_block *nb,
+				   unsigned long event, void *data)
+{
+	struct goodix_fb_state *fb =
+		container_of(nb, struct goodix_fb_state, fb_notif);
+	struct fb_event *evdata = data;
+	int *blank;
+
+	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
+		return NOTIFY_DONE;
+
+	blank = evdata->data;
+	if (*blank == FB_BLANK_UNBLANK) {
+		/*
+		 * Shared-reset incell panels (e.g. PL2 R69338/GT1152) can reset
+		 * the touch controller when MDSS probes/powers up after Goodix
+		 * probe. Re-sync on the first UNBLANK even if never blanked.
+		 */
+		if (fb->suspended) {
+			if (goodix_resume(&fb->ts->client->dev) == 0) {
+				fb->suspended = false;
+				fb->ts->fb_suspended = false;
+				fb->initial_unblank_synced = true;
+			}
+		} else if (!fb->initial_unblank_synced) {
+			goodix_free_irq(fb->ts);
+			if (goodix_resume(&fb->ts->client->dev) == 0)
+				fb->initial_unblank_synced = true;
+			else
+				goodix_request_irq(fb->ts);
+		}
+	} else {
+		if (!fb->suspended) {
+			/*
+			 * Shared-IOVDD panels (e.g. PL2 R69338/GT1152) drop
+			 * panel/touch IOVDD before FB_EVENT_BLANK fires, so
+			 * free the IRQ cleanly without requiring I2C writes.
+			 */
+			goodix_free_irq(fb->ts);
+			fb->suspended = true;
+			fb->ts->fb_suspended = true;
+			fb->initial_unblank_synced = true;
+		}
+	}
+
+	return NOTIFY_OK;
+}
+
+static void goodix_fb_unregister(void *arg)
+{
+	struct goodix_fb_state *fb = arg;
+
+	fb_unregister_client(&fb->fb_notif);
+}
+
+static int goodix_register_fb_notifier(struct goodix_ts_data *ts)
+{
+	struct goodix_fb_state *fb;
+	int error;
+
+	fb = devm_kzalloc(&ts->client->dev, sizeof(*fb), GFP_KERNEL);
+	if (!fb)
+		return -ENOMEM;
+
+	fb->ts = ts;
+	fb->fb_notif.notifier_call = goodix_fb_notifier_cb;
+
+	error = fb_register_client(&fb->fb_notif);
+	if (error)
+		return error;
+
+	return devm_add_action_or_reset(&ts->client->dev,
+					goodix_fb_unregister, fb);
+}
+#else
+static inline int goodix_register_fb_notifier(struct goodix_ts_data *ts)
+{
+	return 0;
+}
+#endif
+
 static int goodix_ts_probe(struct i2c_client *client)
 {
 	struct goodix_ts_data *ts;
@@ -1413,6 +1616,10 @@ reset:
 			return error;
 	}
 
+	error = goodix_register_fb_notifier(ts);
+	if (error)
+		return error;
+
 	return 0;
 }
 
@@ -1520,7 +1727,35 @@ static int goodix_resume(struct device *dev)
 	return 0;
 }
 
-static DEFINE_SIMPLE_DEV_PM_OPS(goodix_pm_ops, goodix_suspend, goodix_resume);
+static int goodix_pm_suspend(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct goodix_ts_data *ts = i2c_get_clientdata(client);
+
+	/*
+	 * On shared-IOVDD incell panels, FB_EVENT_BLANK already freed the IRQ
+	 * and dropped touch power before system suspend runs.
+	 */
+	if (ts->fb_suspended)
+		return 0;
+
+	return goodix_suspend(dev);
+}
+
+static int goodix_pm_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct goodix_ts_data *ts = i2c_get_clientdata(client);
+
+	/* FB_BLANK_UNBLANK will re-init once panel/touch IOVDD is restored. */
+	if (ts->fb_suspended)
+		return 0;
+
+	return goodix_resume(dev);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(goodix_pm_ops, goodix_pm_suspend,
+				goodix_pm_resume);
 
 static const struct i2c_device_id goodix_ts_id[] = {
 	{ "GDIX1001:00" },
@@ -1542,6 +1777,7 @@ MODULE_DEVICE_TABLE(acpi, goodix_acpi_match);
 #ifdef CONFIG_OF
 static const struct of_device_id goodix_of_match[] = {
 	{ .compatible = "goodix,gt1151" },
+	{ .compatible = "goodix,gt1152" },
 	{ .compatible = "goodix,gt1158" },
 	{ .compatible = "goodix,gt5663" },
 	{ .compatible = "goodix,gt5688" },
