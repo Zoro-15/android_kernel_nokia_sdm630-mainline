@@ -81,6 +81,15 @@
 		regulator-boot-on;
 	};
 
+	/* legacy qti hal support only */
+	bt_wcn3990 {
+		compatible = "qca,wcn3990";
+		vddxo-supply = <&vreg_l9a_1p8>;
+		vddrf-supply = <&vreg_l6a_1p3>;
+		vddch0-supply = <&vreg_l19a_3p3>;
+		vddio-supply = <&vreg_l13a_1p8>;
+	};
+
 	reserved-memory {
 		ranges;
 		#address-cells = <0x02>;
@@ -420,16 +429,24 @@
 
 &blsp2_uart1 {
 	status = "okay";
+	/* legacy qti hal support only */
+	qcom,bt-hs-uart;
 
+	/*
+	 * Commented out for legacy QTI Bluetooth HAL
+	 * which needs /dev/ttyHS0 + /dev/btpower instead of kernel serdev (hci0).
+	 * Re-enable and remove qcom,bt-hs-uart + bt_wcn3990 nodes for mainline Linux BlueZ/hci_qca.
+	 */
 	/* HCI Bluetooth */
-	bluetooth {
-		compatible = "qcom,wcn3990-bt"; // common for all QCOM
-		vddxo-supply = <&vreg_l9a_1p8>; // downstream: vdd-core-supply
-		vddrf-supply = <&vreg_l6a_1p3>; // vdd-pa-supply
-		vddch0-supply = <&vreg_l19a_3p3>; // vdd-ldo-supply
-		vddio-supply = <&vreg_l13a_1p8>;
-		max-speed = <3200000>;
+	/* bluetooth {
+	 	compatible = "qcom,wcn3990-bt"; // common for all QCOM
+	 	vddxo-supply = <&vreg_l9a_1p8>; // downstream: vdd-core-supply
+	 	vddrf-supply = <&vreg_l6a_1p3>; // vdd-pa-supply
+	 	vddch0-supply = <&vreg_l19a_3p3>; // vdd-ldo-supply
+	 	vddio-supply = <&vreg_l13a_1p8>;
+	 	max-speed = <3200000>;
 	};
+	*/
 };
 
 &blsp1_uart2 {
