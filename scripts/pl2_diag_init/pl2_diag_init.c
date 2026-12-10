@@ -638,7 +638,7 @@ static int dump_d_state_stacks(int pid1_root_fd)
 	}
 
 	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
-		char task_rel[64];
+		char task_rel[300];
 		int task_fd;
 		DIR *task_dir;
 		struct dirent *tde;
@@ -658,8 +658,8 @@ static int dump_d_state_stacks(int pid1_root_fd)
 		}
 
 		while ((tde = readdir(task_dir)) != NULL && dumped < 12) {
-			char stat_rel[64];
-			char stack_rel[64];
+			char stat_rel[300];
+			char stack_rel[300];
 			char stat_buf[512];
 			char stack_buf[2048];
 			char *rparen;
