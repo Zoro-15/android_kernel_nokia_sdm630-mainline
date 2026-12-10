@@ -998,33 +998,50 @@ static int is_all_digits(const char *s)
 	return 1;
 }
 
-static int dump_d_state_stacks(void)
+static int dump_d_state_stacks(int pid1_root_fd)
 {
+	int proc_fd;
 	DIR *proc_dir;
 	struct dirent *pde;
 	int dumped = 0;
 
-	proc_dir = opendir("/proc");
-	if (!proc_dir)
+	proc_fd = (pid1_root_fd >= 0)
+		? openat(pid1_root_fd, "proc",
+			 O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+		: open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (proc_fd < 0) {
+		kmsg_diag_print("D-dump: open proc err=%d", errno);
 		return 0;
+	}
+	proc_dir = fdopendir(proc_fd);
+	if (!proc_dir) {
+		close(proc_fd);
+		return 0;
+	}
 
 	while ((pde = readdir(proc_dir)) != NULL && dumped < 12) {
-		char task_path[300];
+		char task_rel[64];
+		int task_fd;
 		DIR *task_dir;
 		struct dirent *tde;
 
 		if (!is_all_digits(pde->d_name))
 			continue;
 
-		snprintf(task_path, sizeof(task_path), "/proc/%s/task",
-			 pde->d_name);
-		task_dir = opendir(task_path);
-		if (!task_dir)
+		snprintf(task_rel, sizeof(task_rel), "%s/task", pde->d_name);
+		task_fd = openat(dirfd(proc_dir), task_rel,
+				 O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (task_fd < 0)
 			continue;
+		task_dir = fdopendir(task_fd);
+		if (!task_dir) {
+			close(task_fd);
+			continue;
+		}
 
 		while ((tde = readdir(task_dir)) != NULL && dumped < 12) {
-			char stat_path[560];
-			char stack_path[560];
+			char stat_rel[64];
+			char stack_rel[64];
 			char stat_buf[512];
 			char stack_buf[2048];
 			char *rparen;
@@ -1035,10 +1052,10 @@ static int dump_d_state_stacks(void)
 			if (!is_all_digits(tde->d_name))
 				continue;
 
-			snprintf(stat_path, sizeof(stat_path),
-				 "/proc/%s/task/%s/stat",
-				 pde->d_name, tde->d_name);
-			fd = open(stat_path, O_RDONLY | O_CLOEXEC);
+			snprintf(stat_rel, sizeof(stat_rel),
+				 "%s/stat", tde->d_name);
+			fd = openat(dirfd(task_dir), stat_rel,
+				    O_RDONLY | O_CLOEXEC);
 			if (fd < 0)
 				continue;
 			n = read(fd, stat_buf, sizeof(stat_buf) - 1);
@@ -1054,10 +1071,10 @@ static int dump_d_state_stacks(void)
 			if (state != 'D')
 				continue;
 
-			snprintf(stack_path, sizeof(stack_path),
-				 "/proc/%s/task/%s/stack",
-				 pde->d_name, tde->d_name);
-			fd = open(stack_path, O_RDONLY | O_CLOEXEC);
+			snprintf(stack_rel, sizeof(stack_rel),
+				 "%s/stack", tde->d_name);
+			fd = openat(dirfd(task_dir), stack_rel,
+				    O_RDONLY | O_CLOEXEC);
 			if (fd < 0) {
 				kmsg_diag_print("D %s/%s: stack open err=%d",
 						pde->d_name, tde->d_name,
@@ -1294,12 +1311,13 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 		if (!adbkey_done && elapsed_ms >= 3000)
 			adbkey_done = try_install_adbkey(elapsed_ms, pid1_root_fd);
 
-		if (elapsed_ms >= 30000ULL) {
+		if (elapsed_ms >= 30000ULL && pid1_root_fd >= 0) {
 			static int hung_task_set;
 
 			if (!hung_task_set) {
-				int hfd = open("/proc/sys/kernel/hung_task_timeout_secs",
-					       O_WRONLY | O_CLOEXEC);
+				int hfd = openat(pid1_root_fd,
+						 "proc/sys/kernel/hung_task_timeout_secs",
+						 O_WRONLY | O_CLOEXEC);
 				if (hfd >= 0) {
 					if (write(hfd, "30\n", 3) == 3)
 						kmsg_diag_print("set hung_task_timeout_secs=30");
@@ -1323,7 +1341,7 @@ static void run_diag_worker(int kmsg_meta_fd, int kmsg_usb_fd, int sync_write_fd
 			    (last_d_dump_ms == 0 ||
 			     now_ms - last_d_dump_ms >= 30000ULL)) {
 				last_d_dump_ms = now_ms;
-				if (dump_d_state_stacks() > 0)
+				if (dump_d_state_stacks(pid1_root_fd) > 0)
 					d_dump_count++;
 			}
 		}
