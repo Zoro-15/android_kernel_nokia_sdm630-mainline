@@ -864,6 +864,8 @@ static int pump_kmsg_to_usb(int kmsg_fd, int tty_fd,
 
 static int try_install_adbkey(void)
 {
+	static int warned_open;
+	struct stat adb_st;
 	char data_mp[128];
 	int data_fd;
 	int keys_fd;
@@ -887,11 +889,10 @@ static int try_install_adbkey(void)
 	}
 	close(data_fd);
 
-	(void)mkdir("/proc/1/root/data/misc", 01771);
-	(void)mkdir("/proc/1/root/data/misc/adb", 02750);
-	if (chown("/proc/1/root/data/misc/adb", 1000, 2000) != 0) {
-		/* best-effort ownership fixup */
-	}
+	/* Wait for init post-fs-data + fscrypt to create /data/misc/adb */
+	if (stat("/proc/1/root/data/misc/adb", &adb_st) != 0 ||
+	    !S_ISDIR(adb_st.st_mode))
+		return 0;
 
 	keys_fd = open("/proc/1/root/data/misc/adb/adb_keys",
 		       O_RDONLY | O_CLOEXEC);
@@ -910,8 +911,13 @@ static int try_install_adbkey(void)
 	if (!already) {
 		keys_fd = open("/proc/1/root/data/misc/adb/adb_keys",
 			       O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0640);
-		if (keys_fd < 0)
+		if (keys_fd < 0) {
+			if (!warned_open) {
+				warned_open = 1;
+				kmsg_diag_print("adbkey open failed: %d", errno);
+			}
 			return 0;
+		}
 		if (need_leading_nl)
 			(void)write_all(keys_fd, "\n", 1);
 		(void)write_all(keys_fd, g_adbkey, g_adbkey_len);
