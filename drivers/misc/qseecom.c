@@ -9838,6 +9838,9 @@ static int qseecom_probe(struct platform_device *pdev)
 {
 	int rc;
 
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
 	rc = qseecom_init_dev(pdev);
 	if (rc)
 		return rc;
