@@ -240,6 +240,8 @@
 &adreno_gpu {
 	compatible = "qcom,kgsl-3d0", "qcom,adreno-508.0";
 	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <1>;
 
 	/delete-property/ iommus;
 
@@ -395,7 +397,7 @@
 &adreno_gpu_zap {
 	firmware-name = "a508_zap.mdt";
 	memory-region = <&zap_shader_region>;
-	status = "okay";
+	status = "disabled";
 };
 
 &adsp_pil {
