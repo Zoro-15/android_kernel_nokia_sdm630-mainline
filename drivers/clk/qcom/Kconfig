@@ -426,6 +426,14 @@ config MSM_GCC_8953
 	  Say Y if you want to use devices such as UART, SPI i2c, USB,
 	  SD/eMMC, display, graphics, camera etc.
 
+config MDSS_DSI_PLL_8953
+	tristate "14nm/8996-family MDSS DSI PLL provider"
+	depends on ARCH_QCOM || COMPILE_TEST
+	select QCOM_GDSC
+	help
+	  CCF provider for the 14nm / 8996-family DSI PLL, supplying DSI
+	  byte/pixel clocks for the MDSS fbdev driver.
+
 config MSM_GCC_8974
 	tristate "MSM8974 Global Clock Controller"
 	depends on ARM || COMPILE_TEST
