@@ -990,29 +990,39 @@ static sec_nfc_driver_type sec_nfc_driver = {
 	},
 };
 
+static bool sec_nfc_driver_registered;
+
 static int __init sec_nfc_init(void)
 {
+	int ret;
 	struct device_node *chosen;
 	const char *bootargs = NULL;
+	bool is_sec;
 
 	chosen = of_find_node_by_path("/chosen");
-	if (chosen) {
+	if (chosen)
 		of_property_read_string(chosen, "bootargs", &bootargs);
-		of_node_put(chosen);
-	}
 
-	if (!bootargs || strstr(bootargs, "androidboot.nfc=sec") == NULL)
-	{
-		pr_info("%s This NFC vendor is not samsung.\n",__func__);
+	is_sec = bootargs && strstr(bootargs, "androidboot.nfc=sec") != NULL;
+	of_node_put(chosen);
+
+	if (!is_sec) {
+		pr_info("%s This NFC vendor is not samsung.\n", __func__);
 		return 0;
 	}
-	pr_info("%s This NFC vendor is samsung.\n",__func__);
-	return SEC_NFC_INIT(&sec_nfc_driver);
+	pr_info("%s This NFC vendor is samsung.\n", __func__);
+	ret = SEC_NFC_INIT(&sec_nfc_driver);
+	if (!ret)
+		sec_nfc_driver_registered = true;
+	return ret;
 }
 
 static void __exit sec_nfc_exit(void)
 {
-	SEC_NFC_EXIT(&sec_nfc_driver);
+	if (sec_nfc_driver_registered) {
+		SEC_NFC_EXIT(&sec_nfc_driver);
+		sec_nfc_driver_registered = false;
+	}
 }
 
 module_init(sec_nfc_init);

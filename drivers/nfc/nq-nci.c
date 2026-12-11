@@ -2279,39 +2279,51 @@ static int nfcc_reboot(struct notifier_block *notifier, unsigned long val,
 }
 #endif
 
+static bool nqx_driver_registered;
+
 /*
  * module load/unload record keeping
  */
 static int __init nqx_dev_init(void)
 {
+	int ret;
 	struct device_node *chosen;
 	const char *bootargs = NULL;
+	bool skip_nxp;
 
 	chosen = of_find_node_by_path("/chosen");
-	if (chosen) {
+	if (chosen)
 		of_property_read_string(chosen, "bootargs", &bootargs);
-		of_node_put(chosen);
-	}
 
-	if (bootargs &&
-	    (strstr(bootargs, "androidboot.nfc=sec") != NULL ||
-	     (strstr(bootargs, "androidboot.nfc=") != NULL &&
-	      strstr(bootargs, "androidboot.nfc=nxp") == NULL))) {
+	skip_nxp = bootargs &&
+		(strstr(bootargs, "androidboot.nfc=sec") != NULL ||
+		 (strstr(bootargs, "androidboot.nfc=") != NULL &&
+		  strstr(bootargs, "androidboot.nfc=nxp") == NULL));
+	of_node_put(chosen);
+
+	if (skip_nxp) {
 		pr_info("%s: non-nxp NFC SKU detected, skipping nq-nci\n",
 			__func__);
 		return 0;
 	}
 
-	return i2c_add_driver(&nqx);
+	ret = i2c_add_driver(&nqx);
+	if (!ret)
+		nqx_driver_registered = true;
+	return ret;
 }
 module_init(nqx_dev_init);
 
 static void __exit nqx_dev_exit(void)
 {
+	if (!nqx_driver_registered)
+		return;
+
 #if !IS_ENABLED(CONFIG_NFC_NQ)
 	unregister_reboot_notifier(&nfcc_notifier);
 #endif
 	i2c_del_driver(&nqx);
+	nqx_driver_registered = false;
 }
 module_exit(nqx_dev_exit);
 

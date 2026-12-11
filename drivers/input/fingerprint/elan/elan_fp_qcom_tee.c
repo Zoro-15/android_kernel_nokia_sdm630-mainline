@@ -618,37 +618,46 @@ static struct platform_driver elan_driver = {
 	.remove = elan_remove,
 };
 
+static bool elan_driver_registered;
+
 static int __init elan_init(void)
 {
 	int ret = 0;
 	struct device_node *chosen;
 	const char *bootargs = NULL;
+	bool is_elan;
 
 	ELAN_DEBUG("%s() Start\n", __func__);
 
 	chosen = of_find_node_by_path("/chosen");
-	if (chosen) {
+	if (chosen)
 		of_property_read_string(chosen, "bootargs", &bootargs);
-		of_node_put(chosen);
-	}
 
-	if (!bootargs || strstr(bootargs, "androidboot.fp=elan") == NULL)
-	{
-		pr_info("%s This FPM vendor is not elan.\n",__func__);
+	is_elan = bootargs && strstr(bootargs, "androidboot.fp=elan") != NULL;
+	of_node_put(chosen);
+
+	if (!is_elan) {
+		pr_info("%s This FPM vendor is not elan.\n", __func__);
 		return 0;
 	}
 
 	ret = platform_driver_register(&elan_driver);
-	if(ret < 0)
+	if (ret < 0) {
 		ELAN_DEBUG("%s FAIL !\n", __func__);
+		return ret;
+	}
 
-    ELAN_DEBUG("%s() End\n", __func__);
+	elan_driver_registered = true;
+	ELAN_DEBUG("%s() End\n", __func__);
 	return 0;
 }
 
 static void __exit elan_exist(void)
-{	
-	platform_driver_unregister(&elan_driver);
+{
+	if (elan_driver_registered) {
+		platform_driver_unregister(&elan_driver);
+		elan_driver_registered = false;
+	}
 }
 
 module_init(elan_init);
