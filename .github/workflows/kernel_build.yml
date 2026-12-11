@@ -61,6 +61,8 @@ jobs:
           cp out/arch/arm64/boot/Image.gz artifacts/Image.gz
           cp out/arch/arm64/boot/dts/qcom/sdm630-nokia-pl2.dtb artifacts/sdm630-nokia-pl2.dtb
           cp out/drivers/gpu/msm/*.ko artifacts/ || true
+          cp out/drivers/clk/qcom/mdss-dsi-pll-8953.ko artifacts/ || true
+          cp out/drivers/video/fbdev/msm/mdss-mdp.ko artifacts/ || true
 
           echo "Uncompressed Image size: $(stat -c%s out/arch/arm64/boot/Image) bytes"
           IMG_SIZE=$(stat -c%s artifacts/Image.gz-dtb)
@@ -160,7 +162,7 @@ jobs:
           echo "### Build Failed - Error Summary" >> "$GITHUB_STEP_SUMMARY"
           echo '```text' >> "$GITHUB_STEP_SUMMARY"
           if [ -f build.log ]; then
-            grep -iE "warning|error|fatal error:|recipe for target.*failed" build.log | head -n 200 > build_logs/errors_summary.txt || true
+            grep -iE "warning|error|undefined reference|multiple definition|missing|Unexpected|fatal error:|recipe for target.*failed" build.log | head -n 200 > build_logs/errors_summary.txt || true
             cat build_logs/errors_summary.txt >> "$GITHUB_STEP_SUMMARY"
             gzip -c build.log > build_logs/build.log.gz
           else
