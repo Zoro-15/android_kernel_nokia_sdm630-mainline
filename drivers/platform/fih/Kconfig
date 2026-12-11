@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# FIH platform drivers
+#
+
+menu "FIH platform drivers"
+
+config FIH_INFO
+	bool "FIH device info proc entries"
+	depends on OF && PROC_FS
+	default n
+	help
+	  Expose FIH bootloader-populated device information under
+	  /proc/devmodel, /proc/hwmodel, /proc/baseband, /proc/bandinfo,
+	  /proc/SIMSlot, and /proc/fqc_xml.
+
+config FIH_MFD
+	bool "FIH manufacturing data proc entries"
+	depends on OF && PROC_FS
+	default n
+	help
+	  Expose FIH bootloader-populated manufacturing data under
+	  /proc/productid, /proc/bt_mac, and /proc/wifi_mac.
+
+config FIH_DDR
+	bool "FIH DRAM info proc entries"
+	depends on OF && PROC_FS
+	default n
+	help
+	  Expose FIH DRAM information under /proc/AllHWList/draminfo
+	  and /proc/AllHWList/dramtest_result.
+
+config FIH_APR
+	bool "FIH power-on/reboot reason proc entries"
+	depends on OF && PROC_FS
+	default n
+	help
+	  Expose FIH power-on cause, power-off cause, and reboot reason
+	  under /proc/poweroncause, /proc/poweroffcause, and /proc/rebootreason.
+
+config FIH_LCM
+	bool "FIH LCM procfs entries"
+	depends on PROC_FS
+	default n
+	help
+	  Expose LCM AWER error counter and status under /proc/AllHWList/LCM0/.
+
+config FIH_TOUCH
+	bool "FIH touch procfs callback bridge"
+	depends on PROC_FS
+	default n
+	help
+	  Expose FIH touchscreen procfs entries under /proc/AllHWList/.
+
+endmenu

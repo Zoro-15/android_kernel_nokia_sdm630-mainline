@@ -19,6 +19,7 @@
  * function.
  */
 
+#include <linux/export.h>
 #include <linux/interconnect.h>
 #include <linux/kernel.h>
 #include <linux/mutex.h>
@@ -164,6 +165,7 @@ struct msm_bus_scale_pdata *msm_bus_cl_get_pdata(
 
 	return pdata;
 }
+EXPORT_SYMBOL(msm_bus_cl_get_pdata);
 
 struct msm_bus_scale_pdata *msm_bus_pdata_from_node(
 		struct platform_device *pdev, struct device_node *node)
@@ -181,6 +183,7 @@ struct msm_bus_scale_pdata *msm_bus_pdata_from_node(
 
 	return pdata;
 }
+EXPORT_SYMBOL(msm_bus_pdata_from_node);
 
 /*
  * Look the paths of the client up. The interconnect providers are
@@ -327,6 +330,7 @@ uint32_t msm_bus_scale_register_client(
 
 	return 0;
 }
+EXPORT_SYMBOL(msm_bus_scale_register_client);
 
 int msm_bus_scale_client_update_request(uint32_t cl, unsigned int index)
 {
@@ -376,6 +380,7 @@ int msm_bus_scale_client_update_request(uint32_t cl, unsigned int index)
 
 	return apply_bw(client, index);
 }
+EXPORT_SYMBOL(msm_bus_scale_client_update_request);
 
 int msm_bus_scale_client_update_context(uint32_t cl, bool active_only,
 						unsigned int ctx_idx)
@@ -418,6 +423,7 @@ int msm_bus_scale_client_update_context(uint32_t cl, bool active_only,
 
 	return apply_bw(client, ctx_idx);
 }
+EXPORT_SYMBOL(msm_bus_scale_client_update_context);
 
 void msm_bus_scale_unregister_client(uint32_t cl)
 {
@@ -440,6 +446,7 @@ void msm_bus_scale_unregister_client(uint32_t cl)
 		free_pdata(client->pdata);
 	memset(client, 0, sizeof(*client));
 }
+EXPORT_SYMBOL(msm_bus_scale_unregister_client);
 
 int msm_bus_scale_query_tcs_cmd_all(struct msm_bus_tcs_handle *hdl,
 		uint32_t cl)

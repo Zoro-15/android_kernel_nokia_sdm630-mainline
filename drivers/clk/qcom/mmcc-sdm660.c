@@ -830,11 +830,17 @@ static struct clk_rcg2 dp_pixel_clk_src = {
 	},
 };
 
+static const struct freq_tbl ftbl_esc_clk_src[] = {
+	F(19200000, P_XO, 1, 0, 0),
+	{ }
+};
+
 static struct clk_rcg2 esc0_clk_src = {
 	.cmd_rcgr = 0x2160,
 	.mnd_width = 0,
 	.hid_width = 5,
 	.parent_map = mmcc_xo_dsibyte_map,
+	.freq_tbl = ftbl_esc_clk_src,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "esc0_clk_src",
 		.parent_data = mmcc_xo_dsibyte,
@@ -848,6 +854,7 @@ static struct clk_rcg2 esc1_clk_src = {
 	.mnd_width = 0,
 	.hid_width = 5,
 	.parent_map = mmcc_xo_dsibyte_map,
+	.freq_tbl = ftbl_esc_clk_src,
 	.clkr.hw.init = &(struct clk_init_data){
 		.name = "esc1_clk_src",
 		.parent_data = mmcc_xo_dsibyte,
