@@ -38,4 +38,18 @@ config FIH_APR
 	  Expose FIH power-on cause, power-off cause, and reboot reason
 	  under /proc/poweroncause, /proc/poweroffcause, and /proc/rebootreason.
 
+config FIH_LCM
+	bool "FIH LCM procfs entries"
+	depends on PROC_FS
+	default n
+	help
+	  Expose LCM AWER error counter and status under /proc/AllHWList/LCM0/.
+
+config FIH_TOUCH
+	bool "FIH touch procfs callback bridge"
+	depends on PROC_FS
+	default n
+	help
+	  Expose FIH touchscreen procfs entries under /proc/AllHWList/.
+
 endmenu
