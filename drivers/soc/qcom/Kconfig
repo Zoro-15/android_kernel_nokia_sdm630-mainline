@@ -187,8 +187,20 @@ config QCOM_SNS_REG
 	  This sensor registry server reads a sensor registry firmware file from
 	  qcom/sensors/sns.reg to obtain data requested by SSC. On Android
 	  devices this file is usually available on "persist" partition on path:
+	  On Android devices this file is usually available on "persist" partition on path:
 	  /persist/sensors/sns.reg. This service can be used to enable sensor
 	  readings on wide range of SoCs: from MSM8226 to SDM660.
+
+config QCOM_SUBSYSTEM_COMPAT
+	bool "Qualcomm subsystem framework compatibility for CAF userspace and video"
+	depends on ARCH_QCOM && OF
+	depends on REMOTEPROC=y
+	select QCOM_MDT_LOADER
+	select QCOM_SCM
+	help
+	  Provides /sys/bus/msm_subsys/devices/subsysN and /dev/subsys_<name>
+	  compatibility nodes backed by mainline remoteproc, plus
+	  msm_subsystem_get_with_fwname()/put() for CAF drivers.
 
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
