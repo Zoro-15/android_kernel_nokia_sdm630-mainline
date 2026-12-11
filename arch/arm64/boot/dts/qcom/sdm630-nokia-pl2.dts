@@ -73,6 +73,17 @@
 		regulator-always-on;
 	};
 	
+	fp_avdd_vreg: regulator-fp-avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "fp_avdd_vreg";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		startup-delay-us = <100>;
+		enable-active-high;
+		gpio = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+		regulator-boot-on;
+	};
+
 	vph_pwr: vph-pwr-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -454,6 +465,48 @@
 		reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
+	};
+};
+
+&blsp_i2c6 {
+	status = "okay";
+
+	sec-nfc@27 {
+		compatible = "samsung,sec-nfc";
+		reg = <0x27>;
+		sec-nfc,irq-gpio = <&tlmm 28 0x00>;
+		sec-nfc,ven-gpio = <&tlmm 29 0x00>;
+		sec-nfc,firm-gpio = <&tlmm 30 0x00>;
+		sec-nfc,clk_req-gpio = <&pm660_gpios 4 0x00>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <28 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+			     &nfc_clk_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+		clocks = <&rpmcc RPM_SMD_LN_BB_CLK3_PIN>;
+		clock-names = "ref_clk";
+	};
+
+	nq@28 {
+		compatible = "qcom,nq-nci";
+		reg = <0x28>;
+		qcom,nq-irq = <&tlmm 28 0x00>;
+		qcom,nq-ven = <&tlmm 29 0x00>;
+		qcom,nq-firm = <&tlmm 30 0x00>;
+		qcom,nq-clkreq = <&pm660_gpios 4 0x00>;
+		qcom,nq-esepwr = <&tlmm 31 0x00>;
+		interrupt-parent = <&tlmm>;
+		qcom,clk-src = "BBCLK3";
+		interrupts = <28 0>;
+		interrupt-names = "nfc_irq";
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+			     &nfc_clk_default>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend>;
+		clocks = <&rpmcc RPM_SMD_LN_BB_CLK3_PIN>;
+		clock-names = "ref_clk";
 	};
 };
 
@@ -877,6 +930,16 @@
 		qcom,mdss_pan_bpp = <24>;
 		qcom,mdss-fb-map = <&mdss_fb1>;
 	};
+
+	elan: elan {
+		compatible = "elan,elan_fp";
+		status = "okay";
+		interrupt-parent = <&tlmm>;
+		interrupts = <72 0x0>;
+		elan,irq-gpio = <&tlmm 72 0x00>;
+		elan,rst-gpio = <&tlmm 20 0x00>;
+		vdd_io-supply = <&fp_avdd_vreg>;
+	};
 };
 
 &mmss_smmu {
@@ -1027,6 +1090,15 @@
 
 &pm660_rradc {
 	status = "okay";
+};
+
+&pm660_gpios {
+	nfc_clk_default: nfc-clk-default-state {
+		pins = "gpio4";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		input-enable;
+		power-source = <1>;
+	};
 };
 
 &pm660l_gpios {
@@ -1418,6 +1490,34 @@
 		function = "gpio";
 		drive-strength = <8>;
 		bias-pull-up;
+	};
+
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio28";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio29", "gpio30", "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio29", "gpio30", "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 };
 
