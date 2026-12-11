@@ -16,11 +16,13 @@ void fih_awer_cnt_set(char *info)
 {
 	strscpy(fih_awer_cnt, info, sizeof(fih_awer_cnt));
 }
+EXPORT_SYMBOL(fih_awer_cnt_set);
 
 void fih_awer_status_set(char *info)
 {
 	strscpy(fih_awer_status, info, sizeof(fih_awer_status));
 }
+EXPORT_SYMBOL(fih_awer_status_set);
 
 static int fih_awer_cnt_read_proc(struct seq_file *m, void *v)
 {

@@ -6,12 +6,14 @@
 #ifndef __LINUX_CLK_QCOM_H
 #define __LINUX_CLK_QCOM_H
 
+#include <linux/bitops.h>
 #include <linux/clk-provider.h>
 #include <linux/errno.h>
 #include <linux/kconfig.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
 
+struct clk;
 struct device;
 struct platform_device;
 struct regulator_bulk_data;
@@ -63,5 +65,18 @@ qcom_clk_ref_probe(struct platform_device *pdev,
 }
 
 #endif
+
+/* Legacy downstream Qualcomm clock retention flags (no-op on mainline) */
+#define CLKFLAG_NORETAIN_PERIPH		BIT(0)
+#define CLKFLAG_NORETAIN_MEM		BIT(1)
+#define CLKFLAG_RETAIN_PERIPH		BIT(2)
+#define CLKFLAG_RETAIN_MEM		BIT(3)
+#define CLKFLAG_PERIPH_OFF_SET		BIT(4)
+#define CLKFLAG_PERIPH_OFF_CLEAR	BIT(5)
+
+static inline int clk_set_flags(struct clk *clk, unsigned long flags)
+{
+	return 0;
+}
 
 #endif
