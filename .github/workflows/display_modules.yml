@@ -80,7 +80,11 @@ jobs:
             ls -1 artifacts/*.ko | xargs -n1 basename > artifacts/modules.load
           fi
           cp build.log artifacts/ 2>/dev/null || true
-          cp errors_summary.txt artifacts/ 2>/dev/null || true
+          if [ -s errors_summary.txt ]; then
+            cp errors_summary.txt artifacts/
+          else
+            echo "No build errors." > artifacts/errors_summary.txt
+          fi
 
       - name: Upload module artifacts
         if: always()
