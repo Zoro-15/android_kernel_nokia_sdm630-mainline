@@ -450,7 +450,8 @@
 		pinctrl-names = "default";
 		interrupt-parent = <&tlmm>;
 		interrupts = <67 IRQ_TYPE_EDGE_FALLING>;
-		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
+		irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
 	};
