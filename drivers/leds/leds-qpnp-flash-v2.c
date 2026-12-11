@@ -18,6 +18,7 @@
 #include <linux/regmap.h>
 #include <linux/power_supply.h>
 #include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/regulator/consumer.h>
 #include <linux/leds-qpnp-flash.h>
@@ -2394,7 +2395,9 @@ static int qpnp_flash_led_parse_and_register_switch(struct qpnp_flash_led *led,
 	snode->pdev = led->pdev;
 	snode->cdev.brightness_set = qpnp_flash_led_brightness_set;
 	snode->cdev.brightness_get = qpnp_flash_led_brightness_get;
+#ifdef LED_KEEP_TRIGGER
 	snode->cdev.flags |= LED_KEEP_TRIGGER;
+#endif
 	rc = led_classdev_register(&led->pdev->dev, &snode->cdev);
 	if (rc < 0) {
 		pr_err("Unable to register led switch node\n");
