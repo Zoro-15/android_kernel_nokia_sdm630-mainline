@@ -11,6 +11,9 @@ on:
         default: ''
         type: string
 
+permissions:
+  contents: write
+
 jobs:
   build-modules:
     runs-on: ubuntu-24.04
@@ -85,3 +88,31 @@ jobs:
         with:
           name: pl2-ko-modules
           path: artifacts/
+
+      - name: Publish GitHub Release
+        id: release
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: PL2-6.18-ko-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Loadable Modules #${{ github.run_number }}
+          body: |
+            ## Nokia 6.1 (PL2) 6.18 Loadable Kernel Modules #${{ github.run_number }}
+
+            Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            `module_dirs`: `${{ github.event.inputs.module_dirs || 'all' }}`
+          fail_on_unmatched_files: false
+          files: |
+            artifacts/*.ko
+            artifacts/modules.load
+            artifacts/errors_summary.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Release Link to Job Summary
+        if: always()
+        run: |
+          {
+            echo "### GitHub Release"
+            echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
+          } >> "$GITHUB_STEP_SUMMARY"
