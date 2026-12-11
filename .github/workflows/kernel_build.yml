@@ -8,6 +8,7 @@ on:
     branches:
       - qcom-sdm660-6.18.y
       - qcom-sdm660-6.18.y-android
+      - staging/main
 
 permissions:
   contents: write
@@ -87,7 +88,7 @@ jobs:
           (cd AnyKernel3 && zip -r9 ../artifacts/Nokia_PL2_Mainline-Kernel.zip . -x '.git*' README.md)
 
       - name: Build Diagnostic Pre-Exec /init (Android Only)
-        if: github.ref_name == 'qcom-sdm660-6.18.y-android'
+        if: (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main')
         run: |
           set -e -o pipefail
           aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror \
@@ -115,7 +116,7 @@ jobs:
             echo "ERROR: ramdisk.cpio not found or empty!" && exit 1
           fi
 
-          if [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ]; then
+          if [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ] || [ "${{ github.ref_name }}" = "staging/main" ]; then
             echo "Injecting pl2_diag_init and diagnostic ADB overrides into Android ramdisk..."
             lz4 -dc ramdisk.cpio > ramdisk_raw.cpio
             python3 scripts/pl2_diag_init/patch_ramdisk.py \
@@ -128,7 +129,7 @@ jobs:
 
           CMDLINE="androidboot.hardware=qcom androidboot.force_normal_boot=1 androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 console=ttyMSM0,115200n8 printk.devkmsg=on ignore_loglevel panic=10 clk_ignore_unused pd_ignore_unused cpuidle.off=1 firmware_class.path=/vendor/firmware/,/vendor/firmware_mnt/image,/vendor/bt_firmware/image"
 
-          BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img"
+          BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'android' || 'recovery' }}.img"
 
           python3 mkbootimg.py \
             --kernel artifacts/Image.gz-dtb \
@@ -182,7 +183,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Nokia-PL2-6.18-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}-Artifacts
+          name: Nokia-PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }}-Artifacts
           path: |
             artifacts/bootrun*.img
             artifacts/Image.gz-dtb
@@ -198,18 +199,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: PL2-6.18-${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}-v${{ github.run_number }}
-          name: Nokia 6.1 (PL2) 6.18 [${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}] Kernel & Boot Image #${{ github.run_number }}
+          tag_name: PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'android' || 'recovery' }}-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 [${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }}] Kernel & Boot Image #${{ github.run_number }}
           body: |
-            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }} (${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }})
+            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }} (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }})
 
             Target: Qualcomm Snapdragon 630 (`sdm630`) - Nokia 6.1 (`PL2`).
             Repo: `${{ github.repository }}`
             Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
-            Boot Mode: **${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }}** (`${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
+            Boot Mode: **${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }}** (`${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
 
             ### Artifacts Included:
-            - **`bootrun${{ github.run_number }}_${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img`**: Flashable ${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
+            - **`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'android' || 'recovery' }}.img`**: Flashable ${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
             - **`Image.gz-dtb`**: Kernel binary with appended `sdm630-nokia-pl2.dtb`.
             - **`Image.gz`**: Standalone compressed ARM64 kernel binary.
             - **`sdm630-nokia-pl2.dtb`**: Standalone compiled Device Tree Blob.
@@ -232,6 +233,6 @@ jobs:
           {
             echo "### GitHub Release"
             echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
-            echo "- **Branch / Mode:** \`${{ github.ref_name }}\` (${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'Android' || 'Recovery' }})"
-            echo "- **Boot Image:** \`bootrun${{ github.run_number }}_${{ github.ref_name == 'qcom-sdm660-6.18.y-android' && 'android' || 'recovery' }}.img\`"
+            echo "- **Branch / Mode:** \`${{ github.ref_name }}\` (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'Android' || 'Recovery' }})"
+            echo "- **Boot Image:** \`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main') && 'android' || 'recovery' }}.img\`"
           } >> "$GITHUB_STEP_SUMMARY"
