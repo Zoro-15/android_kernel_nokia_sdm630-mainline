@@ -6,9 +6,11 @@
 #ifndef __KGSL_PWRCTRL_H
 #define __KGSL_PWRCTRL_H
 
+#include <linux/atomic.h>
 #include <linux/clk.h>
 #include <linux/interrupt.h>
 #include <linux/pm_qos.h>
+#include <linux/workqueue.h>
 #include <soc/qcom/cx_ipeak.h>
 
 /*****************************************************************************
@@ -232,6 +234,8 @@ struct kgsl_pwrctrl {
 	struct dev_pm_qos_request *cpu_qos;
 	struct cpumask cpu_qos_mask;
 	s32 cpu_qos_value;
+	atomic_t cpu_qos_target;
+	struct work_struct cpu_qos_work;
 	struct mutex cpu_qos_lock; /* protects cpu_qos, its mask and value */
 	struct irq_affinity_notify cpu_qos_notify;
 	unsigned int pm_qos_active_latency;
