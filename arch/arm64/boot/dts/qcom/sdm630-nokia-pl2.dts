@@ -1580,5 +1580,6 @@
 	status = "okay";
 };
 
+#include "sdm630-cpu-osm.dtsi"
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
