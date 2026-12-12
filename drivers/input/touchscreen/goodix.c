@@ -1092,9 +1092,14 @@ static int goodix_get_gpio_config(struct goodix_ts_data *ts)
 retry_get_irq_gpio:
 	/* Get the interrupt GPIO pin number */
 	gpiod = devm_gpiod_get_optional(dev, GOODIX_GPIO_INT_NAME, GPIOD_IN);
-	if (IS_ERR(gpiod))
-		return dev_err_probe(dev, PTR_ERR(gpiod), "Failed to get %s GPIO\n",
+	if (IS_ERR(gpiod)) {
+		int err = PTR_ERR(gpiod);
+
+		if (err == -EBUSY)
+			return -EPROBE_DEFER;
+		return dev_err_probe(dev, err, "Failed to get %s GPIO\n",
 				     GOODIX_GPIO_INT_NAME);
+	}
 
 	if (!gpiod && has_acpi_companion(dev) && !added_acpi_mappings) {
 		added_acpi_mappings = true;
@@ -1106,9 +1111,14 @@ retry_get_irq_gpio:
 
 	/* Get the reset line GPIO pin number */
 	gpiod = devm_gpiod_get_optional(dev, GOODIX_GPIO_RST_NAME, GPIOD_ASIS);
-	if (IS_ERR(gpiod))
-		return dev_err_probe(dev, PTR_ERR(gpiod), "Failed to get %s GPIO\n",
+	if (IS_ERR(gpiod)) {
+		int err = PTR_ERR(gpiod);
+
+		if (err == -EBUSY)
+			return -EPROBE_DEFER;
+		return dev_err_probe(dev, err, "Failed to get %s GPIO\n",
 				     GOODIX_GPIO_RST_NAME);
+	}
 
 	ts->gpiod_rst = gpiod;
 
