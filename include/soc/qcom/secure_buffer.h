@@ -10,6 +10,7 @@
 #define __SOC_QCOM_SECURE_BUFFER_H
 
 #include <linux/scatterlist.h>
+#include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 
 #ifndef VMID_HLOS
@@ -18,6 +19,10 @@
 
 #ifndef VMID_CP_PIXEL
 #define VMID_CP_PIXEL QCOM_SCM_VMID_CP_PIXEL
+#endif
+
+#ifndef VMID_MSS_MSA
+#define VMID_MSS_MSA 0xF
 #endif
 
 #ifndef PERM_READ
@@ -31,6 +36,29 @@
 #ifndef PERM_EXEC
 #define PERM_EXEC QCOM_SCM_PERM_EXEC
 #endif
+
+static inline int hyp_assign_phys(phys_addr_t addr, u64 size,
+				  int *source_vmlist, int source_nelems,
+				  int *dest_vmids, int *dest_perms,
+				  int dest_nelems)
+{
+	struct qcom_scm_vmperm *newvm;
+	u64 src = 0;
+	int i, ret;
+
+	newvm = kcalloc(dest_nelems, sizeof(*newvm), GFP_KERNEL);
+	if (!newvm)
+		return -ENOMEM;
+	for (i = 0; i < source_nelems; i++)
+		src |= BIT_ULL(source_vmlist[i]);
+	for (i = 0; i < dest_nelems; i++) {
+		newvm[i].vmid = dest_vmids[i];
+		newvm[i].perm = dest_perms[i];
+	}
+	ret = qcom_scm_assign_mem(addr, size, &src, newvm, dest_nelems);
+	kfree(newvm);
+	return ret;
+}
 
 int hyp_assign_table(struct sg_table *table, int *source_vm_list,
 		int source_nelements, int *dest_vm_list, int *dest_perms,
