@@ -1591,6 +1591,16 @@
 		clocks = <&sleep_clk>;
 		timeout-sec = <30>;
 	};
+
+	ipa: ipa@14780000 {
+		compatible = "qcom,ipa-lite-v2.6";
+		reg = <0x14780000 0x4effc>;
+		clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+		interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "ipa", "dma";
+		modem-remoteproc = <&remoteproc_mss>;
+	};
 };
 
 &{/smp2p-adsp} {
