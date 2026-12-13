@@ -1678,3 +1678,41 @@
 #include "sdm630-cpu-osm.dtsi"
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
+
+/*
+ * PL2 TZ firmware enforces PSCI OSI mode and rejects PC mode (-3), so the flat
+ * uncoordinated cluster-sleep-* states in sdm630.dtsi are rejected at runtime
+ * and cause a hard reset when cpuidle_enter_s2idle() forces them during s2idle.
+ * Restrict PL2 CPUs to per-CPU retention and power-collapse states.
+ */
+&cpu0 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu1 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu2 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu3 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu4 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu5 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu6 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu7 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
