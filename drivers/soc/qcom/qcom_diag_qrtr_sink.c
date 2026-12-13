@@ -103,17 +103,19 @@ static void diag_sink_drain(struct work_struct *work)
 static void diag_sink_data_ready(struct sock *sk)
 {
 	struct diag_sink *sink;
+	unsigned long flags;
 
-	read_lock_bh(&sk->sk_callback_lock);
+	read_lock_irqsave(&sk->sk_callback_lock, flags);
 	sink = sk->sk_user_data;
 	if (sink)
 		queue_work(diag_sink_wq, &sink->work);
-	read_unlock_bh(&sk->sk_callback_lock);
+	read_unlock_irqrestore(&sk->sk_callback_lock, flags);
 }
 
 static int diag_sink_open(struct diag_sink *sink)
 {
 	struct sockaddr_qrtr sq = { .sq_family = AF_QIPCRTR };
+	unsigned long flags;
 	int ret;
 
 	ret = sock_create_kern(&init_net, AF_QIPCRTR, SOCK_DGRAM, PF_QIPCRTR,
@@ -131,11 +133,11 @@ static int diag_sink_open(struct diag_sink *sink)
 		goto release;
 
 	INIT_WORK(&sink->work, diag_sink_drain);
-	write_lock_bh(&sink->sock->sk->sk_callback_lock);
+	write_lock_irqsave(&sink->sock->sk->sk_callback_lock, flags);
 	sink->sock->sk->sk_user_data = sink;
 	sink->sock->sk->sk_data_ready = diag_sink_data_ready;
 	sink->sock->sk->sk_error_report = diag_sink_data_ready;
-	write_unlock_bh(&sink->sock->sk->sk_callback_lock);
+	write_unlock_irqrestore(&sink->sock->sk->sk_callback_lock, flags);
 
 	ret = diag_sink_announce(sink);
 	if (ret < 0)
