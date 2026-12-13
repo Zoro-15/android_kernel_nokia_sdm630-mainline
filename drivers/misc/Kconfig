@@ -310,6 +310,14 @@ config QCOM_FASTRPC
 	  applications DSP processor. Say M if you want to enable this
 	  module.
 
+config QCOM_SENSORS_SSC
+	bool "Qualcomm sensor daemon timer interface (/dev/sensors)"
+	depends on ARM_ARCH_TIMER
+	help
+	  Provides /dev/sensors with the DSPS_IOCTL_READ_SLOW_TIMER ioctl
+	  used by Qualcomm's sensor daemon (sensors.qti) to align DSP sensor
+	  timestamps with Android time.
+
 config QSEECOM
 	tristate "QTI Secure Execution Communicator driver"
 	depends on ARCH_QCOM && QCOM_SCM && ION_LEGACY
