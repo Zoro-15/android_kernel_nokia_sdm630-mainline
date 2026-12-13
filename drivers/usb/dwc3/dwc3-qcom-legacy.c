@@ -498,6 +498,14 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 	if (qcom->select_utmi_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
 
+	/*
+	 * usb_30_gdsc (PWRSTS_OFF_ON) drops QSCRATCH state across noirq
+	 * suspend/resume; restore VBUS override in peripheral mode so ADB/gadget
+	 * re-enumerates after s2idle.
+	 */
+	if (qcom->mode != USB_DR_MODE_HOST)
+		dwc3_qcom_vbus_override_enable(qcom, true);
+
 	qcom->is_suspended = false;
 
 	return 0;
