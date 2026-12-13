@@ -8,6 +8,7 @@
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
 #include <linux/if_rmnet.h>
+#include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/module.h>
@@ -86,6 +87,9 @@ struct ipa {
 	atomic_t uc_cmd_busy;
 	bool test_mode;
 	struct clk *clk;
+	struct clk *a2noc_clk;
+	struct icc_path *icc_ddr;
+	struct icc_path *icc_cfg;
 	struct device *dev;
 	struct ipa_ep ep[EP_NUM];
 	struct ipa_partition layout[MEM_END + 1];
@@ -1308,12 +1312,42 @@ static int ipa_probe(struct platform_device *pdev)
 	if (IS_ERR_OR_NULL(ipa->mmio))
 		return PTR_ERR(ipa->mmio) ?: -ENOMEM;
 
-	ipa->clk = devm_clk_get_enabled(dev, NULL);
+	ipa->clk = devm_clk_get_enabled(dev, "core");
+	if (PTR_ERR(ipa->clk) == -ENOENT)
+		ipa->clk = devm_clk_get_enabled(dev, NULL);
 	if (IS_ERR(ipa->clk))
 		return dev_err_probe(dev, PTR_ERR(ipa->clk),
 				     "failed to get clock\n");
 
 	clk_set_rate(ipa->clk, 40000000);
+
+	ipa->a2noc_clk = devm_clk_get_optional_enabled(dev, "a2noc");
+	if (IS_ERR(ipa->a2noc_clk))
+		return dev_err_probe(dev, PTR_ERR(ipa->a2noc_clk),
+				     "failed to get a2noc clock\n");
+
+	ipa->icc_ddr = devm_of_icc_get(dev, "ipa-ddr");
+	if (IS_ERR(ipa->icc_ddr))
+		return dev_err_probe(dev, PTR_ERR(ipa->icc_ddr),
+				     "failed to get ipa-ddr interconnect\n");
+
+	ipa->icc_cfg = devm_of_icc_get(dev, "apps-ipa");
+	if (IS_ERR(ipa->icc_cfg))
+		return dev_err_probe(dev, PTR_ERR(ipa->icc_cfg),
+				     "failed to get apps-ipa interconnect\n");
+
+	if (ipa->icc_ddr) {
+		ret = icc_set_bw(ipa->icc_ddr, 80000, 640000);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to vote ipa-ddr bw\n");
+	}
+	if (ipa->icc_cfg) {
+		ret = icc_set_bw(ipa->icc_cfg, 80000, 80000);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to vote apps-ipa bw\n");
+	}
 
 	dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 
