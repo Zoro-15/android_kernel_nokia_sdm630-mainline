@@ -89,4 +89,5 @@ obj-$(CONFIG_NTB_NETDEV) += ntb_netdev.o
 obj-$(CONFIG_FUJITSU_ES) += fjes/
 obj-$(CONFIG_USB4_NET) += thunderbolt/
 obj-$(CONFIG_NETDEVSIM) += netdevsim/
+obj-$(CONFIG_QCOM_IPA2_LITE) += ipa2-lite/
 obj-$(CONFIG_NET_FAILOVER) += net_failover.o

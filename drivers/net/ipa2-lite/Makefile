@@ -1,0 +1,1 @@
+obj-$(CONFIG_QCOM_IPA2_LITE) +=	ipa2-lite.oipa2-lite-y	:= ipa.o ipa-qmi.o
