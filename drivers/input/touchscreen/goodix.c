@@ -1445,10 +1445,21 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 	struct fb_event *evdata = data;
 	int *blank;
 
-	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
+	if ((event != FB_EVENT_BLANK && event != FB_EARLY_EVENT_BLANK) ||
+	    !evdata || !evdata->data)
 		return NOTIFY_DONE;
 
 	blank = evdata->data;
+	if (event == FB_EARLY_EVENT_BLANK) {
+		if (*blank != FB_BLANK_UNBLANK && !fb->suspended) {
+			goodix_free_irq(fb->ts);
+			fb->suspended = true;
+			fb->ts->fb_suspended = true;
+			fb->initial_unblank_synced = true;
+		}
+		return NOTIFY_OK;
+	}
+
 	if (*blank == FB_BLANK_UNBLANK) {
 		/*
 		 * Shared-reset incell panels (e.g. PL2 R69338/GT1152) can reset
