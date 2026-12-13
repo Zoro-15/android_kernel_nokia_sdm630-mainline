@@ -525,25 +525,31 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 		qrtr_node_assign(node, le32_to_cpu(pkt->server.node));
 
 		/* Create a QRTR device */
-		ret = ep->add_device(ep, le32_to_cpu(pkt->server.node),
-					       le32_to_cpu(pkt->server.port),
-					       le32_to_cpu(pkt->server.service),
-					       le32_to_cpu(pkt->server.instance));
-		if (ret)
-			goto err;
+		if (ep->add_device) {
+			ret = ep->add_device(ep, le32_to_cpu(pkt->server.node),
+					     le32_to_cpu(pkt->server.port),
+					     le32_to_cpu(pkt->server.service),
+					     le32_to_cpu(pkt->server.instance));
+			if (ret)
+				goto err;
+		}
 	} else if (cb->type == QRTR_TYPE_DEL_SERVER) {
 		/* Remove QRTR device corresponding to service */
-		ret = ep->del_device(ep, le32_to_cpu(pkt->server.port));
-		if (ret)
-			goto err;
+		if (ep->del_device) {
+			ret = ep->del_device(ep, le32_to_cpu(pkt->server.port));
+			if (ret)
+				goto err;
+		}
 	}
 
 	if (cb->type == QRTR_TYPE_RESUME_TX) {
 		qrtr_tx_resume(node, skb);
 	} else {
 		ipc = qrtr_port_lookup(cb->dst_port);
-		if (!ipc)
-			goto err;
+		if (!ipc) {
+			kfree_skb(skb);
+			return 0;
+		}
 
 		if (sock_queue_rcv_skb(&ipc->sk, skb)) {
 			qrtr_port_put(ipc);
