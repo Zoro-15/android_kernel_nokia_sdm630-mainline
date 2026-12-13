@@ -121,6 +121,7 @@ static int diag_sink_open(struct diag_sink *sink)
 	pkt.server.node = cpu_to_le32(sq.sq_node);
 	pkt.server.port = cpu_to_le32(sq.sq_port);
 
+	sq.sq_node = QRTR_NODE_BCAST;
 	sq.sq_port = QRTR_PORT_CTRL;
 	msg.msg_name = &sq;
 	msg.msg_namelen = sizeof(sq);
