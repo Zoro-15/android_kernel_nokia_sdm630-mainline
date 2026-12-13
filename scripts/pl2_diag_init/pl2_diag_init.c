@@ -114,6 +114,24 @@ static void kmsg_diag_print(const char *fmt, ...)
 	}
 }
 
+static int write_pid1_rel_str(int pid1_root_fd, const char *rel_path,
+			      const char *val)
+{
+	int fd;
+	size_t len;
+	int rc;
+
+	if (pid1_root_fd < 0)
+		return -1;
+	fd = openat(pid1_root_fd, rel_path, O_WRONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	len = strlen(val);
+	rc = write_all(fd, val, len);
+	close(fd);
+	return rc;
+}
+
 static int is_supported_blk_fs(const char *fstype)
 {
 	return strcmp(fstype, "ext4") == 0 || strcmp(fstype, "f2fs") == 0;
@@ -699,7 +717,7 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 				}
 			}
 			if (kmsg_out_fd >= 0 && dirty_since_sync &&
-			    (now_ms - last_sync_ms >= 200 || meta_capped)) {
+			    (now_ms - last_sync_ms >= 2000 || meta_capped)) {
 				(void)fsync(kmsg_out_fd);
 				last_sync_ms = now_ms;
 				dirty_since_sync = 0;
@@ -754,11 +772,33 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 		}
 		if (meta_dir_fd >= 0 &&
 		    (logcat_pid > 0 || logcat_err_pid > 0) &&
-		    (now_ms - last_logcat_sync_ms >= 500)) {
+		    (now_ms - last_logcat_sync_ms >= 2000)) {
 			last_logcat_sync_ms = now_ms;
 			fsync_metadata_file(meta_dir_fd, "pl2_logcat.log");
 			fsync_metadata_file(meta_dir_fd, "pl2_logcat_err.log");
 			(void)fsync(meta_dir_fd);
+		}
+
+		if (pid1_root_fd >= 0) {
+			static int l2_avs_set;
+			static int cpuset_tuned;
+
+			if (!l2_avs_set &&
+			    write_pid1_rel_str(
+				    pid1_root_fd,
+				    "sys/module/clk_cpu_osm_630/parameters/l2_saw_avs",
+				    "1\n") == 0) {
+				l2_avs_set = 1;
+				kmsg_diag_print("enabled OSM l2_saw_avs=1");
+			}
+			if (!cpuset_tuned && elapsed_ms >= 45000 &&
+			    write_pid1_rel_str(
+				    pid1_root_fd,
+				    "dev/cpuset/system-background/cpus",
+				    "4-7\n") == 0) {
+				cpuset_tuned = 1;
+				kmsg_diag_print("set system-background cpus=4-7");
+			}
 		}
 
 		if (!adbkey_logged && kmsg_out_fd >= 0) {
