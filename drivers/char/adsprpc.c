@@ -6,6 +6,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/slab.h>
 #include <linux/completion.h>
+#include <linux/compat.h>
 #include <linux/pagemap.h>
 #include <linux/mm.h>
 #include <linux/sched.h>
@@ -1437,10 +1438,33 @@ static int context_alloc(struct fastrpc_file *fl, uint32_t kernel,
 	ctx->overs = (struct overlap *)(&ctx->attrs[bufs]);
 	ctx->overps = (struct overlap **)(&ctx->overs[bufs]);
 
-	K_COPY_FROM_USER(err, kernel, (void *)ctx->lpra, invoke->pra,
-					bufs * sizeof(*ctx->lpra));
-	if (err)
-		goto bail;
+#ifdef CONFIG_COMPAT
+	if (!kernel && in_compat_syscall()) {
+		struct {
+			compat_uptr_t pv;
+			compat_size_t len;
+		} __user *pra32 = (void __user *)invoke->pra;
+		int j;
+
+		for (j = 0; j < bufs; j++) {
+			compat_uptr_t pv32 = 0;
+			compat_size_t len32 = 0;
+
+			err |= get_user(pv32, &pra32[j].pv);
+			err |= get_user(len32, &pra32[j].len);
+			if (err)
+				goto bail;
+			ctx->lpra[j].buf.pv = compat_ptr(pv32);
+			ctx->lpra[j].buf.len = len32;
+		}
+	} else
+#endif
+	{
+		K_COPY_FROM_USER(err, kernel, (void *)ctx->lpra, invoke->pra,
+						bufs * sizeof(*ctx->lpra));
+		if (err)
+			goto bail;
+	}
 
 	if (invokefd->fds) {
 		K_COPY_FROM_USER(err, kernel, ctx->fds, invokefd->fds,
@@ -4809,6 +4833,235 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int ioctl_num,
 	return err;
 }
 
+#ifdef CONFIG_COMPAT
+struct compat_fastrpc_ioctl_invoke {
+	compat_uint_t handle;
+	compat_uint_t sc;
+	compat_uptr_t pra;
+};
+
+struct compat_fastrpc_ioctl_invoke_fd {
+	struct compat_fastrpc_ioctl_invoke inv;
+	compat_uptr_t fds;
+};
+
+struct compat_fastrpc_ioctl_invoke_attrs {
+	struct compat_fastrpc_ioctl_invoke inv;
+	compat_uptr_t fds;
+	compat_uptr_t attrs;
+};
+
+struct compat_fastrpc_ioctl_invoke_crc {
+	struct compat_fastrpc_ioctl_invoke inv;
+	compat_uptr_t fds;
+	compat_uptr_t attrs;
+	compat_uptr_t crc;
+};
+
+struct compat_fastrpc_ioctl_mmap {
+	compat_int_t fd;
+	compat_uint_t flags;
+	compat_uptr_t vaddrin;
+	compat_size_t size;
+	compat_uptr_t vaddrout;
+};
+
+struct compat_fastrpc_ioctl_mmap_64 {
+	compat_int_t fd;
+	compat_uint_t flags;
+	compat_u64 vaddrin;
+	compat_size_t size;
+	compat_u64 vaddrout;
+};
+
+struct compat_fastrpc_ioctl_munmap {
+	compat_uptr_t vaddrout;
+	compat_size_t size;
+};
+
+struct compat_fastrpc_ioctl_munmap_64 {
+	compat_u64 vaddrout;
+	compat_size_t size;
+};
+
+struct compat_fastrpc_ioctl_init {
+	compat_uint_t flags;
+	compat_uptr_t file;
+	compat_int_t filelen;
+	compat_int_t filefd;
+	compat_uptr_t mem;
+	compat_int_t memlen;
+	compat_int_t memfd;
+};
+
+struct compat_fastrpc_ioctl_init_attrs {
+	struct compat_fastrpc_ioctl_init init;
+	compat_int_t attrs;
+	compat_int_t siglen;
+};
+
+#define COMPAT_FASTRPC_IOCTL_INVOKE \
+	_IOWR('R', 1, struct compat_fastrpc_ioctl_invoke)
+#define COMPAT_FASTRPC_IOCTL_MMAP \
+	_IOWR('R', 2, struct compat_fastrpc_ioctl_mmap)
+#define COMPAT_FASTRPC_IOCTL_MUNMAP \
+	_IOWR('R', 3, struct compat_fastrpc_ioctl_munmap)
+#define COMPAT_FASTRPC_IOCTL_INVOKE_FD \
+	_IOWR('R', 4, struct compat_fastrpc_ioctl_invoke_fd)
+#define COMPAT_FASTRPC_IOCTL_INIT \
+	_IOWR('R', 6, struct compat_fastrpc_ioctl_init)
+#define COMPAT_FASTRPC_IOCTL_INVOKE_ATTRS \
+	_IOWR('R', 7, struct compat_fastrpc_ioctl_invoke_attrs)
+#define COMPAT_FASTRPC_IOCTL_INIT_ATTRS \
+	_IOWR('R', 10, struct compat_fastrpc_ioctl_init_attrs)
+#define COMPAT_FASTRPC_IOCTL_INVOKE_CRC \
+	_IOWR('R', 11, struct compat_fastrpc_ioctl_invoke_crc)
+#define COMPAT_FASTRPC_IOCTL_MMAP_64 \
+	_IOWR('R', 14, struct compat_fastrpc_ioctl_mmap_64)
+#define COMPAT_FASTRPC_IOCTL_MUNMAP_64 \
+	_IOWR('R', 15, struct compat_fastrpc_ioctl_munmap_64)
+
+static long fastrpc_device_compat_ioctl(struct file *file, unsigned int cmd,
+					unsigned long arg)
+{
+	struct fastrpc_file *fl = (struct fastrpc_file *)file->private_data;
+	void __user *argp = compat_ptr(arg);
+	int err = 0;
+
+	err = fastrpc_check_pd_status(fl,
+			AUDIO_PDR_SERVICE_LOCATION_CLIENT_NAME);
+	if (err)
+		return err;
+
+	switch (cmd) {
+	case COMPAT_FASTRPC_IOCTL_INVOKE:
+	case COMPAT_FASTRPC_IOCTL_INVOKE_FD:
+	case COMPAT_FASTRPC_IOCTL_INVOKE_ATTRS:
+	case COMPAT_FASTRPC_IOCTL_INVOKE_CRC:
+	{
+		struct compat_fastrpc_ioctl_invoke_crc inv32 = {};
+		struct fastrpc_ioctl_invoke_crc inv = {};
+		size_t sz;
+
+		if (cmd == COMPAT_FASTRPC_IOCTL_INVOKE)
+			sz = sizeof(struct compat_fastrpc_ioctl_invoke);
+		else if (cmd == COMPAT_FASTRPC_IOCTL_INVOKE_FD)
+			sz = sizeof(struct compat_fastrpc_ioctl_invoke_fd);
+		else if (cmd == COMPAT_FASTRPC_IOCTL_INVOKE_ATTRS)
+			sz = sizeof(struct compat_fastrpc_ioctl_invoke_attrs);
+		else
+			sz = sizeof(struct compat_fastrpc_ioctl_invoke_crc);
+
+		if (copy_from_user(&inv32, argp, sz))
+			return -EFAULT;
+
+		inv.inv.handle = inv32.inv.handle;
+		inv.inv.sc = inv32.inv.sc;
+		inv.inv.pra = compat_ptr(inv32.inv.pra);
+		inv.fds = compat_ptr(inv32.fds);
+		inv.attrs = compat_ptr(inv32.attrs);
+		inv.crc = compat_ptr(inv32.crc);
+		return fastrpc_internal_invoke(fl, fl->mode, 0, &inv);
+	}
+	case COMPAT_FASTRPC_IOCTL_MMAP:
+	{
+		struct compat_fastrpc_ioctl_mmap map32;
+		struct fastrpc_ioctl_mmap map = {};
+
+		if (copy_from_user(&map32, argp, sizeof(map32)))
+			return -EFAULT;
+		map.fd = map32.fd;
+		map.flags = map32.flags;
+		map.vaddrin = (uintptr_t)compat_ptr(map32.vaddrin);
+		map.size = map32.size;
+		err = fastrpc_internal_mmap(fl, &map);
+		if (err)
+			return err;
+		map32.vaddrout = ptr_to_compat((void *)map.vaddrout);
+		if (copy_to_user(argp, &map32, sizeof(map32)))
+			return -EFAULT;
+		return 0;
+	}
+	case COMPAT_FASTRPC_IOCTL_MMAP_64:
+	{
+		struct compat_fastrpc_ioctl_mmap_64 map32;
+		struct fastrpc_ioctl_mmap map = {};
+
+		if (copy_from_user(&map32, argp, sizeof(map32)))
+			return -EFAULT;
+		map.fd = map32.fd;
+		map.flags = map32.flags;
+		map.vaddrin = (uintptr_t)map32.vaddrin;
+		map.size = map32.size;
+		err = fastrpc_internal_mmap(fl, &map);
+		if (err)
+			return err;
+		map32.vaddrout = (compat_u64)map.vaddrout;
+		if (copy_to_user(argp, &map32, sizeof(map32)))
+			return -EFAULT;
+		return 0;
+	}
+	case COMPAT_FASTRPC_IOCTL_MUNMAP:
+	{
+		struct compat_fastrpc_ioctl_munmap umap32;
+		struct fastrpc_ioctl_munmap umap = {};
+
+		if (copy_from_user(&umap32, argp, sizeof(umap32)))
+			return -EFAULT;
+		umap.vaddrout = (uintptr_t)compat_ptr(umap32.vaddrout);
+		umap.size = umap32.size;
+		return fastrpc_internal_munmap(fl, &umap);
+	}
+	case COMPAT_FASTRPC_IOCTL_MUNMAP_64:
+	{
+		struct compat_fastrpc_ioctl_munmap_64 umap32;
+		struct fastrpc_ioctl_munmap umap = {};
+
+		if (copy_from_user(&umap32, argp, sizeof(umap32)))
+			return -EFAULT;
+		umap.vaddrout = (uintptr_t)umap32.vaddrout;
+		umap.size = umap32.size;
+		return fastrpc_internal_munmap(fl, &umap);
+	}
+	case COMPAT_FASTRPC_IOCTL_INIT:
+	case COMPAT_FASTRPC_IOCTL_INIT_ATTRS:
+	{
+		struct compat_fastrpc_ioctl_init_attrs init32 = {};
+		struct fastrpc_ioctl_init_attrs init = {};
+		size_t sz = (cmd == COMPAT_FASTRPC_IOCTL_INIT) ?
+			sizeof(struct compat_fastrpc_ioctl_init) :
+			sizeof(struct compat_fastrpc_ioctl_init_attrs);
+
+		if (copy_from_user(&init32, argp, sz))
+			return -EFAULT;
+		init.init.flags = init32.init.flags;
+		init.init.file = (uintptr_t)compat_ptr(init32.init.file);
+		init.init.filelen = init32.init.filelen;
+		init.init.filefd = init32.init.filefd;
+		init.init.mem = (uintptr_t)compat_ptr(init32.init.mem);
+		init.init.memlen = init32.init.memlen;
+		init.init.memfd = init32.init.memfd;
+		init.attrs = init32.attrs;
+		init.siglen = init32.siglen;
+		if (init.init.filelen < 0 ||
+		    init.init.filelen >= INIT_FILELEN_MAX ||
+		    init.init.memlen < 0 ||
+		    init.init.memlen >= INIT_MEMLEN_MAX)
+			return -EINVAL;
+		return fastrpc_init_process(fl, &init);
+	}
+	case FASTRPC_IOCTL_SETMODE:
+	case FASTRPC_IOCTL_GETINFO:
+	case FASTRPC_IOCTL_CONTROL:
+	case FASTRPC_IOCTL_GET_DSP_INFO:
+	case FASTRPC_IOCTL_MUNMAP_FD:
+		return fastrpc_device_ioctl(file, cmd, (unsigned long)argp);
+	default:
+		return -ENOTTY;
+	}
+}
+#endif
+
 static int fastrpc_restart_notifier_cb(struct notifier_block *nb,
 					unsigned long code,
 					void *data)
@@ -4982,6 +5235,9 @@ static const struct file_operations fops = {
 	.open = fastrpc_device_open,
 	.release = fastrpc_device_release,
 	.unlocked_ioctl = fastrpc_device_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl = fastrpc_device_compat_ioctl,
+#endif
 };
 
 static const struct of_device_id fastrpc_match_table[] = {
