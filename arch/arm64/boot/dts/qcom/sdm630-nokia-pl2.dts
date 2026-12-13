@@ -1580,6 +1580,15 @@
 	status = "okay";
 };
 
+&{/soc} {
+	watchdog@17817000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0x17817000 0x1000>;
+		clocks = <&sleep_clk>;
+		timeout-sec = <30>;
+	};
+};
+
 #include "sdm630-cpu-osm.dtsi"
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
