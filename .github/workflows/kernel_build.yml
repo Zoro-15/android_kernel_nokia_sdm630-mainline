@@ -27,6 +27,7 @@ jobs:
 
       - name: Install Build Dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft*.sources || true
           sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
           sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
             bc bison flex libssl-dev libelf-dev lz4 cpio python3 curl zip gcc-aarch64-linux-gnu
