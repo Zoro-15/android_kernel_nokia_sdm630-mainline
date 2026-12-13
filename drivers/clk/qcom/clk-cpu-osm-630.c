@@ -2332,6 +2332,7 @@ static int osm_target_index(struct cpufreq_policy *policy, unsigned int index)
 
 static struct cpufreq_driver osm_cpufreq_driver = {
 	.name = "sdm630-osm",
+	.flags = CPUFREQ_IS_COOLING_DEV,
 	.init = osm_policy_init,
 	.verify = cpufreq_generic_frequency_table_verify,
 	.get = cpufreq_generic_get,
