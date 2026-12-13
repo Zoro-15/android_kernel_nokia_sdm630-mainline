@@ -10,6 +10,7 @@
 
 #include <linux/bits.h>
 #include <linux/devm-helpers.h>
+#include <linux/extcon-provider.h>
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
@@ -400,6 +401,12 @@ struct smb_chip {
 	struct iio_channel *usb_in_v_chan;
 
 	struct power_supply *chg_psy;
+	struct extcon_dev *edev;
+};
+
+static const unsigned int smb_extcon_cable[] = {
+	EXTCON_USB,
+	EXTCON_NONE,
 };
 
 static enum power_supply_property smb_properties[] = {
@@ -547,6 +554,19 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 			    val_raw);
 }
 
+static void smb_update_extcon(struct smb_chip *chip)
+{
+	int usb_online = 0;
+
+	if (!chip->edev)
+		return;
+
+	if (smb_get_prop_usb_online(chip, &usb_online) < 0)
+		return;
+
+	extcon_set_state_sync(chip->edev, EXTCON_USB, !!usb_online);
+}
+
 static void smb_status_change_work(struct work_struct *work)
 {
 	unsigned int charger_type, current_ua;
@@ -555,6 +575,8 @@ static void smb_status_change_work(struct work_struct *work)
 	struct smb_chip *chip;
 
 	chip = container_of(work, struct smb_chip, status_change_work.work);
+
+	smb_update_extcon(chip);
 
 	smb_get_prop_usb_online(chip, &usb_online);
 	if (!usb_online)
@@ -740,6 +762,7 @@ static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 {
 	struct smb_chip *chip = data;
 
+	smb_update_extcon(chip);
 	power_supply_changed(chip->chg_psy);
 
 	schedule_delayed_work(&chip->status_change_work,
@@ -993,6 +1016,16 @@ static int smb_probe(struct platform_device *pdev)
 	if (rc)
 		return dev_err_probe(chip->dev, rc,
 				     "Failed to init status change work\n");
+
+	chip->edev = devm_extcon_dev_allocate(chip->dev, smb_extcon_cable);
+	if (IS_ERR(chip->edev))
+		return dev_err_probe(chip->dev, PTR_ERR(chip->edev),
+				     "Failed to allocate extcon device\n");
+
+	rc = devm_extcon_dev_register(chip->dev, chip->edev);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Failed to register extcon device\n");
 
 	rc = (chip->batt_info->voltage_max_design_uv - 3487500) / 7500 + 1;
 	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
