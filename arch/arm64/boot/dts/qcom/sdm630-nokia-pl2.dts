@@ -1599,7 +1599,12 @@
 	ipa: ipa@14780000 {
 		compatible = "qcom,ipa-lite-v2.6";
 		reg = <0x14780000 0x4effc>;
-		clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+		clocks = <&rpmcc RPM_SMD_IPA_CLK>,
+			 <&rpmcc RPM_SMD_AGGR2_NOC_CLK>;
+		clock-names = "core", "a2noc";
+		interconnects = <&a2noc MASTER_IPA &a2noc SLAVE_A2NOC_SNOC>,
+				<&gnoc MASTER_APSS_PROC &snoc SLAVE_IPA>;
+		interconnect-names = "ipa-ddr", "apps-ipa";
 		interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
 			     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "ipa", "dma";
