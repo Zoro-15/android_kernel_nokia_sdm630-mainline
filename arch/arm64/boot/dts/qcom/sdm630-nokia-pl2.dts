@@ -491,7 +491,7 @@
 		compatible = "goodix,gt1152", "goodix,gt1151";
 		reg = <0x5d>;
 		interrupt-parent = <&tlmm>;
-		interrupts = <67 IRQ_TYPE_EDGE_FALLING>;
+		interrupts = <67 IRQ_TYPE_EDGE_RISING>;
 		irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 		touchscreen-size-x = <1080>;
@@ -1513,7 +1513,7 @@
 		pins = "gpio67";
 		function = "gpio";
 		drive-strength = <8>;
-		bias-pull-up;
+		bias-disable;
 	};
 
 	ts_rst: ts-rst-state {
