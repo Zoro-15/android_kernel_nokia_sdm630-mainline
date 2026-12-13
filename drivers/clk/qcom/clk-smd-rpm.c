@@ -5,6 +5,7 @@
  */
 
 #include <linux/cleanup.h>
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/err.h>
 #include <linux/export.h>
@@ -1106,6 +1107,8 @@ static struct clk_smd_rpm *sdm660_clks[] = {
 	[RPM_SMD_LN_BB_CLK2_A_PIN] = &clk_smd_rpm_ln_bb_clk2_a_pin,
 	[RPM_SMD_LN_BB_CLK3_PIN] = &clk_smd_rpm_ln_bb_clk3_pin,
 	[RPM_SMD_LN_BB_CLK3_A_PIN] = &clk_smd_rpm_ln_bb_clk3_a_pin,
+	[RPM_SMD_MMSSNOC_AXI_CLK] = &clk_smd_rpm_mmssnoc_axi_rpm_clk,
+	[RPM_SMD_MMSSNOC_AXI_CLK_A] = &clk_smd_rpm_mmssnoc_axi_rpm_a_clk,
 };
 
 static const struct rpm_smd_clk_desc rpm_clk_sdm660 = {
@@ -1395,6 +1398,18 @@ static int rpm_smd_clk_probe(struct platform_device *pdev)
 		ret = devm_clk_hw_register(&pdev->dev, &rpm_smd_clks[i]->hw);
 		if (ret)
 			goto err;
+	}
+
+	if (desc == &rpm_clk_sdm660) {
+		/*
+		 * Keep mmssnoc_axi enabled so display scanout never loses its
+		 * NoC clock when unused clocks are gated.
+		 */
+		struct clk *axi = devm_clk_hw_get_clk(&pdev->dev,
+				&clk_smd_rpm_mmssnoc_axi_rpm_clk.hw, NULL);
+
+		if (!IS_ERR(axi))
+			clk_prepare_enable(axi);
 	}
 
 	ret = devm_of_clk_add_hw_provider(&pdev->dev, qcom_smdrpm_clk_hw_get,
