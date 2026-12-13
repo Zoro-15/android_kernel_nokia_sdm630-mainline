@@ -132,6 +132,95 @@ static int write_pid1_rel_str(int pid1_root_fd, const char *rel_path,
 	return rc;
 }
 
+static int read_pid1_rel_str(int pid1_root_fd, const char *rel_path,
+			     char *buf, size_t len)
+{
+	int fd;
+	ssize_t n;
+
+	if (pid1_root_fd < 0 || !buf || len == 0)
+		return -1;
+	fd = openat(pid1_root_fd, rel_path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, len - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	buf[n] = '\0';
+	while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
+		buf[--n] = '\0';
+	return 0;
+}
+
+static int is_powerhal_init_done(int pid1_root_fd, int cached_mnt_ns_fd)
+{
+	struct stat st;
+	int pipefd[2];
+	pid_t pid;
+	char buf[16];
+	ssize_t n;
+	int status = 0;
+
+	if (pid1_root_fd < 0)
+		return 0;
+	if (fstatat(pid1_root_fd, "system/bin/getprop", &st, 0) != 0)
+		return 0;
+	if (pipe2(pipefd, O_CLOEXEC) != 0)
+		return 0;
+
+	pid = fork();
+	if (pid < 0) {
+		close(pipefd[0]);
+		close(pipefd[1]);
+		return 0;
+	}
+	if (pid == 0) {
+		int ns_fd;
+		int null_fd;
+		char *const argv[] = {
+			"/system/bin/getprop",
+			"vendor.powerhal.init",
+			NULL
+		};
+		char *const envp[] = {
+			"PATH=/system/bin:/vendor/bin",
+			NULL
+		};
+
+		close(pipefd[0]);
+		ns_fd = open("/proc/1/ns/mnt", O_RDONLY | O_CLOEXEC);
+		if (ns_fd < 0 && cached_mnt_ns_fd >= 0)
+			ns_fd = cached_mnt_ns_fd;
+		if (ns_fd < 0 || setns(ns_fd, CLONE_NEWNS) != 0)
+			_exit(126);
+		close(ns_fd);
+		if (fchdir(pid1_root_fd) != 0 || chroot(".") != 0 || chdir("/") != 0)
+			_exit(126);
+		null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+		if (null_fd >= 0) {
+			(void)dup2(null_fd, STDIN_FILENO);
+			(void)dup2(null_fd, STDERR_FILENO);
+			if (null_fd > STDERR_FILENO)
+				close(null_fd);
+		}
+		(void)dup2(pipefd[1], STDOUT_FILENO);
+		close(pipefd[1]);
+		execve("/system/bin/getprop", argv, envp);
+		_exit(127);
+	}
+
+	close(pipefd[1]);
+	n = read(pipefd[0], buf, sizeof(buf) - 1);
+	close(pipefd[0]);
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	return buf[0] == '1';
+}
+
 static int is_supported_blk_fs(const char *fstype)
 {
 	return strcmp(fstype, "ext4") == 0 || strcmp(fstype, "f2fs") == 0;
@@ -781,7 +870,8 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 
 		if (pid1_root_fd >= 0) {
 			static int l2_avs_set;
-			static int cpuset_tuned;
+			static int powerhal_init_seen;
+			static uint64_t last_cpuset_check_ms;
 
 			if (!l2_avs_set &&
 			    write_pid1_rel_str(
@@ -791,13 +881,33 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 				l2_avs_set = 1;
 				kmsg_diag_print("enabled OSM l2_saw_avs=1");
 			}
-			if (!cpuset_tuned && elapsed_ms >= 45000 &&
-			    write_pid1_rel_str(
-				    pid1_root_fd,
-				    "dev/cpuset/system-background/cpus",
-				    "4-7\n") == 0) {
-				cpuset_tuned = 1;
-				kmsg_diag_print("set system-background cpus=4-7");
+			if (elapsed_ms >= 15000 &&
+			    (now_ms - last_cpuset_check_ms >= 2000)) {
+				last_cpuset_check_ms = now_ms;
+				if (!powerhal_init_seen &&
+				    is_powerhal_init_done(pid1_root_fd,
+							  pid1_mnt_ns_fd)) {
+					powerhal_init_seen = 1;
+					kmsg_diag_print("observed vendor.powerhal.init=1");
+				}
+				if (powerhal_init_seen) {
+					char cpus_buf[32];
+
+					if (read_pid1_rel_str(
+						    pid1_root_fd,
+						    "dev/cpuset/system-background/cpus",
+						    cpus_buf,
+						    sizeof(cpus_buf)) == 0 &&
+					    strcmp(cpus_buf, "4-7") != 0 &&
+					    write_pid1_rel_str(
+						    pid1_root_fd,
+						    "dev/cpuset/system-background/cpus",
+						    "4-7\n") == 0) {
+						kmsg_diag_print(
+							"set system-background cpus=4-7 (was %s)",
+							cpus_buf);
+					}
+				}
 			}
 		}
 
