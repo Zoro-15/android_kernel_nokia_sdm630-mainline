@@ -150,7 +150,23 @@ static struct platform_driver qcom_pon_driver = {
 		.of_match_table = qcom_pon_id_table,
 	},
 };
-module_platform_driver(qcom_pon_driver);
+
+/*
+ * Register early: warm reset is only armed once qcom-pon binds, and an early
+ * panic or watchdog bite before device_initcall resets as a hard power cut
+ * that wipes ramoops.
+ */
+static int __init qcom_pon_driver_init(void)
+{
+	return platform_driver_register(&qcom_pon_driver);
+}
+subsys_initcall(qcom_pon_driver_init);
+
+static void __exit qcom_pon_driver_exit(void)
+{
+	platform_driver_unregister(&qcom_pon_driver);
+}
+module_exit(qcom_pon_driver_exit);
 
 MODULE_DESCRIPTION("Qualcomm Power On driver");
 MODULE_LICENSE("GPL v2");
