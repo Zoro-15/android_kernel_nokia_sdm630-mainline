@@ -1599,6 +1599,9 @@
 	ipa: ipa@14780000 {
 		compatible = "qcom,ipa-lite-v2.6";
 		reg = <0x14780000 0x4effc>;
+		iommus = <&anoc2_smmu 0x19c0>,
+			 <&anoc2_smmu 0x19c1>,
+			 <&anoc2_smmu 0x19c2>;
 		clocks = <&rpmcc RPM_SMD_IPA_CLK>,
 			 <&rpmcc RPM_SMD_AGGR2_NOC_CLK>;
 		clock-names = "core", "a2noc";
