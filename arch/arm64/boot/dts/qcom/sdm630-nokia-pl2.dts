@@ -1552,6 +1552,9 @@
 
 &usb3 {
 	qcom,select-utmi-as-pipe-clk;
+	interconnects = <&a2noc 8 &a2noc 10>,
+			<&gnoc 0 &cnoc 34>;
+	interconnect-names = "usb-ddr", "apps-usb";
 
 	status = "okay";
 };
@@ -1562,7 +1565,7 @@
 	phy-names = "usb2-phy";
 
 	dr_mode = "peripheral";
-	extcon = <&extcon_usb>;
+	extcon = <&pm660_charger>;
 };
 
 &venus {
