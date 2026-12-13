@@ -1302,6 +1302,11 @@ static const struct net_proto_family qrtr_family = {
 	.create	= qrtr_create,
 };
 
+static bool userspace_ns;
+module_param(userspace_ns, bool, 0444);
+MODULE_PARM_DESC(userspace_ns,
+		 "Defer QRTR_PORT_CTRL nameserver ownership to userspace qrtr-ns");
+
 static int __init qrtr_proto_init(void)
 {
 	int rc;
@@ -1314,9 +1319,11 @@ static int __init qrtr_proto_init(void)
 	if (rc)
 		goto err_proto;
 
-	rc = qrtr_ns_init();
-	if (rc)
-		goto err_sock;
+	if (!userspace_ns) {
+		rc = qrtr_ns_init();
+		if (rc)
+			goto err_sock;
+	}
 
 	return 0;
 
@@ -1330,7 +1337,8 @@ postcore_initcall(qrtr_proto_init);
 
 static void __exit qrtr_proto_fini(void)
 {
-	qrtr_ns_remove();
+	if (!userspace_ns)
+		qrtr_ns_remove();
 	sock_unregister(qrtr_family.family);
 	proto_unregister(&qrtr_proto);
 }
