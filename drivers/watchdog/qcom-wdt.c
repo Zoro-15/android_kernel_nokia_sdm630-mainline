@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/suspend.h>
 #include <linux/watchdog.h>
 
 enum wdt_reg {
@@ -52,6 +53,7 @@ struct qcom_wdt {
 	unsigned long		rate;
 	void __iomem		*base;
 	const u32		*layout;
+	struct notifier_block	pm_nb;
 };
 
 static void __iomem *wdt_addr(struct qcom_wdt *wdt, enum wdt_reg reg)
@@ -91,7 +93,10 @@ static int qcom_wdt_stop(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 
+	writel(1, wdt_addr(wdt, WDT_RST));
 	writel(0, wdt_addr(wdt, WDT_EN));
+	/* Ensure disable reaches the hardware before entering idle/suspend */
+	readl(wdt_addr(wdt, WDT_EN));
 	return 0;
 }
 
@@ -246,6 +251,34 @@ static int qcom_wdt_get_bootstatus(struct device *dev, struct qcom_wdt *wdt,
 	return 0;
 }
 
+static int qcom_wdt_pm_notify(struct notifier_block *nb,
+			      unsigned long action, void *data)
+{
+	struct qcom_wdt *wdt = container_of(nb, struct qcom_wdt, pm_nb);
+
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+		if (watchdog_active(&wdt->wdd) ||
+		    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
+			qcom_wdt_stop(&wdt->wdd);
+		break;
+	case PM_POST_SUSPEND:
+		if (watchdog_active(&wdt->wdd) ||
+		    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
+			qcom_wdt_start(&wdt->wdd);
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static void qcom_wdt_pm_unregister(void *data)
+{
+	struct qcom_wdt *wdt = data;
+
+	unregister_pm_notifier(&wdt->pm_nb);
+}
+
 static int qcom_wdt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -354,6 +387,15 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
+	if (ret)
+		return ret;
+
+	wdt->pm_nb.notifier_call = qcom_wdt_pm_notify;
+	ret = register_pm_notifier(&wdt->pm_nb);
+	if (ret)
+		return ret;
+
+	ret = devm_add_action_or_reset(dev, qcom_wdt_pm_unregister, wdt);
 	if (ret)
 		return ret;
 
