@@ -35,6 +35,84 @@
 #include "clk-regmap.h"
 #include "clk-rcg.h"
 
+/*
+ * Log any secure write rejected by TZ rather than silently leaving the OSM
+ * sequencer unloaded on the auxiliary clock.
+ */
+static inline int osm_scm_io_writel(phys_addr_t addr, u32 val)
+{
+	int rc = qcom_scm_io_writel(addr, val);
+
+	if (rc)
+		pr_err("OSM: secure write of %pa failed, rc=%d\n", &addr, rc);
+	return rc;
+}
+#undef qcom_scm_io_writel
+#define qcom_scm_io_writel osm_scm_io_writel
+
+#define SAW_AVS_CTL	0x904
+#define SAW_AVS_LIMIT	0x908
+
+static const phys_addr_t l2_saw_base[] = { 0x17912000, 0x17812000 };
+static bool l2_saw_avs;
+static bool l2_saw_avs_done;
+static DEFINE_MUTEX(l2_saw_avs_lock);
+
+static int l2_saw_avs_enable(void)
+{
+	struct device_node *np;
+	int c;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,clk-cpu-osm-sdm630");
+	if (!np)
+		return -ENODEV;
+	of_node_put(np);
+
+	for (c = 0; c < ARRAY_SIZE(l2_saw_base); c++) {
+		void __iomem *base = ioremap(l2_saw_base[c], SZ_4K);
+
+		if (!base)
+			return -ENOMEM;
+		writel_relaxed(0x1010031, base + SAW_AVS_CTL);
+		writel_relaxed(0x4580458, base + SAW_AVS_LIMIT);
+		wmb();
+		iounmap(base);
+	}
+	pr_info("OSM: L2 SAW AVS enabled\n");
+	return 0;
+}
+
+static int l2_saw_avs_apply(void)
+{
+	int rc = 0;
+
+	mutex_lock(&l2_saw_avs_lock);
+	if (!l2_saw_avs_done) {
+		rc = l2_saw_avs_enable();
+		if (!rc)
+			l2_saw_avs_done = true;
+	}
+	mutex_unlock(&l2_saw_avs_lock);
+	return rc;
+}
+
+static int l2_saw_avs_set(const char *val, const struct kernel_param *kp)
+{
+	int rc = param_set_bool(val, kp);
+
+	if (!rc && l2_saw_avs)
+		rc = l2_saw_avs_apply();
+	return rc;
+}
+
+static const struct kernel_param_ops l2_saw_avs_ops = {
+	.set = l2_saw_avs_set,
+	.get = param_get_bool,
+};
+module_param_cb(l2_saw_avs, &l2_saw_avs_ops, &l2_saw_avs, 0644);
+MODULE_PARM_DESC(l2_saw_avs,
+		 "Enable L2 SAW AVS for CPRh/OSM CPU frequency scaling");
+
 
 enum {
 	LMH_LITE_CLK_SRC,
