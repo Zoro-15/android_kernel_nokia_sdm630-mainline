@@ -439,6 +439,7 @@
 
 &adsp_pil {
 	firmware-name = "adsp.mdt";
+	qcom,sysfs-boot-name = "boot_adsp";
 };
 
 &blsp2_uart1 {
