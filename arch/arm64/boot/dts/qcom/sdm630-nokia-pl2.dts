@@ -485,6 +485,7 @@
 		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
+		status = "disabled";
 	};
 
 	touchscreen@5d {
@@ -494,6 +495,8 @@
 		interrupts = <67 IRQ_TYPE_EDGE_RISING>;
 		irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
+		AVDD28-supply = <&vreg_l6b_3p3>;
+		VDDIO-supply = <&vreg_l11a_1p8>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <1920>;
 	};
