@@ -54,6 +54,33 @@ static struct workqueue_struct *diag_sink_wq;
 static void *diag_sink_buf;
 static DEFINE_MUTEX(diag_sink_buf_lock);
 
+static int diag_sink_announce(struct diag_sink *sink)
+{
+	struct sockaddr_qrtr sq = { .sq_family = AF_QIPCRTR };
+	struct qrtr_ctrl_pkt pkt = {};
+	struct msghdr msg = {};
+	struct kvec iv = { &pkt, sizeof(pkt) };
+	int ret;
+
+	ret = kernel_getsockname(sink->sock, (struct sockaddr *)&sq);
+	if (ret < 0)
+		return ret;
+
+	/* Announce the server to the name service, as diagfwd_socket did */
+	pkt.cmd = cpu_to_le32(QRTR_TYPE_NEW_SERVER);
+	pkt.server.service = cpu_to_le32(DIAG_SVC_ID);
+	pkt.server.instance = cpu_to_le32(sink->instance);
+	pkt.server.node = cpu_to_le32(sq.sq_node);
+	pkt.server.port = cpu_to_le32(sq.sq_port);
+
+	sq.sq_node = QRTR_NODE_BCAST;
+	sq.sq_port = QRTR_PORT_CTRL;
+	msg.msg_name = &sq;
+	msg.msg_namelen = sizeof(sq);
+
+	return kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
+}
+
 static void diag_sink_drain(struct work_struct *work)
 {
 	struct diag_sink *sink = container_of(work, struct diag_sink, work);
@@ -67,6 +94,8 @@ static void diag_sink_drain(struct work_struct *work)
 		iv.iov_len = DIAG_SINK_BUF_SIZE;
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
+		if (ret == -ENETRESET)
+			diag_sink_announce(sink);
 	} while (ret > 0 || ret == -ENETRESET);
 	mutex_unlock(&diag_sink_buf_lock);
 }
@@ -85,9 +114,6 @@ static void diag_sink_data_ready(struct sock *sk)
 static int diag_sink_open(struct diag_sink *sink)
 {
 	struct sockaddr_qrtr sq = { .sq_family = AF_QIPCRTR };
-	struct qrtr_ctrl_pkt pkt = {};
-	struct msghdr msg = {};
-	struct kvec iv = { &pkt, sizeof(pkt) };
 	int ret;
 
 	ret = sock_create_kern(&init_net, AF_QIPCRTR, SOCK_DGRAM, PF_QIPCRTR,
@@ -103,9 +129,6 @@ static int diag_sink_open(struct diag_sink *sink)
 	ret = kernel_bind(sink->sock, (struct sockaddr *)&sq, sizeof(sq));
 	if (ret)
 		goto release;
-	ret = kernel_getsockname(sink->sock, (struct sockaddr *)&sq);
-	if (ret < 0)
-		goto release;
 
 	INIT_WORK(&sink->work, diag_sink_drain);
 	write_lock_bh(&sink->sock->sk->sk_callback_lock);
@@ -114,19 +137,7 @@ static int diag_sink_open(struct diag_sink *sink)
 	sink->sock->sk->sk_error_report = diag_sink_data_ready;
 	write_unlock_bh(&sink->sock->sk->sk_callback_lock);
 
-	/* Announce the server to the name service, as diagfwd_socket did */
-	pkt.cmd = cpu_to_le32(QRTR_TYPE_NEW_SERVER);
-	pkt.server.service = cpu_to_le32(DIAG_SVC_ID);
-	pkt.server.instance = cpu_to_le32(sink->instance);
-	pkt.server.node = cpu_to_le32(sq.sq_node);
-	pkt.server.port = cpu_to_le32(sq.sq_port);
-
-	sq.sq_node = QRTR_NODE_BCAST;
-	sq.sq_port = QRTR_PORT_CTRL;
-	msg.msg_name = &sq;
-	msg.msg_namelen = sizeof(sq);
-
-	ret = kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
+	ret = diag_sink_announce(sink);
 	if (ret < 0)
 		goto release;
 
