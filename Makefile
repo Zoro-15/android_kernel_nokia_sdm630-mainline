@@ -1394,7 +1394,7 @@ quiet_cmd_headers_install = INSTALL $(INSTALL_HDR_PATH)/include
       cmd_headers_install = \
 	mkdir -p $(INSTALL_HDR_PATH); \
 	rsync -mrl --include='*/' --include='*\.h' --exclude='*' \
-	usr/include $(INSTALL_HDR_PATH)
+	usr/include usr/audio $(INSTALL_HDR_PATH)
 
 PHONY += headers_install
 headers_install: headers
@@ -1411,6 +1411,7 @@ ifdef HEADER_ARCH
 else
 	$(Q)$(MAKE) $(hdr-inst)=include/uapi
 	$(Q)$(MAKE) $(hdr-inst)=arch/$(SRCARCH)/include/uapi
+	$(Q)$(MAKE) $(hdr-inst)=techpack/audio/include/uapi-audio dst=usr/audio/include/uapi
 endif
 
 ifdef CONFIG_HEADERS_INSTALL

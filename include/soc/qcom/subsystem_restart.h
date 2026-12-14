@@ -8,4 +8,26 @@
 
 #define SUBSYS_MODEM	"modem"
 
+static inline void *subsystem_get(const char *name)
+{
+	return NULL;
+}
+
+static inline void *subsystem_get_with_fwname(const char *name,
+						const char *fw_name)
+{
+	return NULL;
+}
+
+static inline void subsystem_put(void *subsystem)
+{
+}
+
+struct subsys_device;
+
+static inline int subsystem_restart_dev(struct subsys_device *dev)
+{
+	return 0;
+}
+
 #endif
