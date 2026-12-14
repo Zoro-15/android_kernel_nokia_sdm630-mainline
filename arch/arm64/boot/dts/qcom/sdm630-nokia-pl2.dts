@@ -43,6 +43,14 @@
 		serial1 = &blsp2_uart1;
 		mmc0 = &sdhc_1;
 		mmc1 = &sdhc_2;
+		i2c1 = &blsp_i2c1;
+		i2c2 = &blsp_i2c2;
+		i2c3 = &blsp_i2c3;
+		i2c4 = &blsp_i2c4;
+		i2c5 = &blsp_i2c5;
+		i2c6 = &blsp_i2c6;
+		i2c7 = &blsp_i2c7;
+		i2c8 = &blsp_i2c8;
 	};
 	
 	chosen {
@@ -1727,3 +1735,5 @@
 &cpu7 {
 	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
 };
+
+#include "sdm630-nokia-pl2-audio.dtsi"
