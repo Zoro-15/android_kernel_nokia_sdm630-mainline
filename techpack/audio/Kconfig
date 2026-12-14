@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+menuconfig TECHPACK_AUDIO
+	bool "Qualcomm Techpack Audio (CAF 4.19)"
+	depends on ARCH_QCOM && SND_SOC
+	select SND_HWDEP
+	select SND_SOC_COMPRESS
+	help
+	  Enables CAF 4.19 techpack/audio QDSP6, APR, internal SDM660 codec,
+	  SoundWire, MBHC, and PL2 SmartAmp drivers built as *_dlkm.ko modules.
+
+if TECHPACK_AUDIO
+
+config FIH_SDM630_SDM660_PROJS
+	bool "FIH SDM630/SDM660 (Nokia PL2) audio quirks"
+	default y
+
+config MSM_QDSP6_APRV2_RPMSG
+	tristate "CAF APRv2 RPMSG driver"
+	depends on RPMSG
+	default m
+
+config WCD_DSP_GLINK
+	tristate "WCD DSP GLink driver"
+	depends on RPMSG
+	default m
+
+config PINCTRL_LPI_LEGACY
+	tristate "CAF Legacy LPI pinctrl driver"
+	depends on PINCTRL
+	default m
+
+config PINCTRL_WCD
+	tristate "CAF WCD pinctrl driver"
+	depends on PINCTRL
+	default m
+
+config TECHPACK_AUDIO_SOUNDWIRE
+	tristate "CAF SoundWire core driver"
+	default m
+
+config SOUNDWIRE_WCD_CTRL
+	tristate "CAF SoundWire WCD controller driver"
+	depends on TECHPACK_AUDIO_SOUNDWIRE
+	default m
+
+config SND_EVENT
+	tristate "CAF sound event notification helper"
+	default m
+
+config SND_SOC_MSM_QDSP6V2_INTF
+	tristate "CAF QDSP6v2 DSP core (q6_dlkm)"
+	depends on MSM_QDSP6_APRV2_RPMSG
+	default m
+
+config MSM_ADSP_LOADER
+	tristate "CAF ADSP loader"
+	default m
+
+config MSM_QDSP6_NOTIFIER
+	tristate "CAF QDSP6 SSR/notifier (q6_notifier_dlkm)"
+	default m
+
+config DIGITAL_CDC_RSC_MGR
+	bool "CAF digital CDC resource manager"
+	default y
+
+config DTS_SRS_TM
+	bool "CAF DTS SRS TM config"
+	default y
+
+config AFE_HWDEP
+	bool "CAF AFE calibration hwdep"
+	default y
+
+config XT_LOGGING
+	bool "CAF speaker protection XT logging"
+	default y
+
+config SND_SOC_QDSP6V2
+	tristate "CAF QDSP6v2 ASoC platform drivers (platform_dlkm)"
+	depends on SND_SOC_MSM_QDSP6V2_INTF
+	default m
+
+config QTI_PP
+	bool "CAF QTI post-processing config"
+	default y
+
+config SND_HWDEP_ROUTING
+	bool "CAF hwdep routing devdep support"
+	default y
+
+config DOLBY_DS2
+	bool "CAF Dolby DS2 DAP config"
+	default y
+
+config DOLBY_LICENSE
+	bool "CAF Dolby license DAP config"
+	default y
+
+config DTS_EAGLE
+	bool "CAF DTS Eagle config"
+	default y
+
+config SND_SOC_MSM_STUB
+	tristate "CAF MSM stub codec (stub_dlkm)"
+	default m
+
+config SND_SOC_MSM_HDMI_CODEC_RX
+	tristate "CAF MSM HDMI RX codec (hdmi_dlkm)"
+	default m
+
+config WCD9XXX_CODEC_CORE_V2
+	tristate "CAF WCD core/pinctrl/supply/cal hwdep (wcd_core_dlkm)"
+	default m
+
+config SND_SOC_WCD_MBHC
+	tristate "CAF WCD MBHC headset helper (mbhc_dlkm)"
+	default m
+
+config SND_SOC_WCD_MBHC_ADC
+	bool "CAF WCD MBHC ADC detection"
+	default y
+
+config SND_SOC_WCD_MBHC_LEGACY
+	bool "CAF WCD MBHC legacy detection"
+	default y
+
+config SND_SOC_ANALOG_CDC
+	tristate "CAF SDM660 PMIC analog codec (analog_cdc_dlkm)"
+	default m
+
+config SND_SOC_DIGITAL_CDC
+	tristate "CAF SDM660 digital codec (digital_cdc_dlkm)"
+	default m
+
+config SND_SOC_MSM_SDW
+	tristate "CAF MSM SoundWire codec (msm_sdw_dlkm)"
+	default m
+
+config SND_SOC_TFA9891
+	tristate "NXP TFA9891 SmartAmp codec"
+	depends on I2C
+	select REGMAP_I2C
+	default m
+
+config SND_SOC_TAS2557
+	tristate "TI TAS2557 SmartAmp codec"
+	depends on I2C
+	select REGMAP_I2C
+	default m
+
+config TAS2557_REGMAP
+	bool "TAS2557 regmap support"
+	depends on SND_SOC_TAS2557
+	default y
+
+config TAS2557_CODEC
+	bool "TAS2557 ASoC codec support"
+	depends on SND_SOC_TAS2557
+	default y
+
+config TAS2557_MISC
+	bool "TAS2557 misc/tiload support"
+	depends on SND_SOC_TAS2557
+	default y
+
+config SND_SOC_SDM660
+	bool "CAF SDM660 common machine helpers"
+	default y
+
+config SND_SOC_INT_CODEC
+	tristate "CAF SDM660 internal codec sound card (machine_dlkm)"
+	depends on SND_SOC_QDSP6V2 && SND_SOC_SDM660
+	default m
+
+endif # TECHPACK_AUDIO
