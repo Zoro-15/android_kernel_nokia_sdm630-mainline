@@ -12,6 +12,7 @@
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
+#include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -25,6 +26,8 @@
 #include <linux/soc/qcom/mdt_loader.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
+#include <linux/sysfs.h>
+#include <linux/workqueue.h>
 
 #include "qcom_common.h"
 #include "qcom_pil_info.h"
@@ -117,6 +120,11 @@ struct qcom_pas {
 	struct qcom_rproc_ssr ssr_subdev;
 	struct qcom_rproc_sns_reg sns_reg_subdev;
 	struct qcom_sysmon *sysmon;
+
+	/* Downstream style /sys/kernel/<name>/boot, see qcom_pas_sysfs_boot_init() */
+	struct kobject *boot_kobj;
+	struct kobj_attribute boot_attr;
+	struct work_struct boot_work;
 
 	struct qcom_scm_pas_metadata pas_metadata;
 	struct qcom_scm_pas_metadata dtb_pas_metadata;
@@ -677,6 +685,78 @@ static void qcom_pas_unassign_memory_region(struct qcom_pas *pas)
 	}
 }
 
+/*
+ * Android userspace for msm-4.x kernels boots the DSPs itself, once the
+ * firmware partition is mounted, with "write /sys/kernel/boot_adsp/boot 1"
+ * in init.qcom.rc. With "qcom,sysfs-boot-name" in DT, keep the remoteproc
+ * from booting at probe (its firmware isn't reachable that early) and
+ * provide that file instead.
+ */
+static void qcom_pas_sysfs_boot_work(struct work_struct *work)
+{
+	struct qcom_pas *pas = container_of(work, struct qcom_pas, boot_work);
+	int ret;
+
+	ret = rproc_boot(pas->rproc);
+	if (ret)
+		dev_err(pas->dev, "boot from sysfs failed: %d\n", ret);
+}
+
+static ssize_t qcom_pas_sysfs_boot_store(struct kobject *kobj,
+					 struct kobj_attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct qcom_pas *pas = container_of(attr, struct qcom_pas, boot_attr);
+	bool boot;
+
+	if (kstrtobool(buf, &boot))
+		return -EINVAL;
+
+	if (boot && pas->rproc->state == RPROC_OFFLINE)
+		schedule_work(&pas->boot_work);
+
+	return count;
+}
+
+static int qcom_pas_sysfs_boot_init(struct qcom_pas *pas)
+{
+	const char *name;
+	int ret;
+
+	if (of_property_read_string(pas->dev->of_node, "qcom,sysfs-boot-name",
+				    &name))
+		return 0;
+
+	pas->rproc->auto_boot = false;
+	INIT_WORK(&pas->boot_work, qcom_pas_sysfs_boot_work);
+
+	pas->boot_kobj = kobject_create_and_add(name, kernel_kobj);
+	if (!pas->boot_kobj)
+		return -ENOMEM;
+
+	sysfs_attr_init(&pas->boot_attr.attr);
+	pas->boot_attr.attr.name = "boot";
+	pas->boot_attr.attr.mode = 0220;
+	pas->boot_attr.store = qcom_pas_sysfs_boot_store;
+	ret = sysfs_create_file(pas->boot_kobj, &pas->boot_attr.attr);
+	if (ret) {
+		kobject_put(pas->boot_kobj);
+		pas->boot_kobj = NULL;
+	}
+
+	return ret;
+}
+
+static void qcom_pas_sysfs_boot_remove(struct qcom_pas *pas)
+{
+	if (!pas->boot_kobj)
+		return;
+
+	sysfs_remove_file(pas->boot_kobj, &pas->boot_attr.attr);
+	kobject_put(pas->boot_kobj);
+	cancel_work_sync(&pas->boot_work);
+}
+
 static int qcom_pas_probe(struct platform_device *pdev)
 {
 	const struct qcom_pas_data *desc;
@@ -781,9 +861,16 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	}
 
 	qcom_add_ssr_subdev(rproc, &pas->ssr_subdev, desc->ssr_name);
-	ret = rproc_add(rproc);
+
+	ret = qcom_pas_sysfs_boot_init(pas);
 	if (ret)
 		goto remove_ssr_sysmon;
+
+	ret = rproc_add(rproc);
+	if (ret) {
+		qcom_pas_sysfs_boot_remove(pas);
+		goto remove_ssr_sysmon;
+	}
 
 	return 0;
 
@@ -810,6 +897,7 @@ static void qcom_pas_remove(struct platform_device *pdev)
 {
 	struct qcom_pas *pas = platform_get_drvdata(pdev);
 
+	qcom_pas_sysfs_boot_remove(pas);
 	rproc_del(pas->rproc);
 
 	qcom_q6v5_deinit(&pas->q6v5);
@@ -1491,7 +1579,7 @@ static const struct of_device_id qcom_pas_of_match[] = {
 	{ .compatible = "qcom,sc8280xp-adsp-pas", .data = &sm8250_adsp_resource},
 	{ .compatible = "qcom,sc8280xp-nsp0-pas", .data = &sc8280xp_nsp0_resource},
 	{ .compatible = "qcom,sc8280xp-nsp1-pas", .data = &sc8280xp_nsp1_resource},
-	{ .compatible = "qcom,sdm660-adsp-pas", .data = &adsp_resource_init},
+	{ .compatible = "qcom,sdm660-adsp-pas", .data = &msm8996_adsp_resource},
 	{ .compatible = "qcom,sdm660-cdsp-pas", .data = &cdsp_resource_init},
 	{ .compatible = "qcom,sdm845-adsp-pas", .data = &sdm845_adsp_resource_init},
 	{ .compatible = "qcom,sdm845-cdsp-pas", .data = &sdm845_cdsp_resource_init},
