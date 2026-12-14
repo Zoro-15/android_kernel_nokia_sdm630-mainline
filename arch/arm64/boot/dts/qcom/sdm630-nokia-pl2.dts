@@ -273,6 +273,7 @@
 &adreno_gpu {
 	compatible = "qcom,kgsl-3d0", "qcom,adreno-508.0";
 	status = "okay";
+	#cooling-cells = <2>;
 	#address-cells = <1>;
 	#size-cells = <1>;
 
@@ -1580,6 +1581,115 @@
 	status = "okay";
 };
 
+&{/smp2p-adsp} {
+	sleepstate_smp2p_out: sleepstate-out {
+		qcom,entry-name = "sleepstate";
+		#qcom,smem-state-cells = <1>;
+	};
+
+	sleepstate_smp2p_in: sleepstate-in {
+		qcom,entry-name = "sleepstate_see";
+		interrupt-controller;
+		#interrupt-cells = <2>;
+	};
+};
+
+&{/} {
+	smp2p-sleepstate {
+		compatible = "qcom,smp2p-sleepstate";
+		qcom,smem-states = <&sleepstate_smp2p_out 0>;
+		interrupt-parent = <&sleepstate_smp2p_in>;
+		interrupts = <0 0>;
+		interrupt-names = "smp2p-sleepstate-in";
+	};
+};
+
+&{/thermal-zones/cpu0-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu0_alert0>;
+			cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu1-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu1_alert0>;
+			cooling-device = <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu2-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu2_alert0>;
+			cooling-device = <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpu3-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&cpu3_alert0>;
+			cooling-device = <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/pwr-cluster-thermal} {
+	cooling-maps {
+		map0 {
+			trip = <&pwr_cluster_alert0>;
+			cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+					 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
 #include "sdm630-cpu-osm.dtsi"
 #include "dsi-panel-fih-ft8716-1080p-video-pl2.dtsi"
 #include "dsi-panel-r69338-1080p-video.dtsi"
+
+/*
+ * PL2 TZ firmware enforces PSCI OSI mode and rejects PC mode (-3), so the flat
+ * uncoordinated cluster-sleep-* states in sdm630.dtsi are rejected at runtime
+ * and cause a hard reset when cpuidle_enter_s2idle() forces them during s2idle.
+ * Restrict PL2 CPUs to per-CPU retention and power-collapse states.
+ */
+&cpu0 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu1 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu2 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu3 {
+	cpu-idle-states = <&perf_cpu_sleep_0 &perf_cpu_sleep_1>;
+};
+
+&cpu4 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu5 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu6 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
+
+&cpu7 {
+	cpu-idle-states = <&pwr_cpu_sleep_0 &pwr_cpu_sleep_1>;
+};
