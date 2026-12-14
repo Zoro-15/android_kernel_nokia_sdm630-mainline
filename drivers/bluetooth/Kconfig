@@ -511,4 +511,12 @@ config BT_INTEL_PCIE
 
 	  Say Y here to compiler support for Intel Bluetooth PCIe device into
 	  the kernel or say M to compile it as module (btintel_pcie)
+
+config BT_QCOM_BTPOWER
+	tristate "Qualcomm WCN3990 legacy driver"
+	depends on OF && REGULATOR
+	help
+	  Bare minimum /dev/btpower character device for Qualcomm WCN3990
+	  BT regulator ctrl used by Android QTI Bluetooth HAL.
+
 endmenu
