@@ -525,25 +525,31 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 		qrtr_node_assign(node, le32_to_cpu(pkt->server.node));
 
 		/* Create a QRTR device */
-		ret = ep->add_device(ep, le32_to_cpu(pkt->server.node),
-					       le32_to_cpu(pkt->server.port),
-					       le32_to_cpu(pkt->server.service),
-					       le32_to_cpu(pkt->server.instance));
-		if (ret)
-			goto err;
+		if (ep->add_device) {
+			ret = ep->add_device(ep, le32_to_cpu(pkt->server.node),
+					     le32_to_cpu(pkt->server.port),
+					     le32_to_cpu(pkt->server.service),
+					     le32_to_cpu(pkt->server.instance));
+			if (ret)
+				goto err;
+		}
 	} else if (cb->type == QRTR_TYPE_DEL_SERVER) {
 		/* Remove QRTR device corresponding to service */
-		ret = ep->del_device(ep, le32_to_cpu(pkt->server.port));
-		if (ret)
-			goto err;
+		if (ep->del_device) {
+			ret = ep->del_device(ep, le32_to_cpu(pkt->server.port));
+			if (ret)
+				goto err;
+		}
 	}
 
 	if (cb->type == QRTR_TYPE_RESUME_TX) {
 		qrtr_tx_resume(node, skb);
 	} else {
 		ipc = qrtr_port_lookup(cb->dst_port);
-		if (!ipc)
-			goto err;
+		if (!ipc) {
+			kfree_skb(skb);
+			return 0;
+		}
 
 		if (sock_queue_rcv_skb(&ipc->sk, skb)) {
 			qrtr_port_put(ipc);
@@ -734,6 +740,11 @@ static void qrtr_port_remove(struct qrtr_sock *ipc)
 	synchronize_rcu();
 }
 
+static bool userspace_ns;
+module_param(userspace_ns, bool, 0444);
+MODULE_PARM_DESC(userspace_ns,
+		 "Defer QRTR_PORT_CTRL nameserver ownership to userspace qrtr-ns");
+
 /* Assign port number to socket.
  *
  * Specify port in the integer pointed to by port, and it will be adjusted
@@ -741,7 +752,7 @@ static void qrtr_port_remove(struct qrtr_sock *ipc)
  *
  * Port may be:
  *   0: Assign ephemeral port in [QRTR_MIN_EPH_SOCKET, QRTR_MAX_EPH_SOCKET]
- *   <QRTR_MIN_EPH_SOCKET: Specified; requires CAP_NET_ADMIN
+ *   <QRTR_MIN_EPH_SOCKET: Specified; requires CAP_NET_ADMIN (or CAP_NET_BIND_SERVICE for QRTR_PORT_CTRL with userspace_ns)
  *   >QRTR_MIN_EPH_SOCKET: Specified; available to all
  */
 static int qrtr_port_assign(struct qrtr_sock *ipc, int *port)
@@ -751,10 +762,14 @@ static int qrtr_port_assign(struct qrtr_sock *ipc, int *port)
 	if (!*port) {
 		rc = xa_alloc(&qrtr_ports, port, ipc, QRTR_EPH_PORT_RANGE,
 				GFP_KERNEL);
+	} else if (*port == QRTR_PORT_CTRL) {
+		if (!capable(CAP_NET_ADMIN) &&
+		    !(userspace_ns && capable(CAP_NET_BIND_SERVICE)))
+			rc = -EACCES;
+		else
+			rc = xa_insert(&qrtr_ports, 0, ipc, GFP_KERNEL);
 	} else if (*port < QRTR_MIN_EPH_SOCKET && !capable(CAP_NET_ADMIN)) {
 		rc = -EACCES;
-	} else if (*port == QRTR_PORT_CTRL) {
-		rc = xa_insert(&qrtr_ports, 0, ipc, GFP_KERNEL);
 	} else {
 		rc = xa_insert(&qrtr_ports, *port, ipc, GFP_KERNEL);
 	}
@@ -1314,9 +1329,11 @@ static int __init qrtr_proto_init(void)
 	if (rc)
 		goto err_proto;
 
-	rc = qrtr_ns_init();
-	if (rc)
-		goto err_sock;
+	if (!userspace_ns) {
+		rc = qrtr_ns_init();
+		if (rc)
+			goto err_sock;
+	}
 
 	return 0;
 
@@ -1330,7 +1347,8 @@ postcore_initcall(qrtr_proto_init);
 
 static void __exit qrtr_proto_fini(void)
 {
-	qrtr_ns_remove();
+	if (!userspace_ns)
+		qrtr_ns_remove();
 	sock_unregister(qrtr_family.family);
 	proto_unregister(&qrtr_proto);
 }
