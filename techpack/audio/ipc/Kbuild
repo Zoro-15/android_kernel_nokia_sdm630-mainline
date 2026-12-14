@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(srctree)/techpack/audio/include
+
+APRV_GLINK := apr.o apr_v2.o apr_tal_rpmsg.o
+WDSP_GLINK := wcd-dsp-glink.o
+
+obj-$(CONFIG_MSM_QDSP6_APRV2_RPMSG) += apr_dlkm.o
+apr_dlkm-y := $(APRV_GLINK)
+
+obj-$(CONFIG_WCD_DSP_GLINK) += wglink_dlkm.o
+wglink_dlkm-y := $(WDSP_GLINK)
