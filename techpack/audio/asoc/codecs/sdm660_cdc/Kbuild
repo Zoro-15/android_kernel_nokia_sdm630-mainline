@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(srctree)/techpack/audio/include
+
+ANALOG_CDC_OBJS := msm-analog-cdc.o sdm660-cdc-irq.o
+DIGITAL_CDC_OBJS := msm-digital-cdc.o msm-digital-cdc-regmap.o
+
+obj-$(CONFIG_SND_SOC_ANALOG_CDC) += analog_cdc_dlkm.o
+analog_cdc_dlkm-y := $(ANALOG_CDC_OBJS)
+
+obj-$(CONFIG_SND_SOC_DIGITAL_CDC) += digital_cdc_dlkm.o
+digital_cdc_dlkm-y := $(DIGITAL_CDC_OBJS)
