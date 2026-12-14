@@ -1581,6 +1581,15 @@
 	status = "okay";
 };
 
+&{/soc} {
+	watchdog@17817000 {
+		compatible = "qcom,kpss-wdt";
+		reg = <0x17817000 0x1000>;
+		clocks = <&sleep_clk>;
+		timeout-sec = <30>;
+	};
+};
+
 &{/smp2p-adsp} {
 	sleepstate_smp2p_out: sleepstate-out {
 		qcom,entry-name = "sleepstate";

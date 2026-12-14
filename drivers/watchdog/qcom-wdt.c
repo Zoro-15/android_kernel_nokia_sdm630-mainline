@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/suspend.h>
 #include <linux/watchdog.h>
 
 enum wdt_reg {
@@ -49,6 +50,7 @@ struct qcom_wdt {
 	unsigned long		rate;
 	void __iomem		*base;
 	const u32		*layout;
+	struct notifier_block	pm_nb;
 };
 
 static void __iomem *wdt_addr(struct qcom_wdt *wdt, enum wdt_reg reg)
@@ -88,7 +90,10 @@ static int qcom_wdt_stop(struct watchdog_device *wdd)
 {
 	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 
+	writel(1, wdt_addr(wdt, WDT_RST));
 	writel(0, wdt_addr(wdt, WDT_EN));
+	/* Ensure disable reaches the hardware before entering idle/suspend */
+	readl(wdt_addr(wdt, WDT_EN));
 	return 0;
 }
 
@@ -192,6 +197,34 @@ static const struct qcom_wdt_match_data match_data_kpss = {
 	.pretimeout = true,
 	.max_tick_count = 0xFFFFFU,
 };
+
+static int qcom_wdt_pm_notify(struct notifier_block *nb,
+			      unsigned long action, void *data)
+{
+	struct qcom_wdt *wdt = container_of(nb, struct qcom_wdt, pm_nb);
+
+	switch (action) {
+	case PM_SUSPEND_PREPARE:
+		if (watchdog_active(&wdt->wdd) ||
+		    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
+			qcom_wdt_stop(&wdt->wdd);
+		break;
+	case PM_POST_SUSPEND:
+		if (watchdog_active(&wdt->wdd) ||
+		    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
+			qcom_wdt_start(&wdt->wdd);
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static void qcom_wdt_pm_unregister(void *data)
+{
+	struct qcom_wdt *wdt = data;
+
+	unregister_pm_notifier(&wdt->pm_nb);
+}
 
 static int qcom_wdt_probe(struct platform_device *pdev)
 {
@@ -299,6 +332,15 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	wdt->pm_nb.notifier_call = qcom_wdt_pm_notify;
+	ret = register_pm_notifier(&wdt->pm_nb);
+	if (ret)
+		return ret;
+
+	ret = devm_add_action_or_reset(dev, qcom_wdt_pm_unregister, wdt);
+	if (ret)
+		return ret;
+
 	platform_set_drvdata(pdev, wdt);
 	return 0;
 }
@@ -307,7 +349,8 @@ static int __maybe_unused qcom_wdt_suspend(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_active(&wdt->wdd) ||
+	    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
 		qcom_wdt_stop(&wdt->wdd);
 
 	return 0;
@@ -317,14 +360,15 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_active(&wdt->wdd) ||
+	    test_bit(WDOG_HW_RUNNING, &wdt->wdd.status))
 		qcom_wdt_start(&wdt->wdd);
 
 	return 0;
 }
 
 static const struct dev_pm_ops qcom_wdt_pm_ops = {
-	SET_LATE_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
+	SET_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
 };
 
 static const struct of_device_id qcom_wdt_of_table[] = {
