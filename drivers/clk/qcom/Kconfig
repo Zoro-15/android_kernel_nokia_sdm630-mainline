@@ -848,6 +848,18 @@ config SC_VIDEOCC_7280
 	  Say Y if you want to support video devices and functionality such as
 	  video encode and decode.
 
+config SDM630_CPU_OSM
+	bool "OSM CPU Clock Controller for SDM630"
+	depends on ARM64 && CPU_FREQ && REGULATOR_QCOM_SDM630_CPRH
+	help
+	 Support for the OSM clock controller for SDM630.
+	 Operating State Manager (OSM) is a hardware engine used by some
+	 Qualcomm Technologies, Inc. (QTI) SoCs to manage frequency and
+	 voltage scaling in hardware. OSM is capable of controlling
+	 frequency and voltage requests for multiple clusters via the
+	 existence of multiple OSM domains.
+	 Say Y if you want to support OSM clocks.
+
 config SDM_CAMCC_845
 	tristate "SDM845 Camera Clock Controller"
 	depends on ARM64 || COMPILE_TEST
