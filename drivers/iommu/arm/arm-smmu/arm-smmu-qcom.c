@@ -391,6 +391,7 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sc8280xp-mdss" },
 	{ .compatible = "qcom,sdm630-mdp5" },
 	{ .compatible = "qcom,sdm660-mdp5" },
+	{ .compatible = "qcom,ipa-lite-v2.6" },
 	{ .compatible = "qcom,sdm660-mss-pil" },
 	{ .compatible = "qcom,sdm670-mdss" },
 	{ .compatible = "qcom,sdm845-mdss" },
