@@ -19,6 +19,11 @@
 #define IPA_QMI_INDICATION_REGISTER	0x20	/* modem -> AP request */
 #define IPA_QMI_INIT_DRIVER		0x21	/* AP -> modem request */
 #define IPA_QMI_INIT_COMPLETE		0x22	/* AP -> modem indication */
+#define IPA_QMI_INSTALL_FILTER_RULE	0x23	/* modem -> AP request */
+#define IPA_QMI_FILTER_INSTALLED_NOTIF	0x24	/* modem -> AP request */
+#define IPA_QMI_ENABLE_FORCE_CLEAR	0x25	/* modem -> AP request */
+#define IPA_QMI_DISABLE_FORCE_CLEAR	0x26	/* modem -> AP request */
+#define IPA_QMI_CONFIG			0x27	/* modem -> AP request */
 
 /* The maximum size required for message types.  These sizes include
  * the message data, along with type (1 byte) and length (2 byte)
@@ -32,7 +37,7 @@
 #define IPA_QMI_INIT_COMPLETE_IND_SZ		7	/* <- server handle */
 
 /* Maximum size of messages we expect the AP to receive (max of above) */
-#define IPA_QMI_SERVER_MAX_RCV_SZ		8
+#define IPA_QMI_SERVER_MAX_RCV_SZ		1024
 #define IPA_QMI_CLIENT_MAX_RCV_SZ		25
 
 /* Request message for the IPA_QMI_INDICATION_REGISTER request */
@@ -1094,7 +1099,49 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 	}
 }
 
-/* The server handles two request message types sent by the modem. */
+static const struct qmi_elem_info ipa_empty_req_ei[] = {
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+static void ipa_server_send_ack(struct qmi_handle *qmi,
+				struct sockaddr_qrtr *sq,
+				struct qmi_txn *txn, unsigned int msg_id)
+{
+	struct ipa_indication_register_rsp rsp = {
+		.rsp = {
+			.result = QMI_RESULT_SUCCESS_V01,
+			.error = QMI_ERR_NONE_V01,
+		},
+	};
+	struct ipa_qmi *ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	int ret;
+
+	ret = qmi_send_response(qmi, sq, txn, msg_id,
+				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
+				ipa_indication_register_rsp_ei, &rsp);
+	if (ret)
+		dev_err(ipa_qmi->dev, "error %d sending QMI 0x%x ack\n",
+			ret, msg_id);
+	else
+		dev_info(ipa_qmi->dev, "acked modem QMI req 0x%x\n", msg_id);
+}
+
+#define DEFINE_IPA_SERVER_ACK(name, id)					\
+static void name(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,	\
+		 struct qmi_txn *txn, const void *decoded)		\
+{									\
+	ipa_server_send_ack(qmi, sq, txn, id);				\
+}
+
+DEFINE_IPA_SERVER_ACK(ipa_server_install_filter_rule, IPA_QMI_INSTALL_FILTER_RULE)
+DEFINE_IPA_SERVER_ACK(ipa_server_filter_installed_notif, IPA_QMI_FILTER_INSTALLED_NOTIF)
+DEFINE_IPA_SERVER_ACK(ipa_server_enable_force_clear, IPA_QMI_ENABLE_FORCE_CLEAR)
+DEFINE_IPA_SERVER_ACK(ipa_server_disable_force_clear, IPA_QMI_DISABLE_FORCE_CLEAR)
+DEFINE_IPA_SERVER_ACK(ipa_server_config, IPA_QMI_CONFIG)
+
+/* The server handles request message types sent by the modem. */
 static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 	{
 		.type		= QMI_REQUEST,
@@ -1102,6 +1149,41 @@ static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 		.ei		= ipa_indication_register_req_ei,
 		.decoded_size	= IPA_QMI_INDICATION_REGISTER_REQ_SZ,
 		.fn		= ipa_server_indication_register,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_INSTALL_FILTER_RULE,
+		.ei		= ipa_empty_req_ei,
+		.decoded_size	= sizeof(u32),
+		.fn		= ipa_server_install_filter_rule,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_FILTER_INSTALLED_NOTIF,
+		.ei		= ipa_empty_req_ei,
+		.decoded_size	= sizeof(u32),
+		.fn		= ipa_server_filter_installed_notif,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_ENABLE_FORCE_CLEAR,
+		.ei		= ipa_empty_req_ei,
+		.decoded_size	= sizeof(u32),
+		.fn		= ipa_server_enable_force_clear,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_DISABLE_FORCE_CLEAR,
+		.ei		= ipa_empty_req_ei,
+		.decoded_size	= sizeof(u32),
+		.fn		= ipa_server_disable_force_clear,
+	},
+	{
+		.type		= QMI_REQUEST,
+		.msg_id		= IPA_QMI_CONFIG,
+		.ei		= ipa_empty_req_ei,
+		.decoded_size	= sizeof(u32),
+		.fn		= ipa_server_config,
 	},
 	{ },
 };
