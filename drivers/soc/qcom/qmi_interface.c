@@ -405,8 +405,12 @@ static void qmi_invoke_handler(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 			break;
 	}
 
-	if (!handler->fn)
+	if (!handler->fn) {
+		pr_info_ratelimited("qmi: unhandled msg type=%u id=0x%x len=%zu from %u:%u\n",
+				    hdr->type, le16_to_cpu(hdr->msg_id), len,
+				    sq->sq_node, sq->sq_port);
 		return;
+	}
 
 	dest = kzalloc(handler->decoded_size, GFP_KERNEL);
 	if (!dest)
