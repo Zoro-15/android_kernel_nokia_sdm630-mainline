@@ -375,7 +375,7 @@ ipa_submit_sync(struct ipa_ep *ep, struct fifo_desc *descs, int num_descs)
 
 static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_status)
 {
-	unsigned long timeout = msecs_to_jiffies(3000);
+	unsigned long timeout = msecs_to_jiffies(1000);
 	int val, ret;
 
 	ret = wait_event_timeout(ipa->uc_cmd_wq,
@@ -475,12 +475,9 @@ static void ipa_reset_modem_pipes(struct ipa *ipa)
 	for (i = 0; i < ARRAY_SIZE(pipes); i++) {
 		ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
 				      IPA_UC_CMD_RESET_PIPE_PARAM(pipes[i], i >= 4), 0);
-		if (ret) {
+		if (ret)
 			dev_err(ipa->dev, "failed to reset %d pipe: %d\n",
 				pipes[i], ret);
-			if (ret == -ETIMEDOUT)
-				break;
-		}
 	}
 }
 
@@ -734,8 +731,12 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 		ipa_q6_set_ex_path_dis_agg(ipa);
 		pm_runtime_put(ipa->dev);
 	} else if (action == QCOM_SSR_AFTER_SHUTDOWN) {
+		int noop_ret;
+
 		pm_runtime_get_sync(ipa->dev);
 		ipa_q6_avoid_holb(ipa, q6_zip_cons, ARRAY_SIZE(q6_zip_cons));
+		noop_ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_NO_OP, 0, 0);
+		dev_info(ipa->dev, "SSR uC NO_OP: %d\n", noop_ret);
 		ipa_reset_modem_pipes(ipa);
 		ipa_init_sram(ipa);
 		pm_runtime_put(ipa->dev);
