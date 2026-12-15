@@ -871,6 +871,7 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 		if (pid1_root_fd >= 0) {
 			static int l2_avs_set;
 			static int powerhal_init_seen;
+			static int perf_tuned;
 			static uint64_t last_cpuset_check_ms;
 
 			if (!l2_avs_set &&
@@ -881,8 +882,8 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 				l2_avs_set = 1;
 				kmsg_diag_print("enabled OSM l2_saw_avs=1");
 			}
-			if (elapsed_ms >= 15000 &&
-			    (now_ms - last_cpuset_check_ms >= 2000)) {
+			if (!perf_tuned && elapsed_ms >= 30000 &&
+			    (now_ms - last_cpuset_check_ms >= 5000)) {
 				last_cpuset_check_ms = now_ms;
 				if (!powerhal_init_seen &&
 				    is_powerhal_init_done(pid1_root_fd,
@@ -893,20 +894,49 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 				if (powerhal_init_seen) {
 					char cpus_buf[32];
 
+					/*
+					 * Keep Big cores 0-1 in system-background for
+					 * SurfaceFlinger, RenderEngine, and HWC.
+					 */
 					if (read_pid1_rel_str(
 						    pid1_root_fd,
 						    "dev/cpuset/system-background/cpus",
 						    cpus_buf,
 						    sizeof(cpus_buf)) == 0 &&
-					    strcmp(cpus_buf, "4-7") != 0 &&
+					    strcmp(cpus_buf, "0-1,4-7") != 0 &&
 					    write_pid1_rel_str(
 						    pid1_root_fd,
 						    "dev/cpuset/system-background/cpus",
-						    "4-7\n") == 0) {
+						    "0-1,4-7\n") == 0) {
 						kmsg_diag_print(
-							"set system-background cpus=4-7 (was %s)",
+							"set system-background cpus=0-1,4-7 (was %s)",
 							cpus_buf);
 					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "dev/cpuctl/top-app/cpu.uclamp.min",
+						    "15\n") == 0) {
+						kmsg_diag_print("set top-app cpu.uclamp.min=15");
+					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "dev/cpuctl/foreground/cpu.uclamp.min",
+						    "5\n") == 0) {
+						kmsg_diag_print("set foreground cpu.uclamp.min=5");
+					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "proc/sys/vm/swappiness",
+						    "30\n") == 0) {
+						kmsg_diag_print("set vm.swappiness=30");
+					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us",
+						    "1000\n") == 0) {
+						kmsg_diag_print("set schedutil rate_limit_us=1000");
+					}
+					perf_tuned = 1;
 				}
 			}
 		}
