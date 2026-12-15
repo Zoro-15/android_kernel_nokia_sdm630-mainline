@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       module_dirs:
-        description: 'Space-separated M=<dir> paths to build (defaults to drivers/net/wireless/ath/ath10k)'
+        description: 'Space-separated M=<dir> paths to build (defaults to drivers/net/wireless/ath)'
         required: false
-        default: 'drivers/net/wireless/ath/ath10k'
+        default: 'drivers/net/wireless/ath'
         type: string
 
 permissions:
@@ -43,7 +43,7 @@ jobs:
         id: build
         run: |
           set -o pipefail
-          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}"
+          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath' }}"
           : > build.log
           BUILD_RC=0
           for dir in $DIRS; do
@@ -60,7 +60,7 @@ jobs:
         if: always()
         run: |
           mkdir -p artifacts
-          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}"
+          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath' }}"
           for dir in $DIRS; do
             find "out/$dir" "$dir" -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
           done
@@ -94,7 +94,7 @@ jobs:
             ## Nokia 6.1 (PL2) 6.18 Loadable Kernel Modules #${{ github.run_number }}
 
             Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
-            `module_dirs`: `${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}`
+            `module_dirs`: `${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath' }}`
           fail_on_unmatched_files: false
           files: |
             artifacts/pl2-ko-modules.tar.gz
