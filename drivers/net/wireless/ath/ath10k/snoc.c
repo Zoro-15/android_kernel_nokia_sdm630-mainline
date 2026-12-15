@@ -16,6 +16,7 @@
 #include <linux/remoteproc/qcom_rproc.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/iommu.h>
+#include <linux/miscdevice.h>
 
 #include "ce.h"
 #include "coredump.h"
@@ -1710,6 +1711,31 @@ static const struct of_device_id ath10k_snoc_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, ath10k_snoc_dt_match);
 
+static ssize_t ath10k_snoc_wlan_write(struct file *file, const char __user *buf,
+					size_t count, loff_t *ppos)
+{
+	return count;
+}
+
+static ssize_t ath10k_snoc_wlan_read(struct file *file, char __user *buf,
+				       size_t count, loff_t *ppos)
+{
+	return 0;
+}
+
+static const struct file_operations ath10k_snoc_wlan_fops = {
+	.owner = THIS_MODULE,
+	.read = ath10k_snoc_wlan_read,
+	.write = ath10k_snoc_wlan_write,
+};
+
+static struct miscdevice ath10k_snoc_wlan_misc = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "wlan",
+	.mode = 0666,
+	.fops = &ath10k_snoc_wlan_fops,
+};
+
 static int ath10k_snoc_probe(struct platform_device *pdev)
 {
 	const struct ath10k_snoc_drv_priv *drv_data;
@@ -1820,6 +1846,10 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_qmi_deinit;
 
+	ret = misc_register(&ath10k_snoc_wlan_misc);
+	if (ret && ret != -EEXIST)
+		ath10k_warn(ar, "failed to register /dev/wlan: %d\n", ret);
+
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc probe\n");
 
 	return 0;
@@ -1873,6 +1903,7 @@ static void ath10k_snoc_remove(struct platform_device *pdev)
 	if (test_bit(ATH10K_SNOC_FLAG_RECOVERY, &ar_snoc->flags))
 		wait_for_completion_timeout(&ar->driver_recovery, 3 * HZ);
 
+	misc_deregister(&ath10k_snoc_wlan_misc);
 	ath10k_snoc_free_resources(ar);
 }
 
