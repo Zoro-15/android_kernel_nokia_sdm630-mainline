@@ -372,7 +372,7 @@ ipa_submit_sync(struct ipa_ep *ep, struct fifo_desc *descs, int num_descs)
 
 static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_status)
 {
-	unsigned long timeout = msecs_to_jiffies(1000);
+	unsigned long timeout = msecs_to_jiffies(3000);
 	int val, ret;
 
 	ret = wait_event_timeout(ipa->uc_cmd_wq,
@@ -386,6 +386,7 @@ static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_s
 	iowrite32(cmd_param, ipa->mmio + REG_IPA_UC_CMD_PARAM);
 	iowrite32(0, ipa->mmio + REG_IPA_UC_RESP);
 	iowrite32(0, ipa->mmio + REG_IPA_UC_RESP_PARAM);
+	wmb();
 
 	iowrite32(1, ipa->mmio + REG_IPA_IRQ_UC_EE0);
 
@@ -397,8 +398,17 @@ static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_s
 	atomic_set(&ipa->uc_cmd_busy, 0);
 	wake_up_all(&ipa->uc_cmd_wq);
 
-	if (val != IPA_UC_RESPONSE_CMD_COMPLETED)
+	if (val != IPA_UC_RESPONSE_CMD_COMPLETED) {
+		dev_err(ipa->dev,
+			"uC cmd %u (param 0x%x) timeout: resp=0x%x resp_param=0x%x irq_stts=0x%x irq_en=0x%x uc_loaded=0x%x\n",
+			cmd_op, cmd_param,
+			ioread32(ipa->mmio + REG_IPA_UC_RESP),
+			ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM),
+			ioread32(ipa->mmio + REG_IPA_IRQ_STTS_EE0),
+			ioread32(ipa->mmio + REG_IPA_IRQ_EN_EE0),
+			ipa->smem_uc_loaded ? ipa->smem_uc_loaded[0] : 0);
 		return -ETIMEDOUT;
+	}
 
 	val = FIELD_GET(IPA_UC_RESP_OP_PARAM_STATUS_MASK,
 			ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM));
