@@ -475,9 +475,12 @@ static void ipa_reset_modem_pipes(struct ipa *ipa)
 	for (i = 0; i < ARRAY_SIZE(pipes); i++) {
 		ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
 				      IPA_UC_CMD_RESET_PIPE_PARAM(pipes[i], i >= 4), 0);
-		if (ret)
+		if (ret) {
 			dev_err(ipa->dev, "failed to reset %d pipe: %d\n",
 				pipes[i], ret);
+			if (ret == -ETIMEDOUT)
+				break;
+		}
 	}
 }
 
@@ -724,8 +727,12 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 	struct ipa *ipa = container_of(nb, struct ipa, ssr_nb);
 
 	if (action == QCOM_SSR_BEFORE_SHUTDOWN) {
+		int noop_ret;
+
 		ipa_modem_set_present(ipa->dev, false);
 		pm_runtime_get_sync(ipa->dev);
+		noop_ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_NO_OP, 0, 0);
+		dev_info(ipa->dev, "SSR BEFORE_SHUTDOWN uC NO_OP: %d\n", noop_ret);
 		ipa_q6_avoid_holb(ipa, q6_non_zip_cons, ARRAY_SIZE(q6_non_zip_cons));
 		ipa_init_sram(ipa);
 		ipa_q6_set_ex_path_dis_agg(ipa);
