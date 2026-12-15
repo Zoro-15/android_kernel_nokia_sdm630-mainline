@@ -411,6 +411,21 @@ static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_s
 	return 0;
 }
 
+static void ipa_q6_avoid_holb(struct ipa *ipa, const u8 *pipes, size_t count)
+{
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		u8 ep = pipes[i];
+
+		iowrite32(0, ipa->mmio + REG_IPA_EP_HOL_BLOCK_TIMER(ep));
+		iowrite32(IPA_EP_HOL_BLOCK_EN_EN_BMSK,
+			  ipa->mmio + REG_IPA_EP_HOL_BLOCK_EN(ep));
+		iowrite32(IPA_EP_CTRL_SUSPEND_BMSK,
+			  ipa->mmio + REG_IPA_EP_CTRL(ep));
+	}
+}
+
 static void ipa_reset_modem_pipes(struct ipa *ipa)
 {
 	/* For 2.5+ */
@@ -667,12 +682,18 @@ static void ipa_reset_flush_ep(struct ipa_ep *ep)
 static int ipa_ssr_notifier(struct notifier_block *nb,
 			    unsigned long action, void *data)
 {
+	static const u8 q6_non_zip_cons[] = { 8, 9 };
+	static const u8 q6_zip_cons[] = { 12, 14 };
 	struct ipa *ipa = container_of(nb, struct ipa, ssr_nb);
 
 	if (action == QCOM_SSR_BEFORE_SHUTDOWN) {
 		ipa_modem_set_present(ipa->dev, false);
+		pm_runtime_get_sync(ipa->dev);
+		ipa_q6_avoid_holb(ipa, q6_non_zip_cons, ARRAY_SIZE(q6_non_zip_cons));
+		pm_runtime_put(ipa->dev);
 	} else if (action == QCOM_SSR_AFTER_SHUTDOWN) {
 		pm_runtime_get_sync(ipa->dev);
+		ipa_q6_avoid_holb(ipa, q6_zip_cons, ARRAY_SIZE(q6_zip_cons));
 		ipa_reset_modem_pipes(ipa);
 		ipa_init_sram(ipa);
 		pm_runtime_put(ipa->dev);
