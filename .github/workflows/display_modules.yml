@@ -62,7 +62,7 @@ jobs:
           mkdir -p artifacts
           DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}"
           for dir in $DIRS; do
-            find "out/$dir" -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
+            find "out/$dir" "$dir" -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
           done
           if ls artifacts/*.ko >/dev/null 2>&1; then
             aarch64-linux-gnu-strip --strip-unneeded artifacts/*.ko
