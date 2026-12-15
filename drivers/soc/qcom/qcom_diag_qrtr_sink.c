@@ -15,6 +15,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/net.h>
 #include <linux/qrtr.h>
 #include <linux/slab.h>
@@ -158,14 +159,58 @@ release:
 static void diag_sink_close_all(void)
 {
 	int i;
+	unsigned long flags;
 
 	for (i = 0; i < ARRAY_SIZE(diag_sinks); i++) {
-		if (!diag_sinks[i].sock)
+		struct socket *sock = diag_sinks[i].sock;
+
+		if (!sock)
 			continue;
-		sock_release(diag_sinks[i].sock);
+		write_lock_irqsave(&sock->sk->sk_callback_lock, flags);
+		sock->sk->sk_user_data = NULL;
+		write_unlock_irqrestore(&sock->sk->sk_callback_lock, flags);
+		cancel_work_sync(&diag_sinks[i].work);
+		sock_release(sock);
 		diag_sinks[i].sock = NULL;
 	}
 }
+
+static bool diag_sink_enabled = true;
+
+static int diag_sink_set_enabled(const char *val, const struct kernel_param *kp)
+{
+	bool enable;
+	int i, ret;
+
+	ret = kstrtobool(val, &enable);
+	if (ret)
+		return ret;
+
+	if (enable == diag_sink_enabled)
+		return 0;
+
+	diag_sink_enabled = enable;
+	if (!enable) {
+		diag_sink_close_all();
+		pr_info("diag_qrtr_sink: disabled\n");
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(diag_sinks); i++) {
+		ret = diag_sink_open(&diag_sinks[i]);
+		if (ret)
+			pr_err("diag_qrtr_sink: instance %u: %d\n",
+			       diag_sinks[i].instance, ret);
+	}
+	pr_info("diag_qrtr_sink: enabled\n");
+	return 0;
+}
+
+static const struct kernel_param_ops diag_sink_enabled_ops = {
+	.set = diag_sink_set_enabled,
+	.get = param_get_bool,
+};
+module_param_cb(enabled, &diag_sink_enabled_ops, &diag_sink_enabled, 0644);
 
 static int __init diag_sink_init(void)
 {
