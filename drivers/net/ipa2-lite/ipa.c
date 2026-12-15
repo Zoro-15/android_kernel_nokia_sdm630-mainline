@@ -238,23 +238,9 @@ static void ipa_bam_reset_pipe(struct ipa_ep *ep)
 	WARN_ON(ipa_fifo_offset(ep->reg_rd_off) != ipa_fifo_offset(ep->reg_wr_off));
 }
 
-static int ipa_setup_ep(struct ipa *ipa, enum ipa_ep_id id)
+static void ipa_setup_ep_hw(struct ipa *ipa, enum ipa_ep_id id)
 {
 	struct ipa_ep *ep = &ipa->ep[id];
-	int ret;
-
-	ret = devm_ipa_dma_alloc(ipa, &ep->fifo_obj, IPA_FIFO_SIZE + 8);
-	if (ret)
-		return ret;
-
-	spin_lock_init(&ep->lock);
-
-	ep->id = id;
-	ep->ipa = ipa;
-	ep->is_rx = EP_ID_IS_RX(id);
-	ep->fifo = PTR_ALIGN(ep->fifo_obj.virt, 8);
-	ep->reg_rd_off = ipa->mmio + REG_BAM_P_RD_OFF_REG(id);
-	ep->reg_wr_off = ipa->mmio + REG_BAM_P_WR_OFF_REG(id);
 
 	ipa_bam_reset_pipe(ep);
 
@@ -285,6 +271,27 @@ static int ipa_setup_ep(struct ipa *ipa, enum ipa_ep_id id)
 	default:
 		break;
 	}
+}
+
+static int ipa_setup_ep(struct ipa *ipa, enum ipa_ep_id id)
+{
+	struct ipa_ep *ep = &ipa->ep[id];
+	int ret;
+
+	ret = devm_ipa_dma_alloc(ipa, &ep->fifo_obj, IPA_FIFO_SIZE + 8);
+	if (ret)
+		return ret;
+
+	spin_lock_init(&ep->lock);
+
+	ep->id = id;
+	ep->ipa = ipa;
+	ep->is_rx = EP_ID_IS_RX(id);
+	ep->fifo = PTR_ALIGN(ep->fifo_obj.virt, 8);
+	ep->reg_rd_off = ipa->mmio + REG_BAM_P_RD_OFF_REG(id);
+	ep->reg_wr_off = ipa->mmio + REG_BAM_P_WR_OFF_REG(id);
+
+	ipa_setup_ep_hw(ipa, id);
 
 	return 0;
 }
@@ -345,7 +352,7 @@ static int ipa_enqueue_descs(struct ipa_ep *ep, struct fifo_desc *descs,
 static int
 ipa_submit_sync(struct ipa_ep *ep, struct fifo_desc *descs, int num_descs)
 {
-	int timeout = 100;
+	int timeout = 500;
 	u32 idx, end_idx;
 
 	idx = ipa_enqueue_descs(ep, descs, num_descs, NULL);
@@ -444,11 +451,11 @@ static void ipa_q6_avoid_holb(struct ipa *ipa, const u8 *pipes, size_t count)
 	}
 }
 
-static void ipa_reset_modem_pipes(struct ipa *ipa)
+static int ipa_reset_modem_pipes(struct ipa *ipa)
 {
 	/* For 2.5+ */
 	u8 pipes[] = { 6, 7, 11, 13, 8, 9, 12, 14 };
-	int i, ret;
+	int i, ret = 0;
 
 	for (i = 0; i < ARRAY_SIZE(pipes); i++) {
 		ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
@@ -456,10 +463,11 @@ static void ipa_reset_modem_pipes(struct ipa *ipa)
 		if (ret) {
 			dev_err(ipa->dev, "failed to reset %d pipe: %d\n",
 				pipes[i], ret);
-			if (ret == -ETIMEDOUT)
-				break;
+			return ret;
 		}
 	}
+
+	return 0;
 }
 
 static void ipa_partition_put(struct ipa *ipa, u32 *offset,
@@ -753,6 +761,37 @@ static void ipa_q6_set_ex_path_dis_agg(struct ipa *ipa)
 	ipa_release_descs(ep, reserved);
 }
 
+static void ipa_ndev_suspend_resume(struct net_device *ndev, bool resume);
+
+static void ipa_ssr_reset_hw_fallback(struct ipa *ipa)
+{
+	int ep;
+
+	ipa_ndev_suspend_resume(ipa->modem, false);
+	ipa_ndev_suspend_resume(ipa->loopback, false);
+	ipa_ndev_suspend_resume(ipa->lan, false);
+
+	ipa_reset_hw(ipa);
+
+	for (ep = 0; ep < EP_NUM; ep++)
+		ipa_setup_ep_hw(ipa, ep);
+
+	iowrite32(0x00040044, ipa->mmio + REG_IPA_ROUTE_OFST);
+
+	if (ipa->smem_uc_loaded)
+		ipa->smem_uc_loaded[0] = 0;
+	if (ipa->qmi)
+		ipa_qmi_uc_reset(ipa->qmi);
+
+	ipa_init_sram(ipa);
+	rmw32(ipa->mmio + REG_IPA_IRQ_EN_EE0, BIT(IPA_IRQ_UC_IRQ_1),
+	      BIT(IPA_IRQ_UC_IRQ_1));
+
+	ipa_ndev_suspend_resume(ipa->modem, true);
+	ipa_ndev_suspend_resume(ipa->loopback, true);
+	ipa_ndev_suspend_resume(ipa->lan, true);
+}
+
 static int ipa_ssr_notifier(struct notifier_block *nb,
 			    unsigned long action, void *data)
 {
@@ -778,8 +817,12 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 		ipa_q6_avoid_holb(ipa, q6_zip_cons, ARRAY_SIZE(q6_zip_cons));
 		noop_ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_NO_OP, 0, 0);
 		dev_info(ipa->dev, "SSR uC NO_OP: %d\n", noop_ret);
-		ipa_reset_modem_pipes(ipa);
-		ipa_init_sram(ipa);
+		if (ipa_reset_modem_pipes(ipa)) {
+			dev_warn(ipa->dev, "uC pipe reset failed, resetting IPA HW\n");
+			ipa_ssr_reset_hw_fallback(ipa);
+		} else {
+			ipa_init_sram(ipa);
+		}
 		pm_runtime_put(ipa->dev);
 	} else {
 		return NOTIFY_DONE;
