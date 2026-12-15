@@ -415,28 +415,16 @@ static void ipa_reset_modem_pipes(struct ipa *ipa)
 {
 	/* For 2.5+ */
 	u8 pipes[] = { 6, 7, 11, 13, 8, 9, 12, 14 };
-	bool uc_dead = false;
-	int i, ret = -ETIMEDOUT;
+	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(pipes); i++) {
-		u8 pipe = pipes[i];
-
-		if (!uc_dead) {
-			ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
-					      IPA_UC_CMD_RESET_PIPE_PARAM(pipe, i >= 4), 0);
+		ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
+				      IPA_UC_CMD_RESET_PIPE_PARAM(pipes[i], i >= 4), 0);
+		if (ret) {
+			dev_err(ipa->dev, "failed to reset %d pipe: %d\n",
+				pipes[i], ret);
 			if (ret == -ETIMEDOUT)
-				uc_dead = true;
-		}
-
-		if (uc_dead || ret) {
-			dev_warn(ipa->dev,
-				 "uC reset failed for pipe %d (%d), resetting BAM pipe directly\n",
-				 pipe, ret);
-			iowrite32(0, ipa->mmio + REG_BAM_P_CTRL(pipe));
-			iowrite32(1, ipa->mmio + REG_BAM_P_RST(pipe));
-			iowrite32(0, ipa->mmio + REG_BAM_P_RST(pipe));
-			iowrite32(0, ipa->mmio + REG_BAM_P_RD_OFF_REG(pipe));
-			iowrite32(0, ipa->mmio + REG_BAM_P_WR_OFF_REG(pipe));
+				break;
 		}
 	}
 }
