@@ -415,14 +415,29 @@ static void ipa_reset_modem_pipes(struct ipa *ipa)
 {
 	/* For 2.5+ */
 	u8 pipes[] = { 6, 7, 11, 13, 8, 9, 12, 14 };
-	int i, ret;
+	bool uc_dead = false;
+	int i, ret = -ETIMEDOUT;
 
 	for (i = 0; i < ARRAY_SIZE(pipes); i++) {
-		ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
-				      IPA_UC_CMD_RESET_PIPE_PARAM(pipes[i], i >= 4), 0);
-		if (ret)
-			dev_err(ipa->dev, "failed to reset %d pipe: %d\n",
-				pipes[i], ret);
+		u8 pipe = pipes[i];
+
+		if (!uc_dead) {
+			ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_RESET_PIPE,
+					      IPA_UC_CMD_RESET_PIPE_PARAM(pipe, i >= 4), 0);
+			if (ret == -ETIMEDOUT)
+				uc_dead = true;
+		}
+
+		if (uc_dead || ret) {
+			dev_warn(ipa->dev,
+				 "uC reset failed for pipe %d (%d), resetting BAM pipe directly\n",
+				 pipe, ret);
+			iowrite32(0, ipa->mmio + REG_BAM_P_CTRL(pipe));
+			iowrite32(1, ipa->mmio + REG_BAM_P_RST(pipe));
+			iowrite32(0, ipa->mmio + REG_BAM_P_RST(pipe));
+			iowrite32(0, ipa->mmio + REG_BAM_P_RD_OFF_REG(pipe));
+			iowrite32(0, ipa->mmio + REG_BAM_P_WR_OFF_REG(pipe));
+		}
 	}
 }
 
@@ -561,9 +576,11 @@ static int ipa_init_sram_part(struct ipa *ipa, enum ipa_part_id mem_id)
 
 	switch (mem_id) {
 	case MEM_MDM_HDR:
-		ret = devm_ipa_dma_alloc(ipa, &ipa->system_hdr, 2048);
-		if (ret)
-			goto free_pld;
+		if (!ipa->system_hdr.size) {
+			ret = devm_ipa_dma_alloc(ipa, &ipa->system_hdr, 2048);
+			if (ret)
+				goto free_pld;
+		}
 
 		cmd->hdr_system_init.hdr_table_addr = ipa->system_hdr.addr;
 		ipa_setup_cmd_desc(desc++, IPA_CMD_HDR_SYSTEM_INIT, &cmd_args, cmd++);
@@ -667,8 +684,10 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 	if (action == QCOM_SSR_BEFORE_SHUTDOWN) {
 		ipa_modem_set_present(ipa->dev, false);
 	} else if (action == QCOM_SSR_AFTER_SHUTDOWN) {
+		pm_runtime_get_sync(ipa->dev);
 		ipa_reset_modem_pipes(ipa);
 		ipa_init_sram(ipa);
+		pm_runtime_put(ipa->dev);
 	} else {
 		return NOTIFY_DONE;
 	}
@@ -1034,6 +1053,7 @@ static netdev_tx_t ipa_ndev_start_xmit(struct sk_buff *skb,
 	return NETDEV_TX_OK;
 
 drop_tx:
+	dev_kfree_skb_any(skb);
 	ndev->stats.tx_dropped++;
 	return NETDEV_TX_OK;
 }
