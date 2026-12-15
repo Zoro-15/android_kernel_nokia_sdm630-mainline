@@ -52,6 +52,7 @@ union ipa_cmd {
 	struct ipa_ip_v6_rule_init rule_v6_init;
 	struct ipa_hdr_init_local hdr_local_init;
 	struct ipa_hdr_init_system hdr_system_init;
+	struct ipa_register_write reg_write;
 };
 
 struct ipa_dma_obj {
@@ -375,7 +376,7 @@ ipa_submit_sync(struct ipa_ep *ep, struct fifo_desc *descs, int num_descs)
 
 static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_status)
 {
-	unsigned long timeout = msecs_to_jiffies(1000);
+	unsigned long timeout = msecs_to_jiffies(5000);
 	int val, ret;
 
 	ret = wait_event_timeout(ipa->uc_cmd_wq,
@@ -440,29 +441,6 @@ static void ipa_q6_avoid_holb(struct ipa *ipa, const u8 *pipes, size_t count)
 			  ipa->mmio + REG_IPA_EP_HOL_BLOCK_EN(ep));
 		iowrite32(IPA_EP_CTRL_SUSPEND_BMSK,
 			  ipa->mmio + REG_IPA_EP_CTRL(ep));
-	}
-}
-
-static void ipa_q6_set_ex_path_dis_agg(struct ipa *ipa)
-{
-	static const u8 q6_prod_pipes[] = { 6, 7, 11, 13 };
-	static const u8 q6_cons_pipes[] = { 8, 9, 12, 14 };
-	size_t i;
-
-	for (i = 0; i < ARRAY_SIZE(q6_prod_pipes); i++) {
-		u8 ep = q6_prod_pipes[i];
-
-		rmw32(ipa->mmio + REG_IPA_EP_STATUS(ep),
-		      IPA_EP_STATUS_EP_BMSK,
-		      FIELD_PREP(IPA_EP_STATUS_EP_BMSK, EP_LAN_RX));
-	}
-
-	for (i = 0; i < ARRAY_SIZE(q6_cons_pipes); i++) {
-		u8 ep = q6_cons_pipes[i];
-
-		rmw32(ipa->mmio + REG_IPA_EP_AGGR(ep),
-		      IPA_EP_AGGR_FORCE_CLOSE_BMSK | IPA_EP_AGGR_EN_BMSK,
-		      IPA_EP_AGGR_FORCE_CLOSE_BMSK);
 	}
 }
 
@@ -717,6 +695,62 @@ static void ipa_reset_flush_ep(struct ipa_ep *ep)
 		ep->fifo[head].addr = 0;
 		head = IPA_FIFO_NEXT_IDX(head);
 	}
+}
+
+static void ipa_q6_set_ex_path_dis_agg(struct ipa *ipa)
+{
+	static const u8 q6_prod_pipes[] = { 6, 7, 11, 13 };
+	static const u8 q6_cons_pipes[] = { 8, 9, 12, 14 };
+	struct ipa_ep *ep = ipa->ep + EP_CMD;
+	struct fifo_desc descs[8];
+	struct ipa_dma_obj cmd_args;
+	union ipa_cmd *cmd;
+	int ret, reserved;
+	size_t i, n = 0;
+
+	reserved = ipa_reserve_descs(ep, ARRAY_SIZE(descs));
+	if (!reserved) {
+		dev_err(ipa->dev, "no descs for Q6 SSR reg write\n");
+		return;
+	}
+
+	ret = ipa_dma_alloc(ipa, &cmd_args, sizeof(*cmd) * ARRAY_SIZE(descs));
+	if (ret) {
+		ipa_release_descs(ep, reserved);
+		return;
+	}
+
+	cmd = cmd_args.virt;
+
+	for (i = 0; i < ARRAY_SIZE(q6_prod_pipes); i++) {
+		u8 pipe = q6_prod_pipes[i];
+
+		cmd[n].reg_write.skip_pipeline_clear = 0;
+		cmd[n].reg_write.offset = REG_IPA_EP_STATUS(pipe) - IPA_BASE;
+		cmd[n].reg_write.value = FIELD_PREP(IPA_EP_STATUS_EP_BMSK, EP_LAN_RX);
+		cmd[n].reg_write.value_mask = IPA_EP_STATUS_EP_BMSK;
+		ipa_setup_cmd_desc(&descs[n], IPA_CMD_WRITE_REG, &cmd_args, &cmd[n]);
+		n++;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(q6_cons_pipes); i++) {
+		u8 pipe = q6_cons_pipes[i];
+
+		cmd[n].reg_write.skip_pipeline_clear = 0;
+		cmd[n].reg_write.offset = REG_IPA_EP_AGGR(pipe) - IPA_BASE;
+		cmd[n].reg_write.value = IPA_EP_AGGR_FORCE_CLOSE_BMSK;
+		cmd[n].reg_write.value_mask =
+			IPA_EP_AGGR_FORCE_CLOSE_BMSK | IPA_EP_AGGR_EN_BMSK;
+		ipa_setup_cmd_desc(&descs[n], IPA_CMD_WRITE_REG, &cmd_args, &cmd[n]);
+		n++;
+	}
+
+	ret = ipa_submit_sync(ep, descs, n);
+	if (ret)
+		dev_err(ipa->dev, "Q6 SSR reg write failed: %d\n", ret);
+
+	ipa_dma_free(&cmd_args);
+	ipa_release_descs(ep, reserved);
 }
 
 static int ipa_ssr_notifier(struct notifier_block *nb,
