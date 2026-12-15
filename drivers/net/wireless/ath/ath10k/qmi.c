@@ -1085,8 +1085,8 @@ int ath10k_qmi_init(struct ath10k *ar, u32 msa_size)
 	if (of_property_read_bool(dev->of_node, "qcom,msa-fixed-perm"))
 		qmi->msa_fixed_perm = true;
 
-	if (of_property_read_bool(dev->of_node, "qcom,no-msa-ready-indicator"))
-		qmi->no_msa_ready_indicator = true;
+	/* WCN3990 on PL2 sends msa_ready; ignore stale DT no-msa-ready-indicator */
+	qmi->no_msa_ready_indicator = false;
 
 	ret = qmi_handle_init(&qmi->qmi_hdl,
 			      WLFW_BDF_DOWNLOAD_REQ_MSG_V01_MAX_MSG_LEN,
