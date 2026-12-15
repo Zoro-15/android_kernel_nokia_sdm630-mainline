@@ -23,6 +23,7 @@
 #include <linux/spinlock.h>
 #include <linux/sysfs.h>
 #include <linux/uaccess.h>
+#include <linux/workqueue.h>
 
 #include "ipa-hw.h"
 #include "ipa.h"
@@ -97,6 +98,8 @@ struct ipa {
 	struct net_device *modem, *lan, *loopback;
 	struct notifier_block ssr_nb;
 	struct wait_queue_head uc_cmd_wq;
+	struct work_struct uc_test_work;
+	bool uc_tested;
 	u32 *smem_uc_loaded;
 	u32 version, smem_size, smem_restr_bytes;
 	void *ssr_cookie;
@@ -743,6 +746,17 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static void ipa_uc_test_work_fn(struct work_struct *work)
+{
+	struct ipa *ipa = container_of(work, struct ipa, uc_test_work);
+	int ret;
+
+	pm_runtime_get_sync(ipa->dev);
+	ret = ipa_uc_send_cmd(ipa, IPA_UC_CMD_NO_OP, 0, 0);
+	pm_runtime_put(ipa->dev);
+	dev_info(ipa->dev, "uC NO_OP self-test: %d\n", ret);
+}
+
 static irqreturn_t ipa_isr_thread(int irq, void *data)
 {
 	struct ipa *ipa = data;
@@ -757,6 +771,10 @@ static irqreturn_t ipa_isr_thread(int irq, void *data)
 		if (ipa->qmi && val == IPA_UC_RESPONSE_INIT_COMPLETED) {
 			ipa_qmi_uc_loaded(ipa->qmi);
 			ipa->smem_uc_loaded[0] = 0x10ADEDFF;
+			if (!ipa->uc_tested) {
+				ipa->uc_tested = true;
+				schedule_work(&ipa->uc_test_work);
+			}
 		} else if (ipa->qmi && val == IPA_UC_RESPONSE_CMD_COMPLETED) {
 			wake_up_all(&ipa->uc_cmd_wq);
 		}
@@ -1374,6 +1392,7 @@ static int ipa_probe(struct platform_device *pdev)
 
 	atomic_set(&ipa->uc_cmd_busy, 0);
 	init_waitqueue_head(&ipa->uc_cmd_wq);
+	INIT_WORK(&ipa->uc_test_work, ipa_uc_test_work_fn);
 	platform_set_drvdata(pdev, ipa);
 
 	ipa->mmio = devm_platform_ioremap_resource(pdev, 0);
