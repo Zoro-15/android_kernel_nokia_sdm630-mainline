@@ -1316,11 +1316,6 @@ void ipa_qmi_uc_loaded(struct ipa_qmi *ipa_qmi)
 	ipa_qmi_ready(ipa_qmi);
 }
 
-void ipa_qmi_uc_reset(struct ipa_qmi *ipa_qmi)
-{
-	ipa_qmi->uc_loaded = false;
-}
-
 bool ipa_qmi_is_modem_ready(struct ipa_qmi *ipa_qmi)
 {
 	return ipa_qmi->modem_ready;

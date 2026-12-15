@@ -35,6 +35,5 @@ struct ipa_qmi;
 struct ipa_qmi *ipa_qmi_setup(struct device *dev, const struct ipa_partition *layout);
 bool ipa_qmi_is_modem_ready(struct ipa_qmi *ipa_qmi);
 void ipa_qmi_uc_loaded(struct ipa_qmi *ipa_qmi);
-void ipa_qmi_uc_reset(struct ipa_qmi *ipa_qmi);
 void ipa_qmi_teardown(struct ipa_qmi *ipa_qmi);
 void ipa_modem_set_present(struct device *dev, bool present);

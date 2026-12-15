@@ -778,11 +778,6 @@ static void ipa_ssr_reset_hw_fallback(struct ipa *ipa)
 
 	iowrite32(0x00040044, ipa->mmio + REG_IPA_ROUTE_OFST);
 
-	if (ipa->smem_uc_loaded)
-		ipa->smem_uc_loaded[0] = 0;
-	if (ipa->qmi)
-		ipa_qmi_uc_reset(ipa->qmi);
-
 	ipa_init_sram(ipa);
 	rmw32(ipa->mmio + REG_IPA_IRQ_EN_EE0, BIT(IPA_IRQ_UC_IRQ_1),
 	      BIT(IPA_IRQ_UC_IRQ_1));
