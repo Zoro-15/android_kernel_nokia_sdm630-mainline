@@ -85,7 +85,12 @@ static int diag_sink_announce(struct diag_sink *sink)
 static void diag_sink_drain(struct work_struct *work)
 {
 	struct diag_sink *sink = container_of(work, struct diag_sink, work);
-	struct msghdr msg = { .msg_flags = MSG_DONTWAIT };
+	struct sockaddr_qrtr sq;
+	struct msghdr msg = {
+		.msg_name = &sq,
+		.msg_namelen = sizeof(sq),
+		.msg_flags = MSG_DONTWAIT,
+	};
 	struct kvec iv;
 	int ret;
 
@@ -93,10 +98,12 @@ static void diag_sink_drain(struct work_struct *work)
 	do {
 		iv.iov_base = diag_sink_buf;
 		iv.iov_len = DIAG_SINK_BUF_SIZE;
+		msg.msg_namelen = sizeof(sq);
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
-		if (ret > 0)
-			pr_info_ratelimited("diag_qrtr_sink: inst=%u len=%d data=%*ph\n",
+		if (ret > 0 && sq.sq_port != QRTR_PORT_CTRL)
+			pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+					    sq.sq_node, sq.sq_port,
 					    sink->instance, ret,
 					    min(ret, 24), diag_sink_buf);
 		else if (ret == -ENETRESET)
