@@ -400,10 +400,14 @@ static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_s
 
 	if (val != IPA_UC_RESPONSE_CMD_COMPLETED) {
 		dev_err(ipa->dev,
-			"uC cmd %u (param 0x%x) timeout: resp=0x%x resp_param=0x%x irq_stts=0x%x irq_en=0x%x uc_loaded=0x%x\n",
+			"uC cmd %u (param 0x%x) timeout: resp=0x%x resp_param=0x%x evt=0x%x evt_param=0x%x err_addr=0x%x hw_state=0x%x irq_stts=0x%x irq_en=0x%x uc_loaded=0x%x\n",
 			cmd_op, cmd_param,
 			ioread32(ipa->mmio + REG_IPA_UC_RESP),
 			ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM),
+			ioread32(ipa->mmio + REG_IPA_UC_EVENT),
+			ioread32(ipa->mmio + REG_IPA_UC_EVENT_PARAM),
+			ioread32(ipa->mmio + IPA_SRAM_BASE + 0x1c),
+			ioread32(ipa->mmio + IPA_SRAM_BASE + 0x20),
 			ioread32(ipa->mmio + REG_IPA_IRQ_STTS_EE0),
 			ioread32(ipa->mmio + REG_IPA_IRQ_EN_EE0),
 			ipa->smem_uc_loaded ? ipa->smem_uc_loaded[0] : 0);
@@ -433,6 +437,29 @@ static void ipa_q6_avoid_holb(struct ipa *ipa, const u8 *pipes, size_t count)
 			  ipa->mmio + REG_IPA_EP_HOL_BLOCK_EN(ep));
 		iowrite32(IPA_EP_CTRL_SUSPEND_BMSK,
 			  ipa->mmio + REG_IPA_EP_CTRL(ep));
+	}
+}
+
+static void ipa_q6_set_ex_path_dis_agg(struct ipa *ipa)
+{
+	static const u8 q6_prod_pipes[] = { 6, 7, 11, 13 };
+	static const u8 q6_cons_pipes[] = { 8, 9, 12, 14 };
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(q6_prod_pipes); i++) {
+		u8 ep = q6_prod_pipes[i];
+
+		rmw32(ipa->mmio + REG_IPA_EP_STATUS(ep),
+		      IPA_EP_STATUS_EP_BMSK,
+		      FIELD_PREP(IPA_EP_STATUS_EP_BMSK, EP_LAN_RX));
+	}
+
+	for (i = 0; i < ARRAY_SIZE(q6_cons_pipes); i++) {
+		u8 ep = q6_cons_pipes[i];
+
+		rmw32(ipa->mmio + REG_IPA_EP_AGGR(ep),
+		      IPA_EP_AGGR_FORCE_CLOSE_BMSK | IPA_EP_AGGR_EN_BMSK,
+		      IPA_EP_AGGR_FORCE_CLOSE_BMSK);
 	}
 }
 
@@ -700,6 +727,8 @@ static int ipa_ssr_notifier(struct notifier_block *nb,
 		ipa_modem_set_present(ipa->dev, false);
 		pm_runtime_get_sync(ipa->dev);
 		ipa_q6_avoid_holb(ipa, q6_non_zip_cons, ARRAY_SIZE(q6_non_zip_cons));
+		ipa_init_sram(ipa);
+		ipa_q6_set_ex_path_dis_agg(ipa);
 		pm_runtime_put(ipa->dev);
 	} else if (action == QCOM_SSR_AFTER_SHUTDOWN) {
 		pm_runtime_get_sync(ipa->dev);
