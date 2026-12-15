@@ -94,7 +94,11 @@ static void diag_sink_drain(struct work_struct *work)
 		iv.iov_len = DIAG_SINK_BUF_SIZE;
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
-		if (ret == -ENETRESET)
+		if (ret > 0)
+			pr_info_ratelimited("diag_qrtr_sink: inst=%u len=%d data=%*ph\n",
+					    sink->instance, ret,
+					    min(ret, 24), diag_sink_buf);
+		else if (ret == -ENETRESET)
 			diag_sink_announce(sink);
 	} while (ret > 0 || ret == -ENETRESET);
 	mutex_unlock(&diag_sink_buf_lock);
