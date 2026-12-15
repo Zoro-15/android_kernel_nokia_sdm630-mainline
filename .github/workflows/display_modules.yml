@@ -1,0 +1,112 @@
+name: Build Loadable Kernel Modules (PL2)
+
+on:
+  push:
+    branches: [ display-branch ]
+  workflow_dispatch:
+    inputs:
+      module_dirs:
+        description: 'Space-separated M=<dir> paths to build (defaults to drivers/net/wireless/ath/ath10k)'
+        required: false
+        default: 'drivers/net/wireless/ath/ath10k'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-modules:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft*.sources || true
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y \
+            bc bison build-essential ccache flex \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libssl-dev libelf-dev dwarves python3 cpio
+
+      - name: Prepare defconfig and modules_prepare
+        run: |
+          mkdir -p out
+          make O=out ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
+          make -j"$(nproc --all)" O=out ARCH=arm64 SUBARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            KCFLAGS="-Wno-error" modules_prepare
+
+      - name: Build kernel modules
+        id: build
+        run: |
+          set -o pipefail
+          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}"
+          : > build.log
+          BUILD_RC=0
+          for dir in $DIRS; do
+            echo "=== Building M=$dir ===" | tee -a build.log
+            make -k -j"$(nproc --all)" O=out ARCH=arm64 SUBARCH=arm64 \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              KCFLAGS="-Wno-error" KBUILD_MODPOST_WARN=1 \
+              M="$dir" modules 2>&1 | tee -a build.log || BUILD_RC=$?
+          done
+          grep -E "error:|fatal error:|undefined reference|multiple definition|recipe for target.*failed|make.*Error [0-9]+" build.log > errors_summary.txt || true
+          exit $BUILD_RC
+
+      - name: Strip and collect .ko artifacts
+        if: always()
+        run: |
+          mkdir -p artifacts
+          DIRS="${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}"
+          for dir in $DIRS; do
+            find "out/$dir" -name '*.ko' -exec cp -v {} artifacts/ \; 2>/dev/null || true
+          done
+          if ls artifacts/*.ko >/dev/null 2>&1; then
+            aarch64-linux-gnu-strip --strip-unneeded artifacts/*.ko
+            ls -1 artifacts/*.ko | xargs -n1 basename > artifacts/modules.load
+            tar -czf artifacts/pl2-ko-modules.tar.gz -C artifacts $(ls -1 artifacts/*.ko | xargs -n1 basename) modules.load
+          fi
+          cp build.log artifacts/ 2>/dev/null || true
+          if [ -s errors_summary.txt ]; then
+            cp errors_summary.txt artifacts/
+          else
+            echo "No build errors." > artifacts/errors_summary.txt
+          fi
+
+      - name: Upload module artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pl2-ko-modules
+          path: artifacts/
+
+      - name: Publish GitHub Release
+        id: release
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: PL2-6.18-ko-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 Loadable Modules #${{ github.run_number }}
+          body: |
+            ## Nokia 6.1 (PL2) 6.18 Loadable Kernel Modules #${{ github.run_number }}
+
+            Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            `module_dirs`: `${{ github.event.inputs.module_dirs || 'drivers/net/wireless/ath/ath10k' }}`
+          fail_on_unmatched_files: false
+          files: |
+            artifacts/pl2-ko-modules.tar.gz
+            artifacts/modules.load
+            artifacts/errors_summary.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish Release Link to Job Summary
+        if: always()
+        run: |
+          {
+            echo "### GitHub Release"
+            echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
+          } >> "$GITHUB_STEP_SUMMARY"
