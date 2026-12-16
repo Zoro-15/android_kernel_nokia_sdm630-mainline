@@ -33,7 +33,22 @@
 #define INST_ID_DATA		2
 #define INST_ID_DCI		4
 
+#define DIAG_CTRL_MSG_FEATURE	8
+#define DIAG_FEATURE_MASK_LEN	4
+
+#define F_DIAG_FEATURE_MASK_SUPPORT	0
+#define F_DIAG_REQ_RSP_SUPPORT		4
+#define F_DIAG_SOCKETS_ENABLED		13
+#define F_DIAG_MULTI_SIM_SUPPORT	20
+
 #define DIAG_SINK_BUF_SIZE	0x4400
+
+struct diag_ctrl_feature_mask_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 feature_mask_len;
+	u8 feature_mask[DIAG_FEATURE_MASK_LEN];
+} __packed;
 
 struct diag_sink {
 	struct socket *sock;
@@ -82,6 +97,39 @@ static int diag_sink_announce(struct diag_sink *sink)
 	return kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
 }
 
+static void diag_sink_reply_feature_mask(struct diag_sink *sink,
+					 struct sockaddr_qrtr *sq)
+{
+	struct diag_ctrl_feature_mask_pkt pkt = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_FEATURE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(u32) + DIAG_FEATURE_MASK_LEN),
+		.feature_mask_len = cpu_to_le32(DIAG_FEATURE_MASK_LEN),
+	};
+	struct msghdr msg = {
+		.msg_name = sq,
+		.msg_namelen = sizeof(*sq),
+	};
+	struct kvec iv = { &pkt, sizeof(pkt) };
+	int ret;
+
+	pkt.feature_mask[F_DIAG_FEATURE_MASK_SUPPORT / 8] |=
+		BIT(F_DIAG_FEATURE_MASK_SUPPORT & 7);
+	pkt.feature_mask[F_DIAG_REQ_RSP_SUPPORT / 8] |=
+		BIT(F_DIAG_REQ_RSP_SUPPORT & 7);
+	pkt.feature_mask[F_DIAG_SOCKETS_ENABLED / 8] |=
+		BIT(F_DIAG_SOCKETS_ENABLED & 7);
+	pkt.feature_mask[F_DIAG_MULTI_SIM_SUPPORT / 8] |=
+		BIT(F_DIAG_MULTI_SIM_SUPPORT & 7);
+
+	ret = kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
+	if (ret < 0)
+		pr_err("diag_qrtr_sink: feature mask reply to %u:%u inst=%u failed: %d\n",
+		       sq->sq_node, sq->sq_port, sink->instance, ret);
+	else
+		pr_info("diag_qrtr_sink: sent feature mask reply to %u:%u inst=%u\n",
+			sq->sq_node, sq->sq_port, sink->instance);
+}
+
 static void diag_sink_drain(struct work_struct *work)
 {
 	struct diag_sink *sink = container_of(work, struct diag_sink, work);
@@ -101,13 +149,18 @@ static void diag_sink_drain(struct work_struct *work)
 		msg.msg_namelen = sizeof(sq);
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
-		if (ret > 0 && sq.sq_port != QRTR_PORT_CTRL)
+		if (ret > 0 && sq.sq_port != QRTR_PORT_CTRL) {
 			pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
 					    sq.sq_node, sq.sq_port,
 					    sink->instance, ret,
 					    min(ret, 24), diag_sink_buf);
-		else if (ret == -ENETRESET)
+			if (ret >= sizeof(__le32) &&
+			    (sink->instance % 64) == INST_ID_CNTL &&
+			    le32_to_cpup((__le32 *)diag_sink_buf) == DIAG_CTRL_MSG_FEATURE)
+				diag_sink_reply_feature_mask(sink, &sq);
+		} else if (ret == -ENETRESET) {
 			diag_sink_announce(sink);
+		}
 	} while (ret > 0 || ret == -ENETRESET);
 	mutex_unlock(&diag_sink_buf_lock);
 }
