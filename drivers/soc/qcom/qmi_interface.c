@@ -412,16 +412,6 @@ static void qmi_invoke_handler(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 		return;
 	}
 
-	if (hdr->type == QMI_REQUEST &&
-	    (le16_to_cpu(hdr->msg_id) == 0x23 ||
-	     le16_to_cpu(hdr->msg_id) == 0x27)) {
-		pr_info("qmi: raw msg id=0x%x len=%zu from %u:%u\n",
-			le16_to_cpu(hdr->msg_id), len,
-			sq->sq_node, sq->sq_port);
-		print_hex_dump(KERN_INFO, "qmi raw: ", DUMP_PREFIX_OFFSET,
-			       16, 1, buf, min_t(size_t, len, 256), false);
-	}
-
 	dest = kzalloc(handler->decoded_size, GFP_KERNEL);
 	if (!dest)
 		return;
