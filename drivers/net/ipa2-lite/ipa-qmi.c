@@ -49,7 +49,7 @@ struct ipa_filter_spec_raw {
 
 struct ipa_install_filter_rule_req {
 	u8 filter_spec_list_valid;
-	u8 filter_spec_list_len;
+	u32 filter_spec_list_len;
 	struct ipa_filter_spec_raw filter_spec_list[IPA_QMI_MAX_FILTERS];
 	u8 source_pipe_index_valid;
 	u32 source_pipe_index;
@@ -58,7 +58,7 @@ struct ipa_install_filter_rule_req {
 struct ipa_install_filter_rule_rsp {
 	struct qmi_response_type_v01 rsp;
 	u8 rule_hdl_valid;
-	u8 rule_hdl_len;
+	u32 rule_hdl_len;
 	u32 rule_hdl[IPA_QMI_MAX_FILTERS];
 };
 
@@ -1170,6 +1170,7 @@ static struct qmi_elem_info ipa_filter_spec_raw_ei[] = {
 		.data_type	= QMI_UNSIGNED_1_BYTE,
 		.elem_len	= IPA_QMI_FILTER_SPEC_WIRE_SZ,
 		.elem_size	= sizeof(u8),
+		.array_type	= STATIC_ARRAY,
 		.offset		= offsetof(struct ipa_filter_spec_raw, raw),
 	},
 	{
@@ -1190,8 +1191,7 @@ static struct qmi_elem_info ipa_install_filter_rule_req_ei[] = {
 	{
 		.data_type	= QMI_DATA_LEN,
 		.elem_len	= 1,
-		.elem_size	= sizeof_field(struct ipa_install_filter_rule_req,
-					       filter_spec_list_len),
+		.elem_size	= sizeof(u8),
 		.tlv_type	= 0x10,
 		.offset		= offsetof(struct ipa_install_filter_rule_req,
 					   filter_spec_list_len),
@@ -1200,6 +1200,7 @@ static struct qmi_elem_info ipa_install_filter_rule_req_ei[] = {
 		.data_type	= QMI_STRUCT,
 		.elem_len	= IPA_QMI_MAX_FILTERS,
 		.elem_size	= sizeof(struct ipa_filter_spec_raw),
+		.array_type	= VAR_LEN_ARRAY,
 		.tlv_type	= 0x10,
 		.offset		= offsetof(struct ipa_install_filter_rule_req,
 					   filter_spec_list),
@@ -1251,8 +1252,7 @@ static struct qmi_elem_info ipa_install_filter_rule_rsp_ei[] = {
 	{
 		.data_type	= QMI_DATA_LEN,
 		.elem_len	= 1,
-		.elem_size	= sizeof_field(struct ipa_install_filter_rule_rsp,
-					       rule_hdl_len),
+		.elem_size	= sizeof(u8),
 		.tlv_type	= 0x10,
 		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
 					   rule_hdl_len),
@@ -1261,6 +1261,7 @@ static struct qmi_elem_info ipa_install_filter_rule_rsp_ei[] = {
 		.data_type	= QMI_UNSIGNED_4_BYTE,
 		.elem_len	= IPA_QMI_MAX_FILTERS,
 		.elem_size	= sizeof(u32),
+		.array_type	= VAR_LEN_ARRAY,
 		.tlv_type	= 0x10,
 		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
 					   rule_hdl),
@@ -1280,11 +1281,11 @@ static void ipa_server_install_filter_rule(struct qmi_handle *qmi,
 	struct ipa_install_filter_rule_rsp rsp = {
 		.rsp.result = QMI_RESULT_SUCCESS_V01,
 	};
-	u8 i, count = 0;
+	u32 i, count = 0;
 	int ret;
 
 	if (req->filter_spec_list_valid && req->filter_spec_list_len) {
-		count = min_t(u8, req->filter_spec_list_len, IPA_QMI_MAX_FILTERS);
+		count = min_t(u32, req->filter_spec_list_len, IPA_QMI_MAX_FILTERS);
 		rsp.rule_hdl_valid = 1;
 		rsp.rule_hdl_len = count;
 		for (i = 0; i < count; i++)
