@@ -34,8 +34,10 @@
 #define INST_ID_DCI		4
 
 #define DIAG_CTRL_MSG_DTR	2
+#define DIAG_CTRL_MSG_DIAGMODE	3
 #define DIAG_CTRL_MSG_FEATURE	8
 #define DIAG_CTRL_MSG_F3_MASK_V2 11
+#define DIAG_CTRL_MSG_BUF_TX_MODE 17
 #define DIAG_CTRL_MSG_TIME_SYNC	0x1c
 #define DIAG_CTRL_MASK_SOME	3
 #define DIAG_DS_SSID_FIRST	5000
@@ -110,6 +112,27 @@ struct diag_ctrl_dtr_pkt {
 	__le32 dtr_state;
 } __packed;
 
+struct diag_ctrl_diagmode_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 version;
+	__le32 sleep_vote;
+	__le32 real_time;
+	__le32 use_nrt_values;
+	__le32 commit_threshold;
+	__le32 sleep_time;
+	__le32 drain_timer_val;
+	__le32 event_stale_time_val;
+} __packed;
+
+struct diag_ctrl_buf_tx_mode_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 version;
+	u8 stream_id;
+	u8 mode;
+} __packed;
+
 struct diag_ctrl_f3_mask_pkt {
 	__le32 ctrl_pkt_id;
 	__le32 ctrl_pkt_data_len;
@@ -131,6 +154,20 @@ static void diag_sink_send_ds_f3_mask(struct diag_sink *sink,
 		.ctrl_pkt_data_len = cpu_to_le32(sizeof(__le32)),
 		.dtr_state = cpu_to_le32(1),
 	};
+	struct diag_ctrl_diagmode_pkt dmode = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_DIAGMODE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(dmode) - 8),
+		.version = cpu_to_le32(2),
+		.sleep_vote = cpu_to_le32(1),
+		.real_time = cpu_to_le32(1),
+	};
+	struct diag_ctrl_buf_tx_mode_pkt txm = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_BUF_TX_MODE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(txm) - 8),
+		.version = cpu_to_le32(1),
+		.stream_id = 1,
+		.mode = 0,
+	};
 	struct diag_ctrl_f3_mask_pkt pkt = {
 		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_F3_MASK_V2),
 		.ctrl_pkt_data_len = cpu_to_le32(12 + sizeof(__le32) * DIAG_DS_SSID_COUNT),
@@ -147,16 +184,20 @@ static void diag_sink_send_ds_f3_mask(struct diag_sink *sink,
 		.msg_namelen = sizeof(*sq),
 	};
 	struct kvec dtr_iv = { &dtr, sizeof(dtr) };
+	struct kvec dm_iv = { &dmode, sizeof(dmode) };
+	struct kvec txm_iv = { &txm, sizeof(txm) };
 	struct kvec iv = { &pkt, sizeof(pkt) };
-	int i, ret, dtr_ret;
+	int i, ret, dtr_ret, dm_ret, txm_ret;
 
 	for (i = 0; i < DIAG_DS_SSID_COUNT; i++)
 		pkt.masks[i] = cpu_to_le32(0xffffffff);
 
 	dtr_ret = kernel_sendmsg(sink->sock, &msg, &dtr_iv, 1, sizeof(dtr));
+	dm_ret = kernel_sendmsg(sink->sock, &msg, &dm_iv, 1, sizeof(dmode));
+	txm_ret = kernel_sendmsg(sink->sock, &msg, &txm_iv, 1, sizeof(txm));
 	ret = kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
-	pr_info("diag_qrtr_sink: sent DTR (%d) + DS F3 mask to %u:%u inst=%u ret=%d\n",
-		dtr_ret, sq->sq_node, sq->sq_port, sink->instance, ret);
+	pr_info("diag_qrtr_sink: sent DTR(%d) DM(%d) TXM(%d) DS F3 mask(%d) to %u:%u inst=%u\n",
+		dtr_ret, dm_ret, txm_ret, ret, sq->sq_node, sq->sq_port, sink->instance);
 }
 
 static void diag_sink_reply_feature_mask(struct diag_sink *sink,
