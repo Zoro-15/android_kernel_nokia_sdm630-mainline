@@ -34,7 +34,7 @@
 #define INST_ID_DCI		4
 
 #define DIAG_CTRL_MSG_FEATURE	8
-#define DIAG_CTRL_MSG_F3_MASK	17
+#define DIAG_CTRL_MSG_F3_MASK_V2 18
 #define DIAG_CTRL_MASK_SOME	3
 #define DIAG_DS_SSID_FIRST	5000
 #define DIAG_DS_SSID_LAST	5035
@@ -106,6 +106,7 @@ struct diag_ctrl_f3_mask_pkt {
 	__le32 ctrl_pkt_id;
 	__le32 ctrl_pkt_data_len;
 	u8 stream_id;
+	u8 preset_id;
 	u8 status;
 	u8 msg_mode;
 	__le16 ssid_first;
@@ -118,9 +119,10 @@ static void diag_sink_send_ds_f3_mask(struct diag_sink *sink,
 				      struct sockaddr_qrtr *sq)
 {
 	struct diag_ctrl_f3_mask_pkt pkt = {
-		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_F3_MASK),
-		.ctrl_pkt_data_len = cpu_to_le32(11 + sizeof(__le32) * DIAG_DS_SSID_COUNT),
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_F3_MASK_V2),
+		.ctrl_pkt_data_len = cpu_to_le32(12 + sizeof(__le32) * DIAG_DS_SSID_COUNT),
 		.stream_id = 1,
+		.preset_id = 1,
 		.status = DIAG_CTRL_MASK_SOME,
 		.msg_mode = 0,
 		.ssid_first = cpu_to_le16(DIAG_DS_SSID_FIRST),
