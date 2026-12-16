@@ -37,7 +37,7 @@
 #define DIAG_FEATURE_MASK_LEN	4
 
 #define F_DIAG_FEATURE_MASK_SUPPORT	0
-#define F_DIAG_REQ_RSP_SUPPORT		4
+#define F_DIAG_REQ_RSP_SUPPORT		2
 #define F_DIAG_SOCKETS_ENABLED		13
 #define F_DIAG_MULTI_SIM_SUPPORT	20
 
@@ -150,13 +150,21 @@ static void diag_sink_drain(struct work_struct *work)
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
 		if (ret > 0 && sq.sq_port != QRTR_PORT_CTRL) {
-			pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
-					    sq.sq_node, sq.sq_port,
-					    sink->instance, ret,
-					    min(ret, 24), diag_sink_buf);
+			u32 ctrl_id = ret >= sizeof(__le32) ?
+				      le32_to_cpup((__le32 *)diag_sink_buf) : 0;
+
+			if ((sink->instance % 64) == INST_ID_CNTL && ctrl_id != 1)
+				pr_info("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+					sq.sq_node, sq.sq_port, sink->instance,
+					ret, min(ret, 24), diag_sink_buf);
+			else
+				pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+						    sq.sq_node, sq.sq_port,
+						    sink->instance, ret,
+						    min(ret, 24), diag_sink_buf);
 			if (ret >= sizeof(__le32) &&
 			    (sink->instance % 64) == INST_ID_CNTL &&
-			    le32_to_cpup((__le32 *)diag_sink_buf) == DIAG_CTRL_MSG_FEATURE)
+			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
 				diag_sink_reply_feature_mask(sink, &sq);
 		} else if (ret == -ENETRESET) {
 			diag_sink_announce(sink);
