@@ -1201,6 +1201,16 @@ static void ipa_client_init_driver(struct qmi_handle *qmi,
 				   struct sockaddr_qrtr *sq,
 				   struct qmi_txn *txn, const void *decoded)
 {
+	struct ipa_qmi *ipa_qmi = container_of(qmi, struct ipa_qmi, client_handle);
+	const struct ipa_init_modem_driver_rsp *rsp = decoded;
+
+	dev_info(ipa_qmi->dev,
+		 "INIT_DRIVER rsp: res=%u err=%u ctrl_ep=%u(%u) dflt_ep=%u(%u) pending=%u(%u)\n",
+		 rsp->rsp.result, rsp->rsp.error,
+		 rsp->ctrl_comm_dest_end_pt_valid, rsp->ctrl_comm_dest_end_pt,
+		 rsp->default_end_pt_valid, rsp->default_end_pt,
+		 rsp->modem_driver_init_pending_valid,
+		 rsp->modem_driver_init_pending);
 	txn->result = 0;	/* IPA_QMI_INIT_DRIVER request was successful */
 	complete(&txn->completion);
 }
