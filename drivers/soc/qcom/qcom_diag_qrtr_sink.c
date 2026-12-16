@@ -35,9 +35,10 @@
 
 #define DIAG_CTRL_MSG_FEATURE	8
 #define DIAG_CTRL_MSG_F3_MASK_V2 18
+#define DIAG_CTRL_MSG_TIME_SYNC	0x1c
 #define DIAG_CTRL_MASK_SOME	3
 #define DIAG_DS_SSID_FIRST	5000
-#define DIAG_DS_SSID_LAST	5035
+#define DIAG_DS_SSID_LAST	5050
 #define DIAG_DS_SSID_COUNT	(DIAG_DS_SSID_LAST - DIAG_DS_SSID_FIRST + 1)
 #define DIAG_FEATURE_MASK_LEN	4
 
@@ -214,11 +215,12 @@ static void diag_sink_drain(struct work_struct *work)
 						    min(ret, 24), diag_sink_buf);
 			if (ret >= sizeof(__le32) &&
 			    (sink->instance % 64) == INST_ID_CNTL &&
-			    ctrl_id == DIAG_CTRL_MSG_FEATURE) {
+			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
 				diag_sink_reply_feature_mask(sink, &sq);
-				if (sink->instance == MODEM_INST_BASE + INST_ID_CNTL)
-					diag_sink_send_ds_f3_mask(sink, &sq);
-			}
+			if (ret >= sizeof(__le32) &&
+			    sink->instance == MODEM_INST_BASE + INST_ID_CNTL &&
+			    ctrl_id == DIAG_CTRL_MSG_TIME_SYNC)
+				diag_sink_send_ds_f3_mask(sink, &sq);
 		} else if (ret == -ENETRESET) {
 			diag_sink_announce(sink);
 		}
