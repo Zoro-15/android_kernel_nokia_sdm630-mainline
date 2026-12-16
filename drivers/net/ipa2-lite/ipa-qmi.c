@@ -37,8 +37,30 @@
 #define IPA_QMI_INIT_COMPLETE_IND_SZ		7	/* <- server handle */
 
 /* Maximum size of messages we expect the AP to receive (max of above) */
-#define IPA_QMI_SERVER_MAX_RCV_SZ		1024
-#define IPA_QMI_CLIENT_MAX_RCV_SZ		25
+#define IPA_QMI_SERVER_MAX_RCV_SZ		16384
+#define IPA_QMI_CLIENT_MAX_RCV_SZ		256
+
+#define IPA_QMI_MAX_FILTERS			64
+#define IPA_QMI_FILTER_SPEC_WIRE_SZ		172
+
+struct ipa_filter_spec_raw {
+	u8 raw[IPA_QMI_FILTER_SPEC_WIRE_SZ];
+};
+
+struct ipa_install_filter_rule_req {
+	u8 filter_spec_list_valid;
+	u8 filter_spec_list_len;
+	struct ipa_filter_spec_raw filter_spec_list[IPA_QMI_MAX_FILTERS];
+	u8 source_pipe_index_valid;
+	u32 source_pipe_index;
+};
+
+struct ipa_install_filter_rule_rsp {
+	struct qmi_response_type_v01 rsp;
+	u8 rule_hdl_valid;
+	u8 rule_hdl_len;
+	u32 rule_hdl[IPA_QMI_MAX_FILTERS];
+};
 
 /* Request message for the IPA_QMI_INDICATION_REGISTER request */
 struct ipa_indication_register_req {
@@ -1143,7 +1165,145 @@ static void name(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,	\
 	ipa_server_send_ack(qmi, sq, txn, id);				\
 }
 
-DEFINE_IPA_SERVER_ACK(ipa_server_install_filter_rule, IPA_QMI_INSTALL_FILTER_RULE)
+static struct qmi_elem_info ipa_filter_spec_raw_ei[] = {
+	{
+		.data_type	= QMI_UNSIGNED_1_BYTE,
+		.elem_len	= IPA_QMI_FILTER_SPEC_WIRE_SZ,
+		.elem_size	= sizeof(u8),
+		.offset		= offsetof(struct ipa_filter_spec_raw, raw),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+static struct qmi_elem_info ipa_install_filter_rule_req_ei[] = {
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_req,
+					       filter_spec_list_valid),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_list_valid),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_req,
+					       filter_spec_list_len),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_list_len),
+	},
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= IPA_QMI_MAX_FILTERS,
+		.elem_size	= sizeof(struct ipa_filter_spec_raw),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   filter_spec_list),
+		.ei_array	= ipa_filter_spec_raw_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_req,
+					       source_pipe_index_valid),
+		.tlv_type	= 0x11,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   source_pipe_index_valid),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_req,
+					       source_pipe_index),
+		.tlv_type	= 0x11,
+		.offset		= offsetof(struct ipa_install_filter_rule_req,
+					   source_pipe_index),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+static struct qmi_elem_info ipa_install_filter_rule_rsp_ei[] = {
+	{
+		.data_type	= QMI_STRUCT,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_rsp,
+					       rsp),
+		.tlv_type	= 0x02,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rsp),
+		.ei_array	= qmi_response_type_v01_ei,
+	},
+	{
+		.data_type	= QMI_OPT_FLAG,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_rsp,
+					       rule_hdl_valid),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_hdl_valid),
+	},
+	{
+		.data_type	= QMI_DATA_LEN,
+		.elem_len	= 1,
+		.elem_size	= sizeof_field(struct ipa_install_filter_rule_rsp,
+					       rule_hdl_len),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_hdl_len),
+	},
+	{
+		.data_type	= QMI_UNSIGNED_4_BYTE,
+		.elem_len	= IPA_QMI_MAX_FILTERS,
+		.elem_size	= sizeof(u32),
+		.tlv_type	= 0x10,
+		.offset		= offsetof(struct ipa_install_filter_rule_rsp,
+					   rule_hdl),
+	},
+	{
+		.data_type	= QMI_EOTI,
+	},
+};
+
+static void ipa_server_install_filter_rule(struct qmi_handle *qmi,
+					   struct sockaddr_qrtr *sq,
+					   struct qmi_txn *txn,
+					   const void *decoded)
+{
+	struct ipa_qmi *ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
+	const struct ipa_install_filter_rule_req *req = decoded;
+	struct ipa_install_filter_rule_rsp rsp = {
+		.rsp.result = QMI_RESULT_SUCCESS_V01,
+	};
+	u8 i, count = 0;
+	int ret;
+
+	if (req->filter_spec_list_valid && req->filter_spec_list_len) {
+		count = min_t(u8, req->filter_spec_list_len, IPA_QMI_MAX_FILTERS);
+		rsp.rule_hdl_valid = 1;
+		rsp.rule_hdl_len = count;
+		for (i = 0; i < count; i++)
+			rsp.rule_hdl[i] = i + 1;
+	}
+
+	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_INSTALL_FILTER_RULE,
+				sizeof(rsp), ipa_install_filter_rule_rsp_ei,
+				&rsp);
+	if (ret < 0)
+		dev_err(ipa_qmi->dev,
+			"error %d sending QMI 0x23 response\n", ret);
+	else
+		dev_info(ipa_qmi->dev,
+			 "acked modem QMI req 0x23 (specs=%u valid=%u pipe=%u(%u))\n",
+			 req->filter_spec_list_len, req->filter_spec_list_valid,
+			 req->source_pipe_index_valid, req->source_pipe_index);
+}
+
 DEFINE_IPA_SERVER_ACK(ipa_server_filter_installed_notif, IPA_QMI_FILTER_INSTALLED_NOTIF)
 DEFINE_IPA_SERVER_ACK(ipa_server_enable_force_clear, IPA_QMI_ENABLE_FORCE_CLEAR)
 DEFINE_IPA_SERVER_ACK(ipa_server_disable_force_clear, IPA_QMI_DISABLE_FORCE_CLEAR)
@@ -1161,8 +1321,8 @@ static const struct qmi_msg_handler ipa_server_msg_handlers[] = {
 	{
 		.type		= QMI_REQUEST,
 		.msg_id		= IPA_QMI_INSTALL_FILTER_RULE,
-		.ei		= ipa_empty_req_ei,
-		.decoded_size	= sizeof(u32),
+		.ei		= ipa_install_filter_rule_req_ei,
+		.decoded_size	= sizeof(struct ipa_install_filter_rule_req),
 		.fn		= ipa_server_install_filter_rule,
 	},
 	{
