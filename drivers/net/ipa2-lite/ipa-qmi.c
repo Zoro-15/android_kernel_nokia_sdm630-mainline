@@ -916,6 +916,7 @@ struct ipa_qmi {
 
 	/* Information used for the client handle */
 	struct sockaddr_qrtr modem_sq;
+	struct sockaddr_qrtr client_sq;
 	struct work_struct init_driver_work;
 
 	/* Flags used in negotiating readiness */
@@ -998,7 +999,7 @@ struct ipa_qmi {
 static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 {
 	struct qmi_handle *qmi = &ipa_qmi->server_handle;
-	struct sockaddr_qrtr *sq = &ipa_qmi->modem_sq;
+	struct sockaddr_qrtr *sq = &ipa_qmi->client_sq;
 	struct ipa_init_complete_ind ind = { };
 	int ret;
 
@@ -1008,11 +1009,14 @@ static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 	ret = qmi_send_indication(qmi, sq, IPA_QMI_INIT_COMPLETE,
 				  IPA_QMI_INIT_COMPLETE_IND_SZ,
 				  ipa_init_complete_ind_ei, &ind);
-	if (ret)
+	if (ret) {
 		dev_err(ipa_qmi->dev,
 			"error %d sending init complete indication\n", ret);
-	else
+	} else {
 		ipa_qmi->indication_sent = true;
+		dev_info(ipa_qmi->dev, "sent init complete indication to %u:%u\n",
+			 sq->sq_node, sq->sq_port);
+	}
 }
 
 /* Determine whether everything is ready to start normal operation.
@@ -1055,6 +1059,7 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 
 	/* The modem client and server go away at the same time */
 	memset(&ipa_qmi->modem_sq, 0, sizeof(ipa_qmi->modem_sq));
+	memset(&ipa_qmi->client_sq, 0, sizeof(ipa_qmi->client_sq));
 
 	/* initial_boot doesn't change when modem reboots */
 	/* uc_ready doesn't change when modem reboots */
@@ -1091,7 +1096,10 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
 				ipa_indication_register_rsp_ei, &rsp);
 	if (!ret) {
+		ipa_qmi->client_sq = *sq;
 		ipa_qmi->indication_requested = true;
+		dev_info(ipa_qmi->dev, "acked modem QMI req 0x%x from %u:%u\n",
+			 IPA_QMI_INDICATION_REGISTER, sq->sq_node, sq->sq_port);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		dev_err(ipa_qmi->dev,
@@ -1293,6 +1301,8 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 	}
 
 	if (!ret) {
+		dev_info(dev, "modem QMI init driver succeeded (uc_loaded=%d)\n",
+			 ipa_qmi->uc_loaded);
 		ipa_qmi->modem_ready = true;
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
