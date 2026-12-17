@@ -831,6 +831,25 @@ int32_t msm_sensor_driver_probe(void *setting,
 			slave_info32->output_format;
 		slave_info->bypass_video_node_creation =
 			!!slave_info32->bypass_video_node_creation;
+		if (slave_info32->power_setting_array.size == 0 &&
+		    slave_info32->slave_addr != 0) {
+			pr_err("cam_diag: name=%s cam_id=%d addr=0x%x i2c=%d addr_t=%d id_reg=0x%x id=0x%x mask=0x%x sz=%u sz_dn=%u pwr=0x%x pwr_dn=0x%x sizeof=%zu\n",
+				slave_info->sensor_name, slave_info->camera_id,
+				slave_info->slave_addr, slave_info->i2c_freq_mode,
+				slave_info->addr_type,
+				slave_info->sensor_id_info.sensor_id_reg_addr,
+				slave_info->sensor_id_info.sensor_id,
+				slave_info->sensor_id_info.sensor_id_mask,
+				slave_info32->power_setting_array.size,
+				slave_info32->power_setting_array.size_down,
+				slave_info32->power_setting_array.power_setting,
+				slave_info32->power_setting_array.power_down_setting,
+				sizeof(*slave_info32));
+			print_hex_dump(KERN_ERR, "si32_hdr: ", DUMP_PREFIX_OFFSET,
+				16, 4, (const u8 *)slave_info32 + 160, 128, false);
+			print_hex_dump(KERN_ERR, "si32_sz:  ", DUMP_PREFIX_OFFSET,
+				16, 4, (const u8 *)slave_info32 + 768, 256, false);
+		}
 		kfree(slave_info32);
 	} else
 #endif
