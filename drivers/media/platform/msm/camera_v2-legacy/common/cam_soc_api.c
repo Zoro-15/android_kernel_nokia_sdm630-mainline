@@ -27,6 +27,7 @@
 #include <linux/string.h>
 #include <linux/msm-bus.h>
 #include <linux/clk.h>
+#include <linux/clk/qcom.h>
 #include <linux/interconnect.h>
 #include <linux/math64.h>
 #include "cam_soc_api.h"
