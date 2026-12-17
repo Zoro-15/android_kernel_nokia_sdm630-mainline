@@ -15,7 +15,7 @@
 
 #include <linux/interrupt.h>
 #include <linux/platform_device.h>
-#include <linux/ion.h>
+#include <linux/ion_kernel.h>
 #include "msm_jpeg_sync.h"
 #define JPEG_CLK_RATE 266670000
 

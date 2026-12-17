@@ -15,7 +15,7 @@
 
 #include <media/msm_jpeg.h>
 #include "msm_jpeg_hw_reg.h"
-#include <linux/ion.h>
+#include <linux/ion_kernel.h>
 
 struct msm_jpeg_hw_buf {
 	struct msm_jpeg_buf vbuf;
