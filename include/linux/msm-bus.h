@@ -102,6 +102,9 @@ struct msm_bus_scale_pdata *msm_bus_pdata_from_node(
 		struct platform_device *pdev, struct device_node *node);
 struct msm_bus_scale_pdata *msm_bus_cl_get_pdata(
 		struct platform_device *pdev);
+static inline void msm_bus_cl_clear_pdata(struct msm_bus_scale_pdata *pdata)
+{
+}
 uint32_t msm_bus_scale_register_client(
 		struct msm_bus_scale_pdata *pdata);
 int msm_bus_scale_client_update_request(uint32_t cl, unsigned int index);
