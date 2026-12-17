@@ -119,6 +119,11 @@ struct ipa_ndev {
 #define FT4_EP4_OFF (2 + 3 * 1)
 #define RT4_EP0_OFF (2 + 3 * 2)
 #define RT4_EP4_OFF (2 + 3 * 3)
+#define RT4_EP_TX_OFF (2 + 3 * 4)
+
+/* Modem Q6 consumer endpoint (from QMI_IPA_INIT_MODEM_DRIVER rsp) */
+#define IPA_MODEM_DFLT_PIPE	8
+#define IPA_AP_ROUTE_IDX	7
 
 static const u32 ipa_rules[] = {
 	/* Default (zero) rules */
@@ -137,6 +142,10 @@ static const u32 ipa_rules[] = {
 	[RT4_EP4_OFF] = BIT(21) | BIT(4) | (1 << 16),
 	[RT4_EP4_OFF + 1] = 0xffff00,
 	[RT4_EP4_OFF + 2] = 0,
+	/* Modem UL route: dummy range16, dest pipe 8 (q6_ep8), system hdr */
+	[RT4_EP_TX_OFF] = BIT(21) | BIT(4) | (IPA_MODEM_DFLT_PIPE << 16),
+	[RT4_EP_TX_OFF + 1] = 0xffff00,
+	[RT4_EP_TX_OFF + 2] = 0,
 };
 
 static inline void rmw32(void __iomem *reg, u32 mask, u32 val)
@@ -238,10 +247,6 @@ static void ipa_bam_reset_pipe(struct ipa_ep *ep)
 	WARN_ON(ipa_fifo_offset(ep->reg_rd_off) != ipa_fifo_offset(ep->reg_wr_off));
 }
 
-/* Modem Q6 consumer endpoint (from QMI_IPA_INIT_MODEM_DRIVER rsp) */
-#define IPA_MODEM_DFLT_PIPE	8
-#define IPA_EP_MODE_DMA		3
-
 static void ipa_config_default_route(struct ipa *ipa)
 {
 	u32 route;
@@ -278,13 +283,10 @@ static void ipa_setup_ep_hw(struct ipa *ipa, enum ipa_ep_id id)
 		iowrite32(ipa->test_mode ? 0xc4 : 0x44, ipa->mmio + REG_IPA_EP_HDR(id));
 		iowrite32(0x00000001, ipa->mmio + REG_IPA_EP_HDR_EXT(id));
 		if (!ipa->test_mode && id == EP_TX) {
-			/* Route QMAP data and commands directly to modem Q6 UL pipe */
+			/* Use BASIC mode with AP route slot 7 targeting Q6 UL pipe 8 */
 			iowrite32(0, ipa->mmio + REG_IPA_EP_STATUS(id));
-			iowrite32(0, ipa->mmio + REG_IPA_EP_ROUTE(id));
-			iowrite32(FIELD_PREP(IPA_EP_MODE_DEST_PIPE_INDEX_BMSK_v2_0,
-					     IPA_MODEM_DFLT_PIPE) |
-				  FIELD_PREP(IPA_EP_MODE_MODE_BMSK, IPA_EP_MODE_DMA),
-				  ipa->mmio + REG_IPA_EP_MODE(id));
+			iowrite32(IPA_AP_ROUTE_IDX, ipa->mmio + REG_IPA_EP_ROUTE(id));
+			iowrite32(0, ipa->mmio + REG_IPA_EP_MODE(id));
 		} else {
 			iowrite32(0x00000005, ipa->mmio + REG_IPA_EP_STATUS(id));
 			iowrite32(0x00000007, ipa->mmio + REG_IPA_EP_ROUTE(id));
@@ -545,8 +547,9 @@ static int ipa_partition_mem(struct ipa *ipa)
 
 	ipa_partition_put(ipa, &offset, MEM_FT_V4, IPA_NUM_PIPES + 2, 2);
 	ipa_partition_put(ipa, &offset, MEM_FT_V6, IPA_NUM_PIPES + 2, 2);
-	ipa_partition_put(ipa, &offset, MEM_RT_V4, 7, 2);
-	ipa_partition_put(ipa, &offset, MEM_RT_V6, 7, 2);
+	/* Reserve indices 0..6 for modem and index 7 for AP EP_TX */
+	ipa_partition_put(ipa, &offset, MEM_RT_V4, 8, 2);
+	ipa_partition_put(ipa, &offset, MEM_RT_V6, 8, 2);
 	ipa_partition_put(ipa, &offset, MEM_MDM_HDR, 80, 2);
 	ipa_partition_put(ipa, &offset, MEM_DRV, sizeof(ipa_rules) / 4, 1);
 
@@ -630,6 +633,10 @@ static int ipa_init_sram_part(struct ipa *ipa, enum ipa_part_id mem_id)
 			payload[1] = val + RT4_EP0_OFF * 4;
 			payload[2] = val + RT4_EP4_OFF * 4;
 		}
+	} else if (mem_id == MEM_RT_V4 || mem_id == MEM_RT_V6) {
+		payload = pld.virt;
+		val = ipa->layout[MEM_DRV].offset - part_offset + 1;
+		payload[IPA_AP_ROUTE_IDX] = val + RT4_EP_TX_OFF * 4;
 	}
 
 	switch (mem_id) {
