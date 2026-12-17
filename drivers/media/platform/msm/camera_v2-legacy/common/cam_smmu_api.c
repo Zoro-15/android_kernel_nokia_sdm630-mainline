@@ -29,11 +29,6 @@
 #include <linux/ion_kernel.h>
 #include "cam_smmu_api.h"
 
-static inline void dmac_flush_range(const void *start, const void *end)
-{
-	dcache_clean_inval_poc((unsigned long)start, (unsigned long)end);
-}
-
 #define SCRATCH_ALLOC_START SZ_128K
 #define SCRATCH_ALLOC_END   SZ_256M
 #define VA_SPACE_END	    SZ_2G
