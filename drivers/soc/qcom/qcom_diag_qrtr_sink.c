@@ -33,10 +33,10 @@
 #define INST_ID_DATA		2
 #define INST_ID_DCI		4
 
-#define DIAG_CTRL_MSG_DTR	2
+#define DIAG_CTRL_MSG_DTR	13
 #define DIAG_CTRL_MSG_DIAGMODE	3
 #define DIAG_CTRL_MSG_FEATURE	8
-#define DIAG_CTRL_MSG_F3_MASK_V2 11
+#define DIAG_CTRL_MSG_F3_MASK_V2 16
 #define DIAG_CTRL_MSG_BUF_TX_MODE 17
 #define DIAG_CTRL_MSG_TIME_SYNC	0x1c
 #define DIAG_CTRL_MASK_SOME	3
@@ -233,6 +233,41 @@ static void diag_sink_reply_feature_mask(struct diag_sink *sink,
 			sq->sq_node, sq->sq_port, sink->instance);
 }
 
+static void diag_sink_log_data(const u8 *buf, int len)
+{
+	static u32 data_cnt;
+	char txt[96];
+	int i, pos = 0, run = 0;
+
+	for (i = 0; i < len && pos < (int)sizeof(txt) - 2; i++) {
+		u8 c = buf[i];
+
+		if (c >= 0x20 && c < 0x7f) {
+			txt[pos++] = (char)c;
+			run++;
+		} else {
+			if (run >= 4)
+				txt[pos++] = ' ';
+			else
+				pos -= run;
+			run = 0;
+		}
+	}
+	if (run < 4)
+		pos -= run;
+	if (pos > 0 && txt[pos - 1] == ' ')
+		pos--;
+	txt[pos] = '\0';
+
+	if (data_cnt < 256)
+		pr_info("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
+			data_cnt, len, txt, min(len, 128), buf);
+	else
+		pr_info_ratelimited("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
+				    data_cnt, len, txt, min(len, 128), buf);
+	data_cnt++;
+}
+
 static void diag_sink_drain(struct work_struct *work)
 {
 	struct diag_sink *sink = container_of(work, struct diag_sink, work);
@@ -259,15 +294,14 @@ static void diag_sink_drain(struct work_struct *work)
 			if ((sink->instance % 64) == INST_ID_CNTL && ctrl_id != 1)
 				pr_info("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
 					sq.sq_node, sq.sq_port, sink->instance,
-					ret, min(ret, 24), diag_sink_buf);
+					ret, min(ret, 48), diag_sink_buf);
 			else if (sink->instance == MODEM_INST_BASE + INST_ID_DATA)
-				pr_info_ratelimited("diag_qrtr_sink: DATA len=%d data=%*ph\n",
-						    ret, min(ret, 160), diag_sink_buf);
+				diag_sink_log_data(diag_sink_buf, ret);
 			else
 				pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
 						    sq.sq_node, sq.sq_port,
 						    sink->instance, ret,
-						    min(ret, 24), diag_sink_buf);
+						    min(ret, 48), diag_sink_buf);
 			if (ret >= sizeof(__le32) &&
 			    (sink->instance % 64) == INST_ID_CNTL &&
 			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
