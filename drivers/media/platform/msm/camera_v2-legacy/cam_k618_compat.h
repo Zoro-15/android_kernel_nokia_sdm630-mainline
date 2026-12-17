@@ -60,6 +60,15 @@
 #define getrawmonotonic(ts)		ktime_get_raw_ts64(ts)
 #define get_monotonic_boottime(ts)	ktime_get_boottime_ts64(ts)
 
+#ifndef _AUDIO_COMPAT_TIMEVAL
+#define _AUDIO_COMPAT_TIMEVAL
+typedef s32 compat_time_t;
+struct compat_timeval {
+	compat_time_t	tv_sec;
+	s32		tv_usec;
+};
+#endif
+
 /* pm_qos (CPU DMA latency) became cpu_latency_qos */
 #ifndef PM_QOS_CPU_DMA_LATENCY
 #define PM_QOS_CPU_DMA_LATENCY	0
