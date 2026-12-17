@@ -1285,11 +1285,16 @@ static void ipa_server_install_filter_rule(struct qmi_handle *qmi,
 	int ret;
 
 	if (req->filter_spec_list_valid && req->filter_spec_list_len) {
+		u32 log_n = min_t(u32, req->filter_spec_list_len, 6);
+
 		count = min_t(u32, req->filter_spec_list_len, IPA_QMI_MAX_FILTERS);
 		rsp.rule_hdl_valid = 1;
 		rsp.rule_hdl_len = count;
 		for (i = 0; i < count; i++)
 			rsp.rule_hdl[i] = i + 1;
+		for (i = 0; i < log_n; i++)
+			dev_info(ipa_qmi->dev, "QMI 0x23 spec[%u]: %*ph\n",
+				 i, 32, req->filter_spec_list[i].raw);
 	}
 
 	ret = qmi_send_response(qmi, sq, txn, IPA_QMI_INSTALL_FILTER_RULE,
@@ -1460,6 +1465,14 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 
 	/* Send the request, and if successful wait for its response */
 	init_modem_driver_req(ipa_qmi, &req);
+	dev_info(dev,
+		 "INIT_DRIVER req: skip=%u ctrl=%u hdr=%u..%u rt4=%u..%u rt6=%u..%u ft4=%u ft6=%u mdm=%u(+%u)\n",
+		 req.skip_uc_load, req.ctrl_comm_dest_end_pt,
+		 req.hdr_tbl_info.start, req.hdr_tbl_info.end,
+		 req.v4_route_tbl_info.start, req.v4_route_tbl_info.end,
+		 req.v6_route_tbl_info.start, req.v6_route_tbl_info.end,
+		 req.v4_filter_tbl_start, req.v6_filter_tbl_start,
+		 req.modem_mem_info.start, req.modem_mem_info.size);
 	ret = qmi_send_request(qmi, &ipa_qmi->modem_sq, &txn,
 			       IPA_QMI_INIT_DRIVER, IPA_QMI_INIT_DRIVER_REQ_SZ,
 			       ipa_init_modem_driver_req_ei, &req);

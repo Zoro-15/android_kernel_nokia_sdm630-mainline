@@ -839,13 +839,20 @@ static void ipa_uc_test_work_fn(struct work_struct *work)
 
 static irqreturn_t ipa_isr_thread(int irq, void *data)
 {
+	static unsigned int irq_log_cnt;
 	struct ipa *ipa = data;
-	u32 val;
+	u32 stts, val;
 
-	val = ioread32(ipa->mmio + REG_IPA_IRQ_STTS_EE0);
-	iowrite32(val, ipa->mmio + REG_IPA_IRQ_CLR_EE0);
+	stts = ioread32(ipa->mmio + REG_IPA_IRQ_STTS_EE0);
+	iowrite32(stts, ipa->mmio + REG_IPA_IRQ_CLR_EE0);
 
-	if (val & BIT(IPA_IRQ_UC_IRQ_1)) {
+	if ((stts & ~BIT(IPA_IRQ_UC_IRQ_1)) && irq_log_cnt < 32) {
+		irq_log_cnt++;
+		dev_info(ipa->dev, "ipa irq stts=0x%x en=0x%x\n",
+			 stts, ioread32(ipa->mmio + REG_IPA_IRQ_EN_EE0));
+	}
+
+	if (stts & BIT(IPA_IRQ_UC_IRQ_1)) {
 		val = ioread32(ipa->mmio + REG_IPA_UC_RESP);
 		val &= IPA_UC_RESP_OP_MASK;
 		if (ipa->qmi && val == IPA_UC_RESPONSE_INIT_COMPLETED) {
@@ -865,6 +872,7 @@ static irqreturn_t ipa_isr_thread(int irq, void *data)
 
 static irqreturn_t ipa_dma_isr(int irq, void *data)
 {
+	static unsigned int rx_irq_cnt;
 	struct ipa *ipa = data;
 	enum ipa_ep_id id;
 	u32 srcs;
@@ -889,7 +897,20 @@ static irqreturn_t ipa_dma_isr(int irq, void *data)
 		srcs &= ~BIT(id);
 
 		if (unlikely(val & P_ERR_EN))
-			dev_warn_ratelimited(ipa->dev, "error on BAM pipe %d\n", id);
+			dev_warn_ratelimited(ipa->dev,
+					     "error on BAM pipe %d: stts=0x%x rd=0x%x wr=0x%x ctrl=0x%x\n",
+					     id, val,
+					     ioread32(ep->reg_rd_off),
+					     ioread32(ep->reg_wr_off),
+					     ioread32(ipa->mmio + REG_BAM_P_CTRL(id)));
+
+		if (id == EP_RX && rx_irq_cnt < 16) {
+			rx_irq_cnt++;
+			dev_info(ipa->dev,
+				 "BAM rx irq pipe=%d stts=0x%x rd=0x%x wr=0x%x\n",
+				 id, val, ioread32(ep->reg_rd_off),
+				 ioread32(ep->reg_wr_off));
+		}
 
 		iowrite32(val, ipa->mmio + REG_BAM_P_IRQ_CLR(id));
 
@@ -938,6 +959,18 @@ static int ipa_poll_tx(struct napi_struct *napi, int budget)
 	    atomic_read(&ep->free_descs) > IPA_TX_STOP_FREE_THRESH)
 		netif_wake_queue(ndev);
 
+	if (packets && ep->id == EP_TX) {
+		static unsigned int tx_done_cnt;
+
+		if (tx_done_cnt < 24) {
+			tx_done_cnt++;
+			netdev_info(ndev, "TX done ep%u pkts=%u bytes=%u rd=0x%x wr=0x%x\n",
+				    ep->id, packets, bytes,
+				    ioread32(ep->reg_rd_off),
+				    ioread32(ep->reg_wr_off));
+		}
+	}
+
 	ndev->stats.tx_bytes += bytes;
 	ndev->stats.tx_packets += packets;
 
@@ -984,6 +1017,19 @@ static int ipa_poll_rx(struct napi_struct *napi, int budget)
 		skb->protocol = htons(ETH_P_MAP);
 
 		dma_unmap_single(dev, desc.addr, IPA_RX_LEN, DMA_FROM_DEVICE);
+
+		if (ep->id == EP_RX) {
+			static unsigned int rx_log_cnt;
+
+			if (rx_log_cnt < 24 ||
+			    (rx_log_cnt < 64 && skb->len > 0 &&
+			     (skb->data[0] & 0x80))) {
+				rx_log_cnt++;
+				netdev_info(ndev, "RX ep%u len=%u data=%*ph\n",
+					    ep->id, skb->len,
+					    min_t(u32, skb->len, 48), skb->data);
+			}
+		}
 
 		if (unlikely(dump)) {
 			char prefix[8] = "RX EP  ";
@@ -1052,12 +1098,26 @@ static int ipa_enqueue_skb(struct sk_buff *skb, struct net_device *ndev, struct 
 			ret = -ENOMEM;
 			goto release_desc;
 		}
-	} else if (unlikely(dump)) {
-		char prefix[8] = "TX EP  ";
+	} else {
+		if (ep->id == EP_TX) {
+			static unsigned int tx_log_cnt;
 
-		prefix[5] = '0' + ep->id;
-		print_hex_dump(KERN_DEBUG, prefix, DUMP_PREFIX_OFFSET,
-			       16, 1, skb->data, len, true);
+			if (tx_log_cnt < 24 ||
+			    (tx_log_cnt < 64 && len > 0 &&
+			     (skb->data[0] & 0x80))) {
+				tx_log_cnt++;
+				netdev_info(ndev, "TX ep%u len=%u data=%*ph\n",
+					    ep->id, len,
+					    min_t(u32, len, 48), skb->data);
+			}
+		}
+		if (unlikely(dump)) {
+			char prefix[8] = "TX EP  ";
+
+			prefix[5] = '0' + ep->id;
+			print_hex_dump(KERN_DEBUG, prefix, DUMP_PREFIX_OFFSET,
+				       16, 1, skb->data, len, true);
+		}
 	}
 
 	dma_addr_t addr = dma_map_single(dev, skb->data, len, EP_DMA_DIR(ep));
@@ -1199,6 +1259,8 @@ static netdev_tx_t ipa_ndev_start_xmit(struct sk_buff *skb,
 	return NETDEV_TX_OK;
 
 drop_tx:
+	netdev_warn_ratelimited(ndev, "drop_tx proto=0x%04x len=%u tx=%d\n",
+				ntohs(skb->protocol), skb->len, !!ipa_ndev->tx);
 	dev_kfree_skb_any(skb);
 	ndev->stats.tx_dropped++;
 	return NETDEV_TX_OK;
@@ -1239,6 +1301,9 @@ static int ipa_ndev_ext_ioctl(struct net_device *ndev, struct ipa *ipa,
 
 	if (copy_from_user(&ext, data, sizeof(ext)))
 		return -EFAULT;
+
+	netdev_info(ndev, "rmnet_ioctl cmd=0x%x data=0x%x\n",
+		    ext.extended_ioctl, ext.u.data);
 
 	switch (ext.extended_ioctl) {
 	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
@@ -1677,19 +1742,27 @@ static ssize_t diag_show(struct device *dev, struct device_attribute *attr,
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
 	static const u8 q6_pipes[] = { 6, 7, 8, 9, 11, 12, 13, 14 };
+	u32 sram_end;
+	int printed = 0;
 	int len = 0;
 	int i;
 
 	pm_runtime_get_sync(dev);
 
 	len += sysfs_emit_at(buf, len,
-		"irq_stts=0x%x irq_en=0x%x bam_srcs=0x%x bam_msk=0x%x\n",
+		"irq_stts=0x%x irq_en=0x%x bam_srcs=0x%x bam_msk=0x%x bam_stts=0x%x bam_cnfg=0x%x\n",
 		ioread32(ipa->mmio + REG_IPA_IRQ_STTS_EE0),
 		ioread32(ipa->mmio + REG_IPA_IRQ_EN_EE0),
 		ioread32(ipa->mmio + REG_BAM_IRQ_SRCS_EE0),
-		ioread32(ipa->mmio + REG_BAM_IRQ_SRCS_MSK_EE0));
+		ioread32(ipa->mmio + REG_BAM_IRQ_SRCS_MSK_EE0),
+		ioread32(ipa->mmio + REG_BAM_IRQ_STTS),
+		ioread32(ipa->mmio + REG_BAM_CNFG_BITS));
 	len += sysfs_emit_at(buf, len,
-		"uc: resp=0x%x resp_p=0x%x evt=0x%x evt_p=0x%x err=0x%x hw=0x%x loaded=0x%x\n",
+		"glb: rt=0x%x flt=0x%x en=0x%x cfg=0x%x uc(r=0x%x rp=0x%x e=0x%x ep=0x%x err=0x%x hw=0x%x ld=0x%x)\n",
+		ioread32(ipa->mmio + REG_IPA_ROUTE_OFST),
+		ioread32(ipa->mmio + REG_IPA_FILTER_OFST),
+		ioread32(ipa->mmio + REG_IPA_ENABLED_PIPES_OFST),
+		ioread32(ipa->mmio + REG_IPA_COMP_CFG_OFST),
 		ioread32(ipa->mmio + REG_IPA_UC_RESP),
 		ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM),
 		ioread32(ipa->mmio + REG_IPA_UC_EVENT),
@@ -1698,11 +1771,11 @@ static ssize_t diag_show(struct device *dev, struct device_attribute *attr,
 		ioread32(ipa->mmio + IPA_SRAM_BASE + 0x20),
 		ipa->smem_uc_loaded ? ipa->smem_uc_loaded[0] : 0);
 
-	for (i = EP_TX; i <= EP_RX; i++) {
+	for (i = 0; i < EP_NUM; i++) {
 		struct ipa_ep *ep = &ipa->ep[i];
 
 		len += sysfs_emit_at(buf, len,
-			"ep%d: ctrl=0x%x holb=0x%x stts=0x%x rt=0x%x mode=0x%x hdr=0x%x bam_ctrl=0x%x bam_en=0x%x bam_stts=0x%x rd=0x%x wr=0x%x h=%u t=%u free=%d\n",
+			"ep%d: ctrl=0x%x holb=0x%x stts=0x%x rt=0x%x mode=0x%x hdr=0x%x hext=0x%x cfg=0x%x dbg=0x%x bam_c=0x%x bam_e=0x%x bam_s=0x%x rd=0x%x wr=0x%x h=%u t=%u\n",
 			i,
 			ioread32(ipa->mmio + REG_IPA_EP_CTRL(i)),
 			ioread32(ipa->mmio + REG_IPA_EP_HOL_BLOCK_EN(i)),
@@ -1710,25 +1783,50 @@ static ssize_t diag_show(struct device *dev, struct device_attribute *attr,
 			ioread32(ipa->mmio + REG_IPA_EP_ROUTE(i)),
 			ioread32(ipa->mmio + REG_IPA_EP_MODE(i)),
 			ioread32(ipa->mmio + REG_IPA_EP_HDR(i)),
+			ioread32(ipa->mmio + REG_IPA_EP_HDR_EXT(i)),
+			ioread32(ipa->mmio + REG_IPA_EP_CFG(i)),
+			ioread32(ipa->mmio + REG_IPA_EP_DBG_CNT_REG(i)),
 			ioread32(ipa->mmio + REG_BAM_P_CTRL(i)),
 			ioread32(ipa->mmio + REG_BAM_P_IRQ_EN(i)),
 			ioread32(ipa->mmio + REG_BAM_P_IRQ_STTS(i)),
 			ioread32(ep->reg_rd_off),
 			ioread32(ep->reg_wr_off),
-			ep->head, ep->tail, atomic_read(&ep->free_descs));
+			ep->head, ep->tail);
 	}
 
 	for (i = 0; i < ARRAY_SIZE(q6_pipes); i++) {
 		u8 p = q6_pipes[i];
 
 		len += sysfs_emit_at(buf, len,
-			"q6_ep%u: ctrl=0x%x holb=0x%x stts=0x%x aggr=0x%x\n",
+			"q6_ep%u: ctrl=0x%x holb=0x%x stts=0x%x rt=0x%x mode=0x%x hdr=0x%x cfg=0x%x aggr=0x%x deag=0x%x dbg=0x%x\n",
 			p,
 			ioread32(ipa->mmio + REG_IPA_EP_CTRL(p)),
 			ioread32(ipa->mmio + REG_IPA_EP_HOL_BLOCK_EN(p)),
 			ioread32(ipa->mmio + REG_IPA_EP_STATUS(p)),
-			ioread32(ipa->mmio + REG_IPA_EP_AGGR(p)));
+			ioread32(ipa->mmio + REG_IPA_EP_ROUTE(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_MODE(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_HDR(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_CFG(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_AGGR(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_DEAGGR(p)),
+			ioread32(ipa->mmio + REG_IPA_EP_DBG_CNT_REG(p)));
 	}
+
+	sram_end = min_t(u32, ipa->smem_size ? ipa->smem_size : 0x800, 0x800);
+	for (i = 0x24; i < (int)sram_end && printed < 24; i += 4) {
+		u32 v = ioread32(ipa->mmio + IPA_SRAM_BASE + i);
+
+		if (!v)
+			continue;
+		len += sysfs_emit_at(buf, len, "%s0x%03x=0x%08x",
+				     (printed % 4) == 0 ? "sram:" : " ",
+				     i, v);
+		printed++;
+		if ((printed % 4) == 0)
+			len += sysfs_emit_at(buf, len, "\n");
+	}
+	if (printed && (printed % 4) != 0)
+		len += sysfs_emit_at(buf, len, "\n");
 
 	pm_runtime_put(dev);
 
