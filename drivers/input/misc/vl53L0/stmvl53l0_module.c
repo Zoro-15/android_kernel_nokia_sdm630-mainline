@@ -835,7 +835,7 @@ static void stmvl53l0_cancel_handler(struct stmvl53l0_data *data)
 	unsigned long flags;
 	bool ret;
 
-	spin_lock_irqsave(&data->update_lock.wait_lock, flags);
+	raw_spin_lock_irqsave(&data->update_lock.wait_lock, flags);
 	/*
 	 * If work is already scheduled then subsequent schedules will not
 	 * change the scheduled time that's why we have to cancel it first.
@@ -844,7 +844,7 @@ static void stmvl53l0_cancel_handler(struct stmvl53l0_data *data)
 	if (ret == 0)
 		vl53l0_errmsg("cancel_delayed_work return FALSE\n");
 
-	spin_unlock_irqrestore(&data->update_lock.wait_lock, flags);
+	raw_spin_unlock_irqrestore(&data->update_lock.wait_lock, flags);
 
 }
 
@@ -852,14 +852,14 @@ void stmvl53l0_schedule_handler(struct stmvl53l0_data *data)
 {
 	unsigned long flags;
 
-	spin_lock_irqsave(&data->update_lock.wait_lock, flags);
+	raw_spin_lock_irqsave(&data->update_lock.wait_lock, flags);
 	/*
 	 * If work is already scheduled then subsequent schedules will not
 	 * change the scheduled time that's why we have to cancel it first.
 	 */
 	cancel_delayed_work(&data->dwork);
 	schedule_delayed_work(&data->dwork, 0);
-	spin_unlock_irqrestore(&data->update_lock.wait_lock, flags);
+	raw_spin_unlock_irqrestore(&data->update_lock.wait_lock, flags);
 
 }
 

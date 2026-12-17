@@ -24,7 +24,6 @@
 #include <soc/qcom/camera2.h>
 #include "msm_camera_i2c.h"
 #include "msm_camera_dt_util.h"
-#include "legacy-gpio-array.h"
 #include "msm_camera_io_util.h"
 #include "msm_cci.h"
 

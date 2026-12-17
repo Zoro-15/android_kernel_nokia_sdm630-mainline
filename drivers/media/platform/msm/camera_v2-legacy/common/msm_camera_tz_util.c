@@ -20,11 +20,6 @@
 #include "msm_camera_io_util.h"
 #include "msm_camera_tz_util.h"
 
-static inline void dmac_flush_range(const void *start, const void *end)
-{
-	dcache_clean_inval_poc((unsigned long)start, (unsigned long)end);
-}
-
 #define MSM_CAMERA_TZ_DEFERRED_SIZE  40
 #define EMPTY_QSEECOM_HANDLE    NULL
 #define QSEECOM_SBUFF_SIZE      SZ_64K
