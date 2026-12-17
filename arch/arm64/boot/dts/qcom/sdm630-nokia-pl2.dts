@@ -1760,3 +1760,4 @@
 };
 
 #include "sdm630-nokia-pl2-audio.dtsi"
+#include "sdm630-nokia-pl2-camera.dtsi"
