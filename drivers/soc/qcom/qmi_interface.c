@@ -416,9 +416,30 @@ static void qmi_invoke_handler(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 	if (!dest)
 		return;
 
+	if (hdr->type == QMI_REQUEST &&
+	    le16_to_cpu(hdr->msg_id) >= 0x20 &&
+	    le16_to_cpu(hdr->msg_id) <= 0x28) {
+		u16 msg_id = le16_to_cpu(hdr->msg_id);
+		size_t head = min_t(size_t, len, 256);
+
+		print_hex_dump(KERN_INFO, "qmi_req: ", DUMP_PREFIX_OFFSET,
+			       16, 1, buf, head, false);
+		if (len > head) {
+			size_t tail = min_t(size_t, len - head, 64);
+
+			pr_info("qmi_req id=0x%x total=%zu tail@%zu: %*ph\n",
+				msg_id, len, len - tail, (int)tail,
+				(const u8 *)buf + len - tail);
+		} else {
+			pr_info("qmi_req id=0x%x total=%zu from %u:%u\n",
+				msg_id, len, sq->sq_node, sq->sq_port);
+		}
+	}
+
 	ret = qmi_decode_message(buf, len, handler->ei, dest);
 	if (ret < 0)
-		pr_err("failed to decode incoming message\n");
+		pr_err("failed to decode incoming msg type=%u id=0x%x len=%zu: %d\n",
+		       hdr->type, le16_to_cpu(hdr->msg_id), len, ret);
 	else
 		handler->fn(qmi, sq, txn, dest);
 
