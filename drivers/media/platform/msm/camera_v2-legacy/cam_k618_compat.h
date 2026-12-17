@@ -160,11 +160,7 @@ static inline int of_get_gpio(const struct device_node *np, int index)
 	return of_get_named_gpio(np, "gpios", index);
 }
 
-/* msm camera: the KGSL frequency limits it asks for (stubs in common/cam_stubs.c) */
-#define KGSL_DEVICE_3D0	0
-void *kgsl_pwr_limits_add(u32 id);
-void kgsl_pwr_limits_del(void *limit);
-int kgsl_pwr_limits_set_freq(void *limit, unsigned int freq);
-void kgsl_pwr_limits_set_default(void *limit);
+/* msm camera: KGSL frequency limits API (provided by kgsl_pwrctrl.c when CONFIG_QCOM_KGSL=y, else cam_stubs.c) */
+#include <linux/msm_kgsl.h>
 
 #endif
