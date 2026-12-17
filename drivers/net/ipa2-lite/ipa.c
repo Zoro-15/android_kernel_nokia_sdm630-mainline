@@ -1259,8 +1259,8 @@ static netdev_tx_t ipa_ndev_start_xmit(struct sk_buff *skb,
 	return NETDEV_TX_OK;
 
 drop_tx:
-	netdev_warn_ratelimited(ndev, "drop_tx proto=0x%04x len=%u tx=%d\n",
-				ntohs(skb->protocol), skb->len, !!ipa_ndev->tx);
+	dev_warn_ratelimited(&ndev->dev, "drop_tx proto=0x%04x len=%u tx=%d\n",
+			     ntohs(skb->protocol), skb->len, !!ipa_ndev->tx);
 	dev_kfree_skb_any(skb);
 	ndev->stats.tx_dropped++;
 	return NETDEV_TX_OK;
