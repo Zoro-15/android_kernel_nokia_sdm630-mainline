@@ -16,6 +16,7 @@
 #include <asm/cacheflush.h>
 #include <linux/dma-direction.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>
 #include <linux/iommu.h>
 #include <linux/slab.h>
 #include <linux/dma-mapping.h>
@@ -27,6 +28,11 @@
 #include <msm_camera_tz_util.h>
 #include <linux/ion_kernel.h>
 #include "cam_smmu_api.h"
+
+static inline void dmac_flush_range(const void *start, const void *end)
+{
+	dcache_clean_inval_poc((unsigned long)start, (unsigned long)end);
+}
 
 #define SCRATCH_ALLOC_START SZ_128K
 #define SCRATCH_ALLOC_END   SZ_256M
@@ -2226,9 +2232,10 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 	if (rc < 0)
 		pr_err("Error: failed to setup cb : %s\n", cb->name);
 
-	iommu_set_fault_handler(cb->domain,
-			cam_smmu_iommu_fault_handler,
-			(void *)cb->name);
+	if (!iommu_is_dma_domain(cb->domain))
+		iommu_set_fault_handler(cb->domain,
+				cam_smmu_iommu_fault_handler,
+				(void *)cb->name);
 
 	/* increment count to next bank */
 	iommu_cb_set.cb_init_count++;
@@ -2315,3 +2322,4 @@ module_init(cam_smmu_init_module);
 module_exit(cam_smmu_exit_module);
 MODULE_DESCRIPTION("MSM Camera SMMU driver");
 MODULE_LICENSE("GPL v2");
+MODULE_IMPORT_NS("DMA_BUF");
