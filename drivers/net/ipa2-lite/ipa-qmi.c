@@ -1427,12 +1427,13 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi, struct ipa_init_modem_driver_req 
 	req->hdr_tbl_info.end = mem[MEM_MDM_HDR].offset + mem[MEM_MDM_HDR].size - 1;
 	req->hdr_tbl_info_valid = !!mem[MEM_MDM_HDR].size;
 
+	/* Slots 0..6 belong to modem; slot 7 is reserved for AP EP_TX */
 	req->v4_route_tbl_info.start = mem[MEM_RT_V4].offset;
-	req->v4_route_tbl_info.end = mem[MEM_RT_V4].size / 4 - 1;
+	req->v4_route_tbl_info.end = mem[MEM_RT_V4].size / 4 - 2;
 	req->v4_route_tbl_info_valid = 1;
 
 	req->v6_route_tbl_info.start = mem[MEM_RT_V6].offset;
-	req->v6_route_tbl_info.end = mem[MEM_RT_V6].size / 4 - 1;
+	req->v6_route_tbl_info.end = mem[MEM_RT_V6].size / 4 - 2;
 	req->v6_route_tbl_info_valid = 1;
 
 	req->v4_filter_tbl_start = mem[MEM_FT_V4].offset;
