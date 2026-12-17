@@ -459,8 +459,16 @@ static int ipa_uc_send_cmd(struct ipa *ipa, u8 cmd_op, u32 cmd_param, u32 resp_s
 	val = FIELD_GET(IPA_UC_RESP_OP_PARAM_STATUS_MASK,
 			ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM));
 	if (val != resp_status) {
-		dev_err(ipa->dev, "cmd %d returned unexpected status: %d\n",
-			cmd_op, val);
+		dev_err(ipa->dev,
+			"cmd %d returned unexpected status: %d (resp=0x%x rp=0x%x evt=0x%x ep=0x%x err=0x%x hw=0x%x ld=0x%x)\n",
+			cmd_op, val,
+			ioread32(ipa->mmio + REG_IPA_UC_RESP),
+			ioread32(ipa->mmio + REG_IPA_UC_RESP_PARAM),
+			ioread32(ipa->mmio + REG_IPA_UC_EVENT),
+			ioread32(ipa->mmio + REG_IPA_UC_EVENT_PARAM),
+			ioread32(ipa->mmio + IPA_SRAM_BASE + 0x1c),
+			ioread32(ipa->mmio + IPA_SRAM_BASE + 0x20),
+			ipa->smem_uc_loaded ? ipa->smem_uc_loaded[0] : 0);
 		return -EINVAL;
 	}
 
@@ -1851,8 +1859,26 @@ static ssize_t diag_show(struct device *dev, struct device_attribute *attr,
 			ioread32(ipa->mmio + REG_IPA_EP_DBG_CNT_REG(p)));
 	}
 
+	if (ipa->modem)
+		len += sysfs_emit_at(buf, len,
+			"ndev: tx_p=%lu tx_b=%lu rx_p=%lu rx_b=%lu rx_d=%lu\n",
+			ipa->modem->stats.tx_packets,
+			ipa->modem->stats.tx_bytes,
+			ipa->modem->stats.rx_packets,
+			ipa->modem->stats.rx_bytes,
+			ipa->modem->stats.rx_dropped);
+
+	len += sysfs_emit_at(buf, len,
+		"part: ft4=0x%x(%u) ft6=0x%x(%u) rt4=0x%x(%u) rt6=0x%x(%u) hdr=0x%x(%u) mdm=0x%x(%u)\n",
+		ipa->layout[MEM_FT_V4].offset, ipa->layout[MEM_FT_V4].size,
+		ipa->layout[MEM_FT_V6].offset, ipa->layout[MEM_FT_V6].size,
+		ipa->layout[MEM_RT_V4].offset, ipa->layout[MEM_RT_V4].size,
+		ipa->layout[MEM_RT_V6].offset, ipa->layout[MEM_RT_V6].size,
+		ipa->layout[MEM_MDM_HDR].offset, ipa->layout[MEM_MDM_HDR].size,
+		ipa->layout[MEM_MDM].offset, ipa->layout[MEM_MDM].size);
+
 	sram_end = min_t(u32, ipa->smem_size ? ipa->smem_size : 0x800, 0x800);
-	for (i = 0x24; i < (int)sram_end && printed < 24; i += 4) {
+	for (i = 0x24; i < (int)sram_end && printed < 20 && len < 3600; i += 4) {
 		u32 v = ioread32(ipa->mmio + IPA_SRAM_BASE + i);
 
 		if (!v)
@@ -1866,6 +1892,37 @@ static ssize_t diag_show(struct device *dev, struct device_attribute *attr,
 	}
 	if (printed && (printed % 4) != 0)
 		len += sysfs_emit_at(buf, len, "\n");
+
+	{
+		static const enum ipa_part_id parts[] = {
+			MEM_FT_V4, MEM_FT_V6, MEM_RT_V4, MEM_RT_V6, MEM_MDM_HDR
+		};
+		static const char *const pnames[] = {
+			"ft4", "ft6", "rt4", "rt6", "hdr"
+		};
+		int p;
+
+		for (p = 0; p < ARRAY_SIZE(parts) && len < 3700; p++) {
+			u32 off = ipa->layout[parts[p]].offset;
+			u32 sz = min_t(u32, ipa->layout[parts[p]].size, 0x200);
+			u32 w, pcnt = 0;
+
+			for (w = 0; w < sz && len < 3800 && pcnt < 16; w += 4) {
+				u32 v = ioread32(ipa->mmio + IPA_SRAM_BASE + off + w);
+
+				if (!v || v == 0xdeadbeaf)
+					continue;
+				len += sysfs_emit_at(buf, len, "%s%s+0x%x=0x%08x",
+						     (pcnt % 4) == 0 ? "" : " ",
+						     pnames[p], w, v);
+				pcnt++;
+				if ((pcnt % 4) == 0)
+					len += sysfs_emit_at(buf, len, "\n");
+			}
+			if (pcnt && (pcnt % 4) != 0)
+				len += sysfs_emit_at(buf, len, "\n");
+		}
+	}
 
 	pm_runtime_put(dev);
 
