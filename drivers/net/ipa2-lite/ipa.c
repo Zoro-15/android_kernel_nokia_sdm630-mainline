@@ -238,6 +238,25 @@ static void ipa_bam_reset_pipe(struct ipa_ep *ep)
 	WARN_ON(ipa_fifo_offset(ep->reg_rd_off) != ipa_fifo_offset(ep->reg_wr_off));
 }
 
+/* Modem Q6 consumer endpoint (from QMI_IPA_INIT_MODEM_DRIVER rsp) */
+#define IPA_MODEM_DFLT_PIPE	8
+#define IPA_EP_MODE_DMA		3
+
+static void ipa_config_default_route(struct ipa *ipa)
+{
+	u32 route;
+
+	if (ipa->test_mode) {
+		route = 0x00040044;
+	} else {
+		route = FIELD_PREP(IPA_ROUTE_DEF_PIPE_BMSK, EP_RX) |
+			IPA_ROUTE_DEF_HDR_TABLE_BMSK |
+			FIELD_PREP(IPA_ROUTE_FRAG_DEF_PIPE_BMSK, EP_RX);
+	}
+
+	iowrite32(route, ipa->mmio + REG_IPA_ROUTE_OFST);
+}
+
 static void ipa_setup_ep_hw(struct ipa *ipa, enum ipa_ep_id id)
 {
 	struct ipa_ep *ep = &ipa->ep[id];
@@ -258,9 +277,19 @@ static void ipa_setup_ep_hw(struct ipa *ipa, enum ipa_ep_id id)
 	case EP_TEST_TX:
 		iowrite32(ipa->test_mode ? 0xc4 : 0x44, ipa->mmio + REG_IPA_EP_HDR(id));
 		iowrite32(0x00000001, ipa->mmio + REG_IPA_EP_HDR_EXT(id));
-		iowrite32(0x00000005, ipa->mmio + REG_IPA_EP_STATUS(id));
-		iowrite32(0x00000007, ipa->mmio + REG_IPA_EP_ROUTE(id));
-		iowrite32(0x00000020, ipa->mmio + REG_IPA_EP_MODE(id));
+		if (!ipa->test_mode && id == EP_TX) {
+			/* Route QMAP data and commands directly to modem Q6 UL pipe */
+			iowrite32(0, ipa->mmio + REG_IPA_EP_STATUS(id));
+			iowrite32(0, ipa->mmio + REG_IPA_EP_ROUTE(id));
+			iowrite32(FIELD_PREP(IPA_EP_MODE_DEST_PIPE_INDEX_BMSK_v2_0,
+					     IPA_MODEM_DFLT_PIPE) |
+				  FIELD_PREP(IPA_EP_MODE_MODE_BMSK, IPA_EP_MODE_DMA),
+				  ipa->mmio + REG_IPA_EP_MODE(id));
+		} else {
+			iowrite32(0x00000005, ipa->mmio + REG_IPA_EP_STATUS(id));
+			iowrite32(0x00000007, ipa->mmio + REG_IPA_EP_ROUTE(id));
+			iowrite32(0x00000020, ipa->mmio + REG_IPA_EP_MODE(id));
+		}
 		break;
 	case EP_RX:
 	case EP_TEST_RX:
@@ -776,7 +805,7 @@ static void ipa_ssr_reset_hw_fallback(struct ipa *ipa)
 	for (ep = 0; ep < EP_NUM; ep++)
 		ipa_setup_ep_hw(ipa, ep);
 
-	iowrite32(0x00040044, ipa->mmio + REG_IPA_ROUTE_OFST);
+	ipa_config_default_route(ipa);
 
 	ipa_init_sram(ipa);
 	rmw32(ipa->mmio + REG_IPA_IRQ_EN_EE0, BIT(IPA_IRQ_UC_IRQ_1),
@@ -1274,15 +1303,18 @@ drop_tx:
  */
 static void ipa_modem_set_egress_csum(struct ipa *ipa, bool csum)
 {
-	u32 hdr = csum ? 8 : 4;
-	u32 cfg = 0;
-
+	/*
+	 * Userspace netmgrd only configures rmnet with 4-byte QMAP headers
+	 * (no RMNET_FLAGS_EGRESS_MAP_CKSUMV4), even when it sends the
+	 * egress csum ioctl. Keep HDR_LEN=4 and csum offload disabled so TX
+	 * IP packets are not truncated by 4 bytes.
+	 */
 	if (csum)
-		cfg = FIELD_PREP(IPA_EP_CFG_CS_OFFLOAD_EN_BMSK, 1) |
-		      FIELD_PREP(IPA_EP_CFG_CS_METADATA_HDR_OFFSET_BMSK, 1);
+		dev_info(ipa->dev,
+			 "ignoring egress csum offload request (using 4-byte QMAP header)\n");
 
-	rmw32(ipa->mmio + REG_IPA_EP_HDR(EP_TX), IPA_EP_HDR_LEN_BMSK, hdr);
-	iowrite32(cfg, ipa->mmio + REG_IPA_EP_CFG(EP_TX));
+	rmw32(ipa->mmio + REG_IPA_EP_HDR(EP_TX), IPA_EP_HDR_LEN_BMSK, 4);
+	iowrite32(0, ipa->mmio + REG_IPA_EP_CFG(EP_TX));
 }
 
 /* Downlink: the IPA appends the MAPv4 checksum trailer to each packet. */
@@ -1595,7 +1627,7 @@ static int ipa_probe(struct platform_device *pdev)
 			return ret;
 	}
 
-	iowrite32(0x00040044, ipa->mmio + REG_IPA_ROUTE_OFST);
+	ipa_config_default_route(ipa);
 
 	ret = ipa_init_sram(ipa);
 	if (ret)
