@@ -35,6 +35,10 @@
 #include <linux/gfp.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 
+#ifndef SCM_BUFFER_PHYS
+#define SCM_BUFFER_PHYS(__buf)	virt_to_phys(__buf)
+#endif
+
 /* Service IDs kept from the legacy interface */
 #define SCM_SVC_BOOT		0x1
 #define SCM_SVC_PIL		0x2
