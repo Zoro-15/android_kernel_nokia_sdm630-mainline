@@ -14,6 +14,7 @@
 #include <linux/of_gpio.h>
 #include <linux/delay.h>
 #include <linux/crc32.h>
+#include <linux/slab.h>
 #include "msm_sd.h"
 #include "msm_cci.h"
 #include "msm_eeprom.h"
@@ -476,6 +477,38 @@ static int msm_eeprom_power_up(struct msm_eeprom_ctrl_t *e_ctrl,
 	return rc;
 }
 
+/* Always power down after a successful power up so MCLK pinctrl is released. */
+static int eeprom_init_parse_and_power_down(struct msm_eeprom_ctrl_t *e_ctrl,
+	struct msm_camera_power_ctrl_t *power_info,
+	struct msm_eeprom_memory_map_array *mem_map_array)
+{
+	int rc, pd_rc;
+
+	/* Fill vreg power info and power up here */
+	rc = msm_eeprom_power_up(e_ctrl, power_info);
+	if (rc < 0) {
+		pr_err("%s:%d Power Up failed for eeprom\n",
+			__func__, __LINE__);
+		return rc;
+	}
+
+	rc = eeprom_parse_memory_map(e_ctrl, mem_map_array);
+	if (rc < 0)
+		pr_err("%s:%d memory map parse failed\n",
+			__func__, __LINE__);
+
+	pd_rc = msm_camera_power_down(power_info,
+		e_ctrl->eeprom_device_type, &e_ctrl->i2c_client);
+	if (pd_rc < 0) {
+		pr_err("%s:%d Power down failed rc %d\n",
+			__func__, __LINE__, pd_rc);
+		if (!rc)
+			rc = pd_rc;
+	}
+
+	return rc;
+}
+
 /**
   * msm_eeprom_power_up - Do power up, parse and power down
   * @e_ctrl: ctrl structure
@@ -498,7 +531,7 @@ static int eeprom_init_config(struct msm_eeprom_ctrl_t *e_ctrl,
 		rc = -ENOMEM;
 		return rc;
 	}
-	memory_map_arr = kzalloc(sizeof(struct msm_eeprom_memory_map_array),
+	memory_map_arr = kvzalloc(sizeof(struct msm_eeprom_memory_map_array),
 		GFP_KERNEL);
 	if (!memory_map_arr) {
 		rc = -ENOMEM;
@@ -509,6 +542,7 @@ static int eeprom_init_config(struct msm_eeprom_ctrl_t *e_ctrl,
 	if (copy_from_user(power_setting_array,
 		cdata->cfg.eeprom_info.power_setting_array,
 		sizeof(struct msm_sensor_power_setting_array))) {
+		rc = -EFAULT;
 		pr_err("%s copy_from_user failed %d\n",
 			__func__, __LINE__);
 		goto free_mem;
@@ -562,30 +596,12 @@ static int eeprom_init_config(struct msm_eeprom_ctrl_t *e_ctrl,
 		}
 	}
 
-	/* Fill vreg power info and power up here */
-	rc = msm_eeprom_power_up(e_ctrl, power_info);
-	if (rc < 0) {
-		pr_err("Power Up failed for eeprom\n");
-		goto free_mem;
-	}
-
-	rc = eeprom_parse_memory_map(e_ctrl, memory_map_arr);
-	if (rc < 0) {
-		pr_err("%s::%d memory map parse failed\n", __func__, __LINE__);
-		goto free_mem;
-	}
-
-	rc = msm_camera_power_down(power_info, e_ctrl->eeprom_device_type,
-		&e_ctrl->i2c_client);
-	if (rc < 0) {
-		pr_err("%s:%d Power down failed rc %d\n",
-			__func__, __LINE__, rc);
-		goto free_mem;
-	}
+	rc = eeprom_init_parse_and_power_down(e_ctrl, power_info,
+		memory_map_arr);
 
 free_mem:
 	kfree(power_setting_array);
-	kfree(memory_map_arr);
+	kvfree(memory_map_arr);
 	power_setting_array = NULL;
 	memory_map_arr = NULL;
 	return rc;
@@ -1518,7 +1534,7 @@ static int eeprom_init_config32(struct msm_eeprom_ctrl_t *e_ctrl,
 		goto free_mem;
 	}
 	mem_map_array =
-		kzalloc(sizeof(struct msm_eeprom_memory_map_array),
+		kvzalloc(sizeof(struct msm_eeprom_memory_map_array),
 			GFP_KERNEL);
 	if (mem_map_array == NULL) {
 		pr_err("%s:%d Mem Alloc Fail\n", __func__, __LINE__);
@@ -1530,6 +1546,7 @@ static int eeprom_init_config32(struct msm_eeprom_ctrl_t *e_ctrl,
 		(void *)compat_ptr(cdata32->cfg.eeprom_info.
 		power_setting_array),
 		sizeof(struct msm_sensor_power_setting_array32))) {
+		rc = -EFAULT;
 		pr_err("%s:%d copy_from_user failed\n",
 			__func__, __LINE__);
 		goto free_mem;
@@ -1539,6 +1556,7 @@ static int eeprom_init_config32(struct msm_eeprom_ctrl_t *e_ctrl,
 	if (copy_from_user(mem_map_array,
 		(void *)compat_ptr(cdata32->cfg.eeprom_info.mem_map_array),
 		sizeof(struct msm_eeprom_memory_map_array))) {
+		rc = -EFAULT;
 		pr_err("%s:%d copy_from_user failed for memory map\n",
 			__func__, __LINE__);
 		goto free_mem;
@@ -1582,31 +1600,13 @@ static int eeprom_init_config32(struct msm_eeprom_ctrl_t *e_ctrl,
 		}
 		CDBG("%s:%d Not CCI probe", __func__, __LINE__);
 	}
-	/* Fill vreg power info and power up here */
-	rc = msm_eeprom_power_up(e_ctrl, power_info);
-	if (rc < 0) {
-		pr_err("%s:%d Power Up failed for eeprom\n",
-			__func__, __LINE__);
-		goto free_mem;
-	}
-
-	rc = eeprom_parse_memory_map(e_ctrl, mem_map_array);
-	if (rc < 0) {
-		pr_err("%s:%d memory map parse failed\n",
-			__func__, __LINE__);
-		goto free_mem;
-	}
-
-	rc = msm_camera_power_down(power_info,
-		e_ctrl->eeprom_device_type, &e_ctrl->i2c_client);
-	if (rc < 0)
-		pr_err("%s:%d Power down failed rc %d\n",
-			__func__, __LINE__, rc);
+	rc = eeprom_init_parse_and_power_down(e_ctrl, power_info,
+		mem_map_array);
 
 free_mem:
 	kfree(power_setting_array32);
 	kfree(power_setting_array);
-	kfree(mem_map_array);
+	kvfree(mem_map_array);
 	power_setting_array32 = NULL;
 	power_setting_array = NULL;
 	mem_map_array = NULL;
