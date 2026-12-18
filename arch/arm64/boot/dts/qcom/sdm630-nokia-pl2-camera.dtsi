@@ -322,6 +322,7 @@
 		power-domains = <&mmcc CAMSS_TOP_GDSC>;
 		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
+		qcom,cam-vreg-name = "gdscr";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -360,6 +361,7 @@
 		power-domains = <&mmcc CAMSS_TOP_GDSC>;
 		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
+		qcom,cam-vreg-name = "gdscr";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -398,6 +400,7 @@
 		power-domains = <&mmcc CAMSS_TOP_GDSC>;
 		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
+		qcom,cam-vreg-name = "gdscr";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -733,6 +736,7 @@
 				<&mmcc CAMSS_VFE1_GDSC>;
 		power-domain-names = "ispif", "vfe0", "vfe1";
 		gdscr-supply = <&gdsc_camss_top>;
+		qcom,vdd-names = "gdscr";
 		qcom,clock-cntl-support;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
@@ -997,6 +1001,7 @@
 		power-domains = <&mmcc CAMSS_TOP_GDSC>;
 		power-domain-names = "cci";
 		gdscr-supply = <&gdsc_camss_top>;
+		qcom,cam-vreg-name = "gdscr";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
