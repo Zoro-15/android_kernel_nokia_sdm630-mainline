@@ -120,7 +120,8 @@ static void mdss_mdp_qos_vbif_remapper_setup_wb(struct mdss_mdp_ctl *ctl,
 {
 	u32 mask, reg_val, reg_val_lvl, reg_high, i, vbif_qos;
 	struct mdss_data_type *mdata = mdss_mdp_get_mdata();
-	bool is_nrt_vbif = (ctl->mixer_left && ctl->mixer_left->rotator_mode);
+	bool is_nrt_vbif = mdss_mdp_is_nrt_vbif_base_defined(mdata) &&
+		(ctl->mixer_left && ctl->mixer_left->rotator_mode);
 
 	if (!mdata->vbif_nrt_qos)
 		return;
@@ -162,19 +163,22 @@ static void mdss_mdp_set_qos_wb(struct mdss_mdp_ctl *ctl,
 {
 	u32 wb_qos_setup = QOS_LUT_NRT_READ;
 	struct mdss_mdp_cwb *cwb = NULL;
-	struct mdss_overlay_private *mdp5_data;
+	struct mdss_overlay_private *mdp5_data = NULL;
 	struct mdss_data_type *mdata = mdss_mdp_get_mdata();
 
-	mdp5_data = mfd_to_mdp5_data(ctl->mfd);
-	cwb = &mdp5_data->cwb;
+	if (ctl->mfd) {
+		mdp5_data = mfd_to_mdp5_data(ctl->mfd);
+		if (mdp5_data)
+			cwb = &mdp5_data->cwb;
+	}
 
-	if (!cwb->valid)
+	if (!cwb || !cwb->valid)
 		mdss_mdp_qos_vbif_remapper_setup_wb(ctl, ctx);
 
 	if (false == test_bit(MDSS_QOS_WB_QOS, mdata->mdss_qos_map))
 		return;
 
-	if (cwb->valid)
+	if (cwb && cwb->valid)
 		wb_qos_setup = QOS_LUT_CWB_READ;
 	else
 		wb_qos_setup = QOS_LUT_NRT_READ;
@@ -1167,9 +1171,18 @@ int mdss_mdp_writeback_start(struct mdss_mdp_ctl *ctl)
 	spin_lock_init(&ctx->wb_lock);
 	INIT_LIST_HEAD(&ctx->vsync_handlers);
 
-	if (ctx->type == MDSS_MDP_WRITEBACK_TYPE_ROTATOR)
+	if (ctx->type == MDSS_MDP_WRITEBACK_TYPE_ROTATOR) {
 		ctl->ops.prepare_fnc = mdss_mdp_writeback_prepare_rot;
-	else {  /* wfd or line mode */
+		if (ctl->mdata->mdp_rev == MDSS_MDP_HW_REV_330 &&
+		    ctl->mdata->nwb_offsets == 1 &&
+		    ctl->mdata->wb_offsets[0] == 0x00066000) {
+			/* SDM630/660 only has WB2 (0x66000), no WB0/WB1 */
+			ctx->intr_type = MDSS_MDP_IRQ_TYPE_WB_WFD_COMP;
+			ctx->intf_num = 0;
+			ctx->xin_id = 6;
+			ctx->clk_ctrl.bit_off = 0x10;
+		}
+	} else {  /* wfd or line mode */
 		ctl->ops.prepare_fnc = mdss_mdp_writeback_prepare_wfd;
 
 		/* WB2 Intr Enable is BIT(2) in MDSS 1.8.0 */
