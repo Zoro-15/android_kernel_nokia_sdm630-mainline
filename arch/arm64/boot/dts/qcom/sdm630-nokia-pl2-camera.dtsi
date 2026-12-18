@@ -319,10 +319,9 @@
 		reg-names = "csiphy", "csiphy_clk_mux";
 		interrupts = <GIC_SPI 78 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csiphy";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
-		qcom,cam-vreg-name = "gdscr";
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "bimc_smmu";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -358,10 +357,9 @@
 		reg-names = "csiphy", "csiphy_clk_mux";
 		interrupts = <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csiphy";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
-		qcom,cam-vreg-name = "gdscr";
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "bimc_smmu";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -397,10 +395,9 @@
 		reg-names = "csiphy", "csiphy_clk_mux";
 		interrupts = <GIC_SPI 80 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csiphy";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csiphy";
 		gdscr-supply = <&gdsc_camss_top>;
-		qcom,cam-vreg-name = "gdscr";
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "bimc_smmu";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -435,16 +432,15 @@
 		reg-names = "csid";
 		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csid";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csid";
 		gdscr-supply = <&gdsc_camss_top>;
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "gdscr", "vdd_sec";
-		qcom,cam-vreg-min-voltage = <0 920000>;
-		qcom,cam-vreg-max-voltage = <0 920000>;
-		qcom,cam-vreg-op-mode = <0 0>;
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec", "bimc_smmu";
+		qcom,cam-vreg-min-voltage = <0 920000 0>;
+		qcom,cam-vreg-max-voltage = <0 920000 0>;
+		qcom,cam-vreg-op-mode = <0 0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -477,16 +473,15 @@
 		reg-names = "csid";
 		interrupts = <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csid";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csid";
 		gdscr-supply = <&gdsc_camss_top>;
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "gdscr", "vdd_sec";
-		qcom,cam-vreg-min-voltage = <0 920000>;
-		qcom,cam-vreg-max-voltage = <0 920000>;
-		qcom,cam-vreg-op-mode = <0 0>;
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec", "bimc_smmu";
+		qcom,cam-vreg-min-voltage = <0 920000 0>;
+		qcom,cam-vreg-max-voltage = <0 920000 0>;
+		qcom,cam-vreg-op-mode = <0 0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -519,16 +514,15 @@
 		reg-names = "csid";
 		interrupts = <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csid";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csid";
 		gdscr-supply = <&gdsc_camss_top>;
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "gdscr", "vdd_sec";
-		qcom,cam-vreg-min-voltage = <0 920000>;
-		qcom,cam-vreg-max-voltage = <0 920000>;
-		qcom,cam-vreg-op-mode = <0 0>;
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec", "bimc_smmu";
+		qcom,cam-vreg-min-voltage = <0 920000 0>;
+		qcom,cam-vreg-max-voltage = <0 920000 0>;
+		qcom,cam-vreg-op-mode = <0 0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -561,16 +555,15 @@
 		reg-names = "csid";
 		interrupts = <GIC_SPI 299 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "csid";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "csid";
 		gdscr-supply = <&gdsc_camss_top>;
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "gdscr", "vdd_sec";
-		qcom,cam-vreg-min-voltage = <0 920000>;
-		qcom,cam-vreg-max-voltage = <0 920000>;
-		qcom,cam-vreg-op-mode = <0 0>;
+		bimc_smmu-supply = <&gdsc_bimc_smmu>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec", "bimc_smmu";
+		qcom,cam-vreg-min-voltage = <0 920000 0>;
+		qcom,cam-vreg-max-voltage = <0 920000 0>;
+		qcom,cam-vreg-op-mode = <0 0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -644,8 +637,6 @@
 		reg-names = "cpp", "cpp_vbif", "cpp_hw", "camss_cpp";
 		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "cpp";
-		power-domains = <&mmcc CAMSS_CPP_GDSC>;
-		power-domain-names = "cpp";
 		smmu-vdd-supply = <&gdsc_bimc_smmu>;
 		camss-vdd-supply = <&gdsc_camss_top>;
 		vdd-supply = <&gdsc_cpp>;
@@ -731,12 +722,10 @@
 		interrupts = <GIC_SPI 309 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "ispif";
 		qcom,num-isps = <2>;
-		power-domains = <&mmcc CAMSS_TOP_GDSC>,
-				<&mmcc CAMSS_VFE0_GDSC>,
-				<&mmcc CAMSS_VFE1_GDSC>;
-		power-domain-names = "ispif", "vfe0", "vfe1";
-		gdscr-supply = <&gdsc_camss_top>;
-		qcom,vdd-names = "gdscr";
+		camss-vdd-supply = <&gdsc_camss_top>;
+		vfe0-vdd-supply = <&gdsc_vfe0>;
+		vfe1-vdd-supply = <&gdsc_vfe1>;
+		qcom,vdd-names = "camss-vdd", "vfe0-vdd", "vfe1-vdd";
 		qcom,clock-cntl-support;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
@@ -816,8 +805,6 @@
 		reg-names = "vfe", "vfe_vbif", "vfe_fuse";
 		interrupts = <GIC_SPI 314 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "vfe";
-		power-domains = <&mmcc CAMSS_VFE0_GDSC>;
-		power-domain-names = "vfe";
 		vdd-supply = <&gdsc_vfe0>;
 		camss-vdd-supply = <&gdsc_camss_top>;
 		smmu-vdd-supply = <&gdsc_bimc_smmu>;
@@ -902,8 +889,6 @@
 		reg-names = "vfe", "vfe_vbif", "vfe_fuse";
 		interrupts = <GIC_SPI 315 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "vfe";
-		power-domains = <&mmcc CAMSS_VFE1_GDSC>;
-		power-domain-names = "vfe";
 		vdd-supply = <&gdsc_vfe1>;
 		camss-vdd-supply = <&gdsc_camss_top>;
 		smmu-vdd-supply = <&gdsc_bimc_smmu>;
@@ -998,10 +983,9 @@
 		reg-names = "cci";
 		interrupts = <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "cci";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "cci";
+		mmagic-supply = <&gdsc_bimc_smmu>;
 		gdscr-supply = <&gdsc_camss_top>;
-		qcom,cam-vreg-name = "gdscr";
+		qcom,cam-vreg-name = "mmagic", "gdscr";
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -1292,8 +1276,6 @@
 		reg-names = "jpeg_hw", "jpeg_vbif";
 		interrupts = <GIC_SPI 316 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "jpeg";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "jpeg";
 		smmu-vdd-supply = <&gdsc_bimc_smmu>;
 		camss-vdd-supply = <&gdsc_camss_top>;
 		qcom,vdd-names = "smmu-vdd", "camss-vdd";
@@ -1340,8 +1322,6 @@
 		reg-names = "jpeg_hw", "jpeg_vbif";
 		interrupts = <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "jpeg";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
-		power-domain-names = "jpeg";
 		smmu-vdd-supply = <&gdsc_bimc_smmu>;
 		camss-vdd-supply = <&gdsc_camss_top>;
 		qcom,vdd-names = "smmu-vdd", "camss-vdd";
