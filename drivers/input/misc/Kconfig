@@ -1004,4 +1004,15 @@ config INPUT_STPMIC1_ONKEY
 	  To compile this driver as a module, choose M here: the
 	  module will be called stpmic1_onkey.
 
+config INPUT_STMVL53L0
+	tristate "STMicroelectronics VL53L0 Time-of-Flight laser ranging sensor"
+	depends on INPUT && I2C
+	depends on MSMB_CAMERA
+	help
+	  Say Y here to enable support for the STMicroelectronics VL53L0
+	  laser Time-of-Flight ranging sensor using the MSM CCI interface.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called stmvl53l0.
+
 endif
