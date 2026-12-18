@@ -409,6 +409,8 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,adreno" },
 	{ .compatible = "qcom,adreno-gmu" },
 	{ .compatible = "qcom,glymur-mdss" },
+	{ .compatible = "qcom,icnss" },
+	{ .compatible = "qcom,ipa" },
 	{ .compatible = "qcom,mdp4" },
 	{ .compatible = "qcom,mdss" },
 	{ .compatible = "qcom,msm8998-mss-pil" },
@@ -422,7 +424,6 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sc8280xp-mdss" },
 	{ .compatible = "qcom,sdm630-mdp5" },
 	{ .compatible = "qcom,sdm660-mdp5" },
-	{ .compatible = "qcom,ipa" },
 	{ .compatible = "qcom,sdm660-mss-pil" },
 	{ .compatible = "qcom,sdm670-mdss" },
 	{ .compatible = "qcom,sdm845-mdss" },
@@ -499,6 +500,35 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	 * register. Perform a write to S2CR to detect if this is the case and
 	 * if so reserve a context bank to emulate bypass streams.
 	 */
+	/*
+	 * A qcom,skip-init SMMU is shared with other execution environments
+	 * that program their own stream mapping: msm-4.19 never wrote it
+	 * until a device attached. Do not poke S2CR for the quirk test (nor
+	 * the context bank it would reserve), just read what is there.
+	 */
+	if (of_property_read_bool(smmu->dev->of_node, "qcom,skip-init")) {
+		u32 cb = 0;
+
+		/*
+		 * The firmware of these SoCs writes BYPASS S2CRs as FAULT, and
+		 * msm-4.19 never used S2CR bypass: its "bypass" domains take a
+		 * context bank of their own with translation off. Do the same
+		 * with one shared bank. Mainline's quirk takes the LAST bank,
+		 * which belongs to firmware here; allocate from bank 0 up.
+		 */
+		of_property_read_u32(smmu->dev->of_node, "qcom,bypass-cb", &cb);
+		if (cb >= smmu->num_context_banks)
+			cb = 0;
+		qsmmu->bypass_quirk = true;
+		qsmmu->bypass_cbndx = cb;
+		set_bit(cb, smmu->context_map);
+
+		arm_smmu_cb_write(smmu, cb, ARM_SMMU_CB_SCTLR, 0);
+		reg = FIELD_PREP(ARM_SMMU_CBAR_TYPE, CBAR_TYPE_S1_TRANS_S2_BYPASS);
+		arm_smmu_gr1_write(smmu, ARM_SMMU_GR1_CBAR(cb), reg);
+		goto read_smrs;
+	}
+
 	reg = FIELD_PREP(ARM_SMMU_S2CR_TYPE, S2CR_TYPE_BYPASS) |
 	      FIELD_PREP(ARM_SMMU_S2CR_CBNDX, 0xff) |
 	      FIELD_PREP(ARM_SMMU_S2CR_PRIVCFG, S2CR_PRIVCFG_DEFAULT);
@@ -521,6 +551,7 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 		}
 	}
 
+read_smrs:
 	for (i = 0; i < smmu->num_mapping_groups; i++) {
 		smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
 

@@ -983,7 +983,13 @@
 	};
 };
 
+&anoc2_smmu {
+	qcom,skip-init;
+	status = "okay";
+};
+
 &mmss_smmu {
+	qcom,skip-init;
 	status = "okay";
 };
 
