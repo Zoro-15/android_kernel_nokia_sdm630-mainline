@@ -467,7 +467,6 @@ struct msm_actuator_params_t {
 	struct msm_actuator_reg_params_t __user *reg_tbl_params;
 	struct reg_settings_t __user *init_settings;
 	struct park_lens_data_t park_lens;
-	struct msm_actuator_get_pos_cfg_t get_pos_cfg;
 };
 
 struct msm_actuator_set_info_t {

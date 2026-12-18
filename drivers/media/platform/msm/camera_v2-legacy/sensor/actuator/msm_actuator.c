@@ -1462,27 +1462,6 @@ static int32_t msm_actuator_set_param(struct msm_actuator_ctrl_t *a_ctrl,
 		rc = a_ctrl->func_tbl->
 			actuator_init_step_table(a_ctrl, set_info);
 
-	/* Get Position Config */
-	a_ctrl->get_pos_cfg.target_supported =
-		set_info->actuator_params.get_pos_cfg.target_supported;
-	a_ctrl->get_pos_cfg.target_reg =
-		set_info->actuator_params.get_pos_cfg.target_reg;
-	a_ctrl->get_pos_cfg.target_data_shift =
-		set_info->actuator_params.get_pos_cfg.target_data_shift;
-	a_ctrl->get_pos_cfg.actual_supported =
-		set_info->actuator_params.get_pos_cfg.actual_supported;
-	a_ctrl->get_pos_cfg.actual_reg =
-		set_info->actuator_params.get_pos_cfg.actual_reg;
-	a_ctrl->get_pos_cfg.actual_data_shift =
-		set_info->actuator_params.get_pos_cfg.actual_data_shift;
-	CDBG("get pos cfg: %d %d %d %d %d %d\n",
-			a_ctrl->get_pos_cfg.target_supported,
-			a_ctrl->get_pos_cfg.target_reg,
-			a_ctrl->get_pos_cfg.target_data_shift,
-			a_ctrl->get_pos_cfg.actual_supported,
-			a_ctrl->get_pos_cfg.actual_reg,
-			a_ctrl->get_pos_cfg.actual_data_shift);
-
 	a_ctrl->curr_step_pos = 0;
 	a_ctrl->curr_region_index = 0;
 	CDBG("Exit\n");
@@ -1793,9 +1772,6 @@ static long msm_actuator_subdev_do_ioctl(
 
 			actuator_data.cfg.set_info.actuator_params.park_lens =
 				u32->cfg.set_info.actuator_params.park_lens;
-
-			actuator_data.cfg.set_info.actuator_params.get_pos_cfg =
-				u32->cfg.set_info.actuator_params.get_pos_cfg;
 
 			parg = &actuator_data;
 			break;
