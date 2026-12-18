@@ -984,7 +984,13 @@
 	};
 };
 
+&anoc2_smmu {
+	qcom,skip-init;
+	status = "okay";
+};
+
 &mmss_smmu {
+	qcom,skip-init;
 	status = "okay";
 };
 
@@ -1593,6 +1599,8 @@
 	vdd-1.3-rfa-supply = <&vreg_l6a_1p3>;
 	vdd-3.3-ch0-supply = <&vreg_l19a_3p3>;
 
+	/delete-property/ qcom,no-msa-ready-indicator;
+
 	status = "okay";
 };
 
@@ -1602,24 +1610,6 @@
 		reg = <0x17817000 0x1000>;
 		clocks = <&sleep_clk>;
 		timeout-sec = <30>;
-	};
-
-	ipa: ipa@14780000 {
-		compatible = "qcom,ipa-lite-v2.6";
-		reg = <0x14780000 0x4effc>;
-		iommus = <&anoc2_smmu 0x19c0>,
-			 <&anoc2_smmu 0x19c1>,
-			 <&anoc2_smmu 0x19c2>;
-		clocks = <&rpmcc RPM_SMD_IPA_CLK>,
-			 <&rpmcc RPM_SMD_AGGR2_NOC_CLK>;
-		clock-names = "core", "a2noc";
-		interconnects = <&a2noc MASTER_IPA &a2noc SLAVE_A2NOC_SNOC>,
-				<&gnoc MASTER_APSS_PROC &snoc SLAVE_IPA>;
-		interconnect-names = "ipa-ddr", "apps-ipa";
-		interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "ipa", "dma";
-		modem-remoteproc = <&remoteproc_mss>;
 	};
 };
 
@@ -1643,6 +1633,46 @@
 		interrupt-parent = <&sleepstate_smp2p_in>;
 		interrupts = <0 0>;
 		interrupt-names = "smp2p-sleepstate-in";
+	};
+
+	qcom,sps {
+		compatible = "qcom,msm-sps-4k";
+		qcom,pipe-attr-ee;
+	};
+
+	ipa_hw: qcom,ipa@14780000 {
+		compatible = "qcom,ipa";
+		reg = <0x0 0x14780000 0x0 0x4effc>, <0x0 0x14784000 0x0 0x26934>;
+		reg-names = "ipa-base", "bam-base";
+		interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "ipa-irq", "bam-irq";
+		qcom,ipa-hw-ver = <6>; /* IPA core version = IPAv2.6L */
+		qcom,ipa-hw-mode = <0>; /* IPA hw type = Normal */
+		qcom,wan-rx-ring-size = <192>;
+		qcom,lan-rx-ring-size = <192>;
+		/* AP, WLAN and uC streams; identity (S1 bypass) via anoc2_smmu */
+		iommus = <&anoc2_smmu 0x19c0>,
+			 <&anoc2_smmu 0x19c1>,
+			 <&anoc2_smmu 0x19c2>;
+		clocks = <&rpmcc RPM_SMD_IPA_CLK>,
+			 <&rpmcc RPM_SMD_AGGR2_NOC_CLK>;
+		clock-names = "core_clk", "smmu_clk";
+		qcom,ee = <0>;
+		qcom,use-ipa-tethering-bridge;
+		qcom,modem-cfg-emb-pipe-flt;
+		qcom,ipa-wdi2;
+		qcom,use-dma-zone;
+		qcom,rx-polling-sleep-ms = <1>;
+		qcom,ipa-polling-iteration = <40>;
+	};
+
+	qcom,rmnet-ipa {
+		compatible = "qcom,rmnet-ipa";
+		qcom,rmnet-ipa-ssr;
+		qcom,ipa-platform-type-msm;
+		qcom,ipa-advertise-sg-support;
+		qcom,ipa-napi-enable;
 	};
 };
 
@@ -1737,3 +1767,4 @@
 };
 
 #include "sdm630-nokia-pl2-audio.dtsi"
+#include "sdm630-nokia-pl2-camera.dtsi"
