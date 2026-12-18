@@ -2749,9 +2749,18 @@ int mdss_mdp_pipe_queue_data(struct mdss_mdp_pipe *pipe,
 			goto done;
 		}
 
-		if (pipe->type == MDSS_MDP_PIPE_TYPE_VIG)
+		if (pipe->type == MDSS_MDP_PIPE_TYPE_VIG) {
+			static int vig_log = 5;
+
+			if (vig_log > 0) {
+				vig_log--;
+				pr_emerg("pl2_diag: vig pipe=%d fmt=%d flags=0x%x\n",
+					pipe->num, pipe->src_fmt->format,
+					pipe->flags);
+			}
 			mdss_mdp_pipe_write(pipe, MDSS_MDP_REG_VIG_OP_MODE,
 			opmode);
+		}
 
 		if (!delayed_programming) {
 			if (test_bit(MDSS_QOS_PER_PIPE_LUT,
