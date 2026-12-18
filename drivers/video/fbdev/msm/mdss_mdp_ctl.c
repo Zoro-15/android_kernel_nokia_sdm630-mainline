@@ -5914,7 +5914,18 @@ int mdss_mdp_display_commit(struct mdss_mdp_ctl *ctl, void *arg,
 		mdss_mdp_mixer_setup(ctl, MDSS_MDP_MIXER_MUX_LEFT, lm_swap);
 		mdss_mdp_mixer_setup(ctl, MDSS_MDP_MIXER_MUX_RIGHT, lm_swap);
 
-		mdss_mdp_ctl_write(ctl, MDSS_MDP_REG_CTL_TOP, ctl->opmode);
+		{
+			u32 top_opmode = ctl->opmode;
+
+			if (ctl->mixer_left && ctl->mixer_left->rotator_mode &&
+			    mdata->mdp_rev == MDSS_MDP_HW_REV_330 &&
+			    mdata->nwb_offsets == 1 &&
+			    mdata->wb_offsets[0] == 0x00066000)
+				top_opmode = MDSS_MDP_CTL_OP_WFD_MODE;
+
+			mdss_mdp_ctl_write(ctl, MDSS_MDP_REG_CTL_TOP,
+					top_opmode);
+		}
 		ctl->flush_bits |= BIT(17);	/* CTL */
 
 		if (sctl) {
@@ -6098,7 +6109,7 @@ int mdss_mdp_display_commit(struct mdss_mdp_ctl *ctl, void *arg,
 	    !bitmap_empty(mdata->bwc_enable_map, MAX_DRV_SUP_PIPES))
 		mdss_mdp_bwcpanic_ctrl(mdata, true);
 
-	if (mdata->mdp_rev >= MDSS_MDP_HW_REV_300) {
+	if (ctl->mfd && mdata->mdp_rev >= MDSS_MDP_HW_REV_300) {
 		ret = mdss_mdp_cwb_setup(ctl);
 		if (ret)
 			pr_warn("concurrent setup failed ctl=%d\n", ctl->num);
