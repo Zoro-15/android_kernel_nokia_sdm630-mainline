@@ -1797,13 +1797,10 @@ void mdss_mdp_clk_ctrl(int enable)
 	if (changed)
 		__mdss_mdp_clk_control(mdata, enable);
 
-	/* WORKAROUND run62-64: idle_pc_restore's mdss_hw_init register
-	 * access hangs the bus on this port (MDP power/clock domain not
-	 * established by our genpd/clk bring-up yet). Skipping it leaves
-	 * the MDP probe degraded (same as the IRQ-fail baseline) but
-	 * bootable. Remove once MDSS_GDSC + MDP clocks are proven on. */
-
 	mutex_unlock(&mdp_clk_lock);
+
+	if (enable && changed && mdata->idle_pc)
+		mdss_mdp_idle_pc_restore();
 }
 
 static inline int mdss_mdp_irq_clk_register(struct mdss_data_type *mdata,
