@@ -6098,7 +6098,7 @@ int mdss_mdp_display_commit(struct mdss_mdp_ctl *ctl, void *arg,
 	    !bitmap_empty(mdata->bwc_enable_map, MAX_DRV_SUP_PIPES))
 		mdss_mdp_bwcpanic_ctrl(mdata, true);
 
-	if (mdata->mdp_rev >= MDSS_MDP_HW_REV_300) {
+	if (ctl->mfd && mdata->mdp_rev >= MDSS_MDP_HW_REV_300) {
 		ret = mdss_mdp_cwb_setup(ctl);
 		if (ret)
 			pr_warn("concurrent setup failed ctl=%d\n", ctl->num);
