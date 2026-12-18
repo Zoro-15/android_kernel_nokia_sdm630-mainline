@@ -15,6 +15,7 @@
 
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/moduleparam.h>
 #include <linux/net.h>
 #include <linux/qrtr.h>
 #include <linux/slab.h>
@@ -32,7 +33,31 @@
 #define INST_ID_DATA		2
 #define INST_ID_DCI		4
 
+#define DIAG_CTRL_MSG_DTR	13
+#define DIAG_CTRL_MSG_DIAGMODE	3
+#define DIAG_CTRL_MSG_FEATURE	8
+#define DIAG_CTRL_MSG_F3_MASK_V2 16
+#define DIAG_CTRL_MSG_BUF_TX_MODE 17
+#define DIAG_CTRL_MSG_TIME_SYNC	0x1c
+#define DIAG_CTRL_MASK_SOME	3
+#define DIAG_DS_SSID_FIRST	5000
+#define DIAG_DS_SSID_LAST	5050
+#define DIAG_DS_SSID_COUNT	(DIAG_DS_SSID_LAST - DIAG_DS_SSID_FIRST + 1)
+#define DIAG_FEATURE_MASK_LEN	4
+
+#define F_DIAG_FEATURE_MASK_SUPPORT	0
+#define F_DIAG_REQ_RSP_SUPPORT		2
+#define F_DIAG_SOCKETS_ENABLED		13
+#define F_DIAG_MULTI_SIM_SUPPORT	20
+
 #define DIAG_SINK_BUF_SIZE	0x4400
+
+struct diag_ctrl_feature_mask_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 feature_mask_len;
+	u8 feature_mask[DIAG_FEATURE_MASK_LEN];
+} __packed;
 
 struct diag_sink {
 	struct socket *sock;
@@ -81,10 +106,177 @@ static int diag_sink_announce(struct diag_sink *sink)
 	return kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
 }
 
+struct diag_ctrl_dtr_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 dtr_state;
+} __packed;
+
+struct diag_ctrl_diagmode_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 version;
+	__le32 sleep_vote;
+	__le32 real_time;
+	__le32 use_nrt_values;
+	__le32 commit_threshold;
+	__le32 sleep_time;
+	__le32 drain_timer_val;
+	__le32 event_stale_time_val;
+} __packed;
+
+struct diag_ctrl_buf_tx_mode_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	__le32 version;
+	u8 stream_id;
+	u8 mode;
+} __packed;
+
+struct diag_ctrl_f3_mask_pkt {
+	__le32 ctrl_pkt_id;
+	__le32 ctrl_pkt_data_len;
+	u8 stream_id;
+	u8 preset_id;
+	u8 status;
+	u8 msg_mode;
+	__le16 ssid_first;
+	__le16 ssid_last;
+	__le32 msg_mask_size;
+	__le32 masks[DIAG_DS_SSID_COUNT];
+} __packed;
+
+static void diag_sink_send_ds_f3_mask(struct diag_sink *sink,
+				      struct sockaddr_qrtr *sq)
+{
+	struct diag_ctrl_dtr_pkt dtr = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_DTR),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(__le32)),
+		.dtr_state = cpu_to_le32(1),
+	};
+	struct diag_ctrl_diagmode_pkt dmode = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_DIAGMODE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(dmode) - 8),
+		.version = cpu_to_le32(2),
+		.sleep_vote = cpu_to_le32(1),
+		.real_time = cpu_to_le32(1),
+	};
+	struct diag_ctrl_buf_tx_mode_pkt txm = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_BUF_TX_MODE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(txm) - 8),
+		.version = cpu_to_le32(1),
+		.stream_id = 1,
+		.mode = 0,
+	};
+	struct diag_ctrl_f3_mask_pkt pkt = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_F3_MASK_V2),
+		.ctrl_pkt_data_len = cpu_to_le32(12 + sizeof(__le32) * DIAG_DS_SSID_COUNT),
+		.stream_id = 1,
+		.preset_id = 1,
+		.status = DIAG_CTRL_MASK_SOME,
+		.msg_mode = 0,
+		.ssid_first = cpu_to_le16(DIAG_DS_SSID_FIRST),
+		.ssid_last = cpu_to_le16(DIAG_DS_SSID_LAST),
+		.msg_mask_size = cpu_to_le32(DIAG_DS_SSID_COUNT),
+	};
+	struct msghdr msg = {
+		.msg_name = sq,
+		.msg_namelen = sizeof(*sq),
+	};
+	struct kvec dtr_iv = { &dtr, sizeof(dtr) };
+	struct kvec dm_iv = { &dmode, sizeof(dmode) };
+	struct kvec txm_iv = { &txm, sizeof(txm) };
+	struct kvec iv = { &pkt, sizeof(pkt) };
+	int i, ret, dtr_ret, dm_ret, txm_ret;
+
+	for (i = 0; i < DIAG_DS_SSID_COUNT; i++)
+		pkt.masks[i] = cpu_to_le32(0xffffffff);
+
+	dtr_ret = kernel_sendmsg(sink->sock, &msg, &dtr_iv, 1, sizeof(dtr));
+	dm_ret = kernel_sendmsg(sink->sock, &msg, &dm_iv, 1, sizeof(dmode));
+	txm_ret = kernel_sendmsg(sink->sock, &msg, &txm_iv, 1, sizeof(txm));
+	ret = kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
+	pr_info("diag_qrtr_sink: sent DTR(%d) DM(%d) TXM(%d) DS F3 mask(%d) to %u:%u inst=%u\n",
+		dtr_ret, dm_ret, txm_ret, ret, sq->sq_node, sq->sq_port, sink->instance);
+}
+
+static void diag_sink_reply_feature_mask(struct diag_sink *sink,
+					 struct sockaddr_qrtr *sq)
+{
+	struct diag_ctrl_feature_mask_pkt pkt = {
+		.ctrl_pkt_id = cpu_to_le32(DIAG_CTRL_MSG_FEATURE),
+		.ctrl_pkt_data_len = cpu_to_le32(sizeof(u32) + DIAG_FEATURE_MASK_LEN),
+		.feature_mask_len = cpu_to_le32(DIAG_FEATURE_MASK_LEN),
+	};
+	struct msghdr msg = {
+		.msg_name = sq,
+		.msg_namelen = sizeof(*sq),
+	};
+	struct kvec iv = { &pkt, sizeof(pkt) };
+	int ret;
+
+	pkt.feature_mask[F_DIAG_FEATURE_MASK_SUPPORT / 8] |=
+		BIT(F_DIAG_FEATURE_MASK_SUPPORT & 7);
+	pkt.feature_mask[F_DIAG_REQ_RSP_SUPPORT / 8] |=
+		BIT(F_DIAG_REQ_RSP_SUPPORT & 7);
+	pkt.feature_mask[F_DIAG_SOCKETS_ENABLED / 8] |=
+		BIT(F_DIAG_SOCKETS_ENABLED & 7);
+	pkt.feature_mask[F_DIAG_MULTI_SIM_SUPPORT / 8] |=
+		BIT(F_DIAG_MULTI_SIM_SUPPORT & 7);
+
+	ret = kernel_sendmsg(sink->sock, &msg, &iv, 1, sizeof(pkt));
+	if (ret < 0)
+		pr_err("diag_qrtr_sink: feature mask reply to %u:%u inst=%u failed: %d\n",
+		       sq->sq_node, sq->sq_port, sink->instance, ret);
+	else
+		pr_info("diag_qrtr_sink: sent feature mask reply to %u:%u inst=%u\n",
+			sq->sq_node, sq->sq_port, sink->instance);
+}
+
+static void diag_sink_log_data(const u8 *buf, int len)
+{
+	static u32 data_cnt;
+	char txt[96];
+	int i, pos = 0, run = 0;
+
+	for (i = 0; i < len && pos < (int)sizeof(txt) - 2; i++) {
+		u8 c = buf[i];
+
+		if (c >= 0x20 && c < 0x7f) {
+			txt[pos++] = (char)c;
+			run++;
+		} else {
+			if (run >= 4)
+				txt[pos++] = ' ';
+			else
+				pos -= run;
+			run = 0;
+		}
+	}
+	if (run < 4)
+		pos -= run;
+	if (pos > 0 && txt[pos - 1] == ' ')
+		pos--;
+	txt[pos] = '\0';
+
+	if (data_cnt < 256)
+		pr_info("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
+			data_cnt, len, txt, min(len, 128), buf);
+	else
+		pr_info_ratelimited("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
+				    data_cnt, len, txt, min(len, 128), buf);
+	data_cnt++;
+}
+
 static void diag_sink_drain(struct work_struct *work)
 {
 	struct diag_sink *sink = container_of(work, struct diag_sink, work);
-	struct msghdr msg = { .msg_flags = MSG_DONTWAIT };
+	struct sockaddr_qrtr sq;
+	struct msghdr msg = {
+		.msg_name = &sq,
+		.msg_namelen = sizeof(sq),
+		.msg_flags = MSG_DONTWAIT,
+	};
 	struct kvec iv;
 	int ret;
 
@@ -92,10 +284,35 @@ static void diag_sink_drain(struct work_struct *work)
 	do {
 		iv.iov_base = diag_sink_buf;
 		iv.iov_len = DIAG_SINK_BUF_SIZE;
+		msg.msg_namelen = sizeof(sq);
 		ret = kernel_recvmsg(sink->sock, &msg, &iv, 1, iv.iov_len,
 				     MSG_DONTWAIT);
-		if (ret == -ENETRESET)
+		if (ret > 0 && sq.sq_port != QRTR_PORT_CTRL) {
+			u32 ctrl_id = ret >= sizeof(__le32) ?
+				      le32_to_cpup((__le32 *)diag_sink_buf) : 0;
+
+			if ((sink->instance % 64) == INST_ID_CNTL && ctrl_id != 1)
+				pr_info("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+					sq.sq_node, sq.sq_port, sink->instance,
+					ret, min(ret, 48), diag_sink_buf);
+			else if (sink->instance == MODEM_INST_BASE + INST_ID_DATA)
+				diag_sink_log_data(diag_sink_buf, ret);
+			else
+				pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+						    sq.sq_node, sq.sq_port,
+						    sink->instance, ret,
+						    min(ret, 48), diag_sink_buf);
+			if (ret >= sizeof(__le32) &&
+			    (sink->instance % 64) == INST_ID_CNTL &&
+			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
+				diag_sink_reply_feature_mask(sink, &sq);
+			if (ret >= sizeof(__le32) &&
+			    sink->instance == MODEM_INST_BASE + INST_ID_CNTL &&
+			    ctrl_id == DIAG_CTRL_MSG_TIME_SYNC)
+				diag_sink_send_ds_f3_mask(sink, &sq);
+		} else if (ret == -ENETRESET) {
 			diag_sink_announce(sink);
+		}
 	} while (ret > 0 || ret == -ENETRESET);
 	mutex_unlock(&diag_sink_buf_lock);
 }
@@ -154,14 +371,58 @@ release:
 static void diag_sink_close_all(void)
 {
 	int i;
+	unsigned long flags;
 
 	for (i = 0; i < ARRAY_SIZE(diag_sinks); i++) {
-		if (!diag_sinks[i].sock)
+		struct socket *sock = diag_sinks[i].sock;
+
+		if (!sock)
 			continue;
-		sock_release(diag_sinks[i].sock);
+		write_lock_irqsave(&sock->sk->sk_callback_lock, flags);
+		sock->sk->sk_user_data = NULL;
+		write_unlock_irqrestore(&sock->sk->sk_callback_lock, flags);
+		cancel_work_sync(&diag_sinks[i].work);
+		sock_release(sock);
 		diag_sinks[i].sock = NULL;
 	}
 }
+
+static bool diag_sink_enabled = true;
+
+static int diag_sink_set_enabled(const char *val, const struct kernel_param *kp)
+{
+	bool enable;
+	int i, ret;
+
+	ret = kstrtobool(val, &enable);
+	if (ret)
+		return ret;
+
+	if (enable == diag_sink_enabled)
+		return 0;
+
+	diag_sink_enabled = enable;
+	if (!enable) {
+		diag_sink_close_all();
+		pr_info("diag_qrtr_sink: disabled\n");
+		return 0;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(diag_sinks); i++) {
+		ret = diag_sink_open(&diag_sinks[i]);
+		if (ret)
+			pr_err("diag_qrtr_sink: instance %u: %d\n",
+			       diag_sinks[i].instance, ret);
+	}
+	pr_info("diag_qrtr_sink: enabled\n");
+	return 0;
+}
+
+static const struct kernel_param_ops diag_sink_enabled_ops = {
+	.set = diag_sink_set_enabled,
+	.get = param_get_bool,
+};
+module_param_cb(enabled, &diag_sink_enabled_ops, &diag_sink_enabled, 0644);
 
 static int __init diag_sink_init(void)
 {
