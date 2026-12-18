@@ -258,13 +258,24 @@ static void mdss_rotator_footswitch_ctrl(struct mdss_rot_mgr *mgr, bool on)
 	}
 
 	pr_debug("%s: rotator regulators\n", on ? "Enable" : "Disable");
+	if (on && mgr->pdev) {
+		ret = pm_runtime_resume_and_get(&mgr->pdev->dev);
+		if (ret < 0)
+			pr_warn("Rotator runtime-PM resume failed: %d\n", ret);
+	}
+
 	ret = msm_mdss_enable_vreg(mgr->module_power.vreg_config,
 		mgr->module_power.num_vreg, on);
 	if (ret) {
 		pr_warn("Rotator regulator failed to %s\n",
 			on ? "enable" : "disable");
+		if (on && mgr->pdev)
+			pm_runtime_put_sync(&mgr->pdev->dev);
 		return;
 	}
+
+	if (!on && mgr->pdev)
+		pm_runtime_put_sync(&mgr->pdev->dev);
 
 	mgr->regulator_enable = on;
 }
@@ -1818,30 +1829,34 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 {
 	int ret;
 
+	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
+
 	ret = mdss_rotator_prepare_hw(hw, entry);
 	if (ret) {
 		pr_err("fail to prepare hw resource %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	ret = mdss_rotator_config_hw(hw, entry);
 	if (ret) {
 		pr_err("fail to configure hw resource %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	ret = mdss_rotator_kickoff_entry(hw, entry);
 	if (ret) {
 		pr_err("fail to do kickoff %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	ret = mdss_rotator_wait_for_entry(hw, entry);
 	if (ret) {
 		pr_err("fail to wait for completion %d\n", ret);
-		return ret;
+		goto out;
 	}
 
+out:
+	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
 	return ret;
 }
 
@@ -2936,6 +2951,7 @@ static int mdss_rotator_probe(struct platform_device *pdev)
 		pr_err("res_init failed %d\n", ret);
 		goto error_res_init;
 	}
+	pm_runtime_enable(&pdev->dev);
 	return 0;
 
 error_res_init:
@@ -2965,6 +2981,7 @@ static void mdss_rotator_remove(struct platform_device *dev)
 	mdss_rotator_release_all(mgr);
 
 	mdss_rotator_put_dt_vreg_data(&dev->dev, &mgr->module_power);
+	pm_runtime_disable(&dev->dev);
 	mdss_rotator_bus_scale_unregister(mgr);
 	cdev_del(&rot_mgr->cdev);
 	device_destroy(rot_mgr->class, rot_mgr->dev_num);
