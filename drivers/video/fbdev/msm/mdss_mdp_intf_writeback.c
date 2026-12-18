@@ -162,19 +162,22 @@ static void mdss_mdp_set_qos_wb(struct mdss_mdp_ctl *ctl,
 {
 	u32 wb_qos_setup = QOS_LUT_NRT_READ;
 	struct mdss_mdp_cwb *cwb = NULL;
-	struct mdss_overlay_private *mdp5_data;
+	struct mdss_overlay_private *mdp5_data = NULL;
 	struct mdss_data_type *mdata = mdss_mdp_get_mdata();
 
-	mdp5_data = mfd_to_mdp5_data(ctl->mfd);
-	cwb = &mdp5_data->cwb;
+	if (ctl->mfd) {
+		mdp5_data = mfd_to_mdp5_data(ctl->mfd);
+		if (mdp5_data)
+			cwb = &mdp5_data->cwb;
+	}
 
-	if (!cwb->valid)
+	if (!cwb || !cwb->valid)
 		mdss_mdp_qos_vbif_remapper_setup_wb(ctl, ctx);
 
 	if (false == test_bit(MDSS_QOS_WB_QOS, mdata->mdss_qos_map))
 		return;
 
-	if (cwb->valid)
+	if (cwb && cwb->valid)
 		wb_qos_setup = QOS_LUT_CWB_READ;
 	else
 		wb_qos_setup = QOS_LUT_NRT_READ;
