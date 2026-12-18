@@ -441,10 +441,10 @@
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "vdd_sec";
-		qcom,cam-vreg-min-voltage = <925000>;
-		qcom,cam-vreg-max-voltage = <925000>;
-		qcom,cam-vreg-op-mode = <0>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec";
+		qcom,cam-vreg-min-voltage = <0 920000>;
+		qcom,cam-vreg-max-voltage = <0 920000>;
+		qcom,cam-vreg-op-mode = <0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -483,10 +483,10 @@
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "vdd_sec";
-		qcom,cam-vreg-min-voltage = <925000>;
-		qcom,cam-vreg-max-voltage = <925000>;
-		qcom,cam-vreg-op-mode = <0>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec";
+		qcom,cam-vreg-min-voltage = <0 920000>;
+		qcom,cam-vreg-max-voltage = <0 920000>;
+		qcom,cam-vreg-op-mode = <0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -525,10 +525,10 @@
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "vdd_sec";
-		qcom,cam-vreg-min-voltage = <925000>;
-		qcom,cam-vreg-max-voltage = <925000>;
-		qcom,cam-vreg-op-mode = <0>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec";
+		qcom,cam-vreg-min-voltage = <0 920000>;
+		qcom,cam-vreg-max-voltage = <0 920000>;
+		qcom,cam-vreg-op-mode = <0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -567,10 +567,10 @@
 		qcom,csi-vdd-voltage = <1232000>;
 		qcom,mipi-csi-vdd-supply = <&vreg_l1a_1p225>;
 		vdd_sec-supply = <&vreg_l1b_0p925>;
-		qcom,cam-vreg-name = "vdd_sec";
-		qcom,cam-vreg-min-voltage = <925000>;
-		qcom,cam-vreg-max-voltage = <925000>;
-		qcom,cam-vreg-op-mode = <0>;
+		qcom,cam-vreg-name = "gdscr", "vdd_sec";
+		qcom,cam-vreg-min-voltage = <0 920000>;
+		qcom,cam-vreg-max-voltage = <0 920000>;
+		qcom,cam-vreg-op-mode = <0 0>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
