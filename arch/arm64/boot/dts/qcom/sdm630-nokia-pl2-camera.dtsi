@@ -281,7 +281,9 @@
 	gdsc_camss_top: gdsc-camss-top {
 		compatible = "payton,genpd-regulator";
 		regulator-name = "gdsc_camss_top";
-		power-domains = <&mmcc CAMSS_TOP_GDSC>;
+		power-domains = <&mmcc CAMSS_TOP_GDSC>, <&rpmpd SDM660_VDDCX>;
+		power-domain-names = "gdsc", "cx";
+		qcom,cx-level = <RPM_SMD_LEVEL_TURBO>;
 	};
 
 	gdsc_cpp: gdsc-cpp {
