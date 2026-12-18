@@ -967,7 +967,19 @@ static int mdss_rotator_assign_queue(struct mdss_rot_mgr *mgr,
 	mutex_lock(&queue->hw_lock);
 
 	if (!queue->hw) {
+		static int rot_alloc_log = 5;
+		bool trace_alloc = rot_alloc_log > 0;
+
+		if (trace_alloc) {
+			rot_alloc_log--;
+			pr_emerg("pl2_diag: rot hw_alloc enter pipe=%u wb=%u\n",
+				pipe_idx, wb_idx);
+		}
+		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
 		hw = mdss_rotator_hw_alloc(mgr, pipe_idx, wb_idx);
+		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
+		if (trace_alloc)
+			pr_emerg("pl2_diag: rot hw_alloc exit hw=%p\n", hw);
 		if (IS_ERR_OR_NULL(hw)) {
 			pr_err("fail to allocate hw\n");
 			ret = PTR_ERR(hw);
@@ -1015,7 +1027,9 @@ static void mdss_rotator_unassign_queue(struct mdss_rot_mgr *mgr,
 
 	queue->hw->pending_count--;
 	if (queue->hw->pending_count == 0) {
+		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
 		mdss_rotator_free_hw(mgr, queue->hw);
+		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
 		queue->hw = NULL;
 	}
 
@@ -1827,8 +1841,14 @@ static int mdss_rotator_wait_for_entry(struct mdss_rot_hw_resource *hw,
 static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 	struct mdss_rot_entry *entry)
 {
+	static int rot_commit_log = 5;
+	bool trace = rot_commit_log > 0;
 	int ret;
 
+	if (trace) {
+		rot_commit_log--;
+		pr_emerg("pl2_diag: rot commit enter\n");
+	}
 	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
 
 	ret = mdss_rotator_prepare_hw(hw, entry);
@@ -1836,24 +1856,32 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 		pr_err("fail to prepare hw resource %d\n", ret);
 		goto out;
 	}
+	if (trace)
+		pr_emerg("pl2_diag: rot prepare ok\n");
 
 	ret = mdss_rotator_config_hw(hw, entry);
 	if (ret) {
 		pr_err("fail to configure hw resource %d\n", ret);
 		goto out;
 	}
+	if (trace)
+		pr_emerg("pl2_diag: rot config ok\n");
 
 	ret = mdss_rotator_kickoff_entry(hw, entry);
 	if (ret) {
 		pr_err("fail to do kickoff %d\n", ret);
 		goto out;
 	}
+	if (trace)
+		pr_emerg("pl2_diag: rot kickoff ok\n");
 
 	ret = mdss_rotator_wait_for_entry(hw, entry);
 	if (ret) {
 		pr_err("fail to wait for completion %d\n", ret);
 		goto out;
 	}
+	if (trace)
+		pr_emerg("pl2_diag: rot wait ok\n");
 
 out:
 	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
