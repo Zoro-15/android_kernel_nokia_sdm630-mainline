@@ -171,6 +171,11 @@ static ssize_t sec_nfc_read(struct file *file, char __user *buf,
 		goto out;
 	}
 
+	if (count == 0) {
+		ret = 0;
+		goto out;
+	}
+
 	mutex_lock(&info->i2c_info.read_mutex);
 	irq = info->i2c_info.read_irq;
 	mutex_unlock(&info->i2c_info.read_mutex);
@@ -241,6 +246,11 @@ static ssize_t sec_nfc_write(struct file *file, const char __user *buf,
 	if (info->mode == SEC_NFC_MODE_OFF) {
 		dev_err(info->dev, "sec_nfc is not enabled\n");
 		ret = -ENODEV;
+		goto out;
+	}
+
+	if (count == 0) {
+		ret = 0;
 		goto out;
 	}
 
