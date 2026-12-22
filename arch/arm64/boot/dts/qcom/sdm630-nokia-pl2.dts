@@ -609,11 +609,15 @@
 	mdss_mdp: qcom,mdss_mdp@c900000 {
 		#address-cells = <1>;
 		#size-cells = <1>;
+		#list-cells = <1>;
 		compatible = "qcom,mdss_mdp";
 		reg = <0x0c900000 0x90000>,
 		      <0x0c9b0000 0x1040>;
 		reg-names = "mdp_phys", "vbif_phys";
+		interrupt-parent = <&intc>;
 		interrupts = <GIC_SPI 83 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
 		power-domains = <&mmcc MDSS_GDSC>;
 
 		qcom,msm-bus,name = "mdss_mdp";
@@ -693,6 +697,7 @@
 					 0x00000370 0x00000374>;
 		qcom,mdss-ppb-cfg-off = <0x00000334 0x0000033c>;
 		qcom,mdss-has-pingpong-split;
+		qcom,mdss-has-separate-rotator;
 
 		qcom,mdss-ad-off = <0x00079000 0x00079800>;
 		qcom,mdss-cdm-off = <0x0007a200>;
@@ -930,19 +935,22 @@
 		clock-names = "iface_clk";
 	};
 
-	mdss_rotator: qcom,mdss_rotator {
-		compatible = "qcom,mdss_rotator";
-		power-domains = <&mmcc MDSS_GDSC>;
-		qcom,mdss-wb-count = <1>;
-		qcom,mdss-has-downscale;
-		qcom,mdss-has-ubwc;
-		qcom,msm-bus,name = "mdss_rotator";
-		qcom,msm-bus,num-cases = <3>;
-		qcom,msm-bus,num-paths = <1>;
-		qcom,msm-bus,vectors-KBps =
-			<22 512 0 0>,
-			<22 512 0 6400000>,
-			<22 512 0 6400000>;
+	gdsc_mdss_rot: gdsc-mdss-rot {
+		compatible = "qcom,genpd-regulator";
+		regulator-name = "gdsc_mdss_rot";
+		power-domains = <&mmcc MDSS_GDSC>, <&rpmpd SDM660_VDDCX>;
+		power-domain-names = "gdsc", "cx";
+		qcom,cx-level = <RPM_SMD_LEVEL_TURBO>;
+	};
+
+	mdss_rotator: qcom,sde_rotator@c900000 {
+		compatible = "qcom,sde_rotator";
+		reg = <0x0c900000 0xab100>,
+		      <0x0c9b0000 0x1040>;
+		reg-names = "mdp_phys", "rot_vbif_phys";
+
+		qcom,mdss-rot-mode = <1>;
+		qcom,mdss-highest-bank-bit = <0x1>;
 
 		interconnects = <&mnoc MASTER_MDP_P0
 				 &bimc SLAVE_EBI>,
@@ -950,19 +958,25 @@
 				 &mnoc SLAVE_DISPLAY_CFG>;
 		interconnect-names = "mdp-ddr", "display-cfg";
 
-		clocks = <&mmcc MDSS_AHB_CLK>,
-			 <&mmcc MDSS_MDP_CLK>;
-		clock-names = "iface_clk", "rot_core_clk";
+		rot-vdd-supply = <&gdsc_mdss_rot>;
+		qcom,supply-names = "rot-vdd";
 
-		qcom,mdss-rot-reg-bus {
-			qcom,msm-bus,name = "mdss_rot_reg";
-			qcom,msm-bus,num-cases = <2>;
-			qcom,msm-bus,num-paths = <1>;
-			qcom,msm-bus,active-only;
-			qcom,msm-bus,vectors-KBps =
-				<1 590 0 0>,
-				<1 590 0 76800>;
-		};
+		clocks = <&mmcc MNOC_AHB_CLK>,
+			 <&mmcc MDSS_AHB_CLK>,
+			 <&mmcc ROT_CLK_SRC>,
+			 <&mmcc MDSS_ROT_CLK>,
+			 <&mmcc MDSS_AXI_CLK>;
+		clock-names = "mnoc_clk", "iface_clk", "rot_core_clk",
+			      "rot_clk", "axi_clk";
+
+		interrupt-parent = <&mdss_mdp>;
+		interrupts = <2>;
+
+		qcom,mdss-rot-parent = <&mdss_mdp 0>;
+		qcom,mdss-rot-vbif-qos-setting = <1 1 1 1>;
+		qcom,mdss-rot-xin-id = <14 15>;
+		qcom,mdss-default-ot-rd-limit = <32>;
+		qcom,mdss-default-ot-wr-limit = <32>;
 	};
 
 	mdss_wb: qcom,mdss_wb_panel {
