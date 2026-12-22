@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012, 2015-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ *   Migrated register bus voting from msm-bus to Linux 6.18 interconnect.
  */
 #define pr_fmt(fmt)	"%s: " fmt, __func__
 
@@ -14,8 +16,7 @@
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
+#include <linux/interconnect.h>
 #include <linux/regulator/consumer.h>
 
 #define CREATE_TRACE_POINTS
@@ -450,7 +451,7 @@ struct reg_bus_client *sde_reg_bus_vote_client_create(char *client_name)
 		return ERR_PTR(-ENOMEM);
 
 	mutex_lock(&sde_res->reg_bus_lock);
-	strlcpy(client->name, client_name, MAX_CLIENT_NAME_LEN);
+	strscpy(client->name, client_name, MAX_CLIENT_NAME_LEN);
 	client->usecase_ndx = VOTE_INDEX_DISABLE;
 	client->id = id;
 	SDEROT_DBG("bus vote client %s created:%p id :%d\n", client_name,
@@ -486,7 +487,7 @@ int sde_update_reg_bus_vote(struct reg_bus_client *bus_client, u32 usecase_ndx)
 	struct reg_bus_client *client, *temp_client;
 	struct sde_rot_data_type *sde_res = sde_rot_get_mdata();
 
-	if (!sde_res || !sde_res->reg_bus_hdl || !bus_client)
+	if (!sde_res || !sde_res->reg_bus_icc || !bus_client)
 		return 0;
 
 	mutex_lock(&sde_res->reg_bus_lock);
@@ -508,9 +509,18 @@ int sde_update_reg_bus_vote(struct reg_bus_client *bus_client, u32 usecase_ndx)
 		"%pS: changed=%d current idx=%d request client %s id:%u idx:%d\n",
 		__builtin_return_address(0), changed, max_usecase_ndx,
 		bus_client->name, bus_client->id, usecase_ndx);
-	if (changed)
-		ret = msm_bus_scale_client_update_request(sde_res->reg_bus_hdl,
-			max_usecase_ndx);
+	if (changed) {
+		static const u32 reg_bus_kbps[VOTE_INDEX_MAX] = {
+			[VOTE_INDEX_DISABLE] = 0,
+			[VOTE_INDEX_19_MHZ] = 153600,
+			[VOTE_INDEX_40_MHZ] = 320000,
+			[VOTE_INDEX_80_MHZ] = 640000,
+		};
+		u32 peak_kbps = max_usecase_ndx < VOTE_INDEX_MAX ?
+			reg_bus_kbps[max_usecase_ndx] : 0;
+
+		ret = icc_set_bw(sde_res->reg_bus_icc, 0, peak_kbps);
+	}
 
 	mutex_unlock(&sde_res->reg_bus_lock);
 	return ret;
@@ -840,46 +850,18 @@ static void sde_mdp_destroy_dt_misc(struct platform_device *pdev,
 		.ib = (ib_val),				\
 	}
 
-#define BUS_VOTE_19_MHZ 153600000
-#define BUS_VOTE_40_MHZ 320000000
-#define BUS_VOTE_80_MHZ 640000000
-
-static struct msm_bus_vectors mdp_reg_bus_vectors[] = {
-	MDP_REG_BUS_VECTOR_ENTRY(0, 0),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_19_MHZ),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_40_MHZ),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_80_MHZ),
-};
-static struct msm_bus_paths mdp_reg_bus_usecases[ARRAY_SIZE(
-		mdp_reg_bus_vectors)];
-static struct msm_bus_scale_pdata mdp_reg_bus_scale_table = {
-	.usecase = mdp_reg_bus_usecases,
-	.num_usecases = ARRAY_SIZE(mdp_reg_bus_usecases),
-	.name = "sde_reg",
-	.active_only = true,
-};
-
 static int sde_mdp_bus_scale_register(struct sde_rot_data_type *mdata)
 {
-	struct msm_bus_scale_pdata *reg_bus_pdata;
-	int i;
+	if (!mdata->reg_bus_icc && mdata->pdev) {
+		struct icc_path *path = devm_of_icc_get(&mdata->pdev->dev,
+				"display-cfg");
 
-	if (!mdata->reg_bus_hdl) {
-		reg_bus_pdata = &mdp_reg_bus_scale_table;
-		for (i = 0; i < reg_bus_pdata->num_usecases; i++) {
-			mdp_reg_bus_usecases[i].num_paths = 1;
-			mdp_reg_bus_usecases[i].vectors =
-				&mdp_reg_bus_vectors[i];
+		if (IS_ERR_OR_NULL(path)) {
+			SDEROT_DBG("display-cfg interconnect not available\n");
+			mdata->reg_bus_icc = NULL;
+		} else {
+			mdata->reg_bus_icc = path;
 		}
-
-		mdata->reg_bus_hdl =
-			msm_bus_scale_register_client(reg_bus_pdata);
-		if (!mdata->reg_bus_hdl) {
-			/* Continue without reg_bus scaling */
-			SDEROT_WARN("reg_bus_client register failed\n");
-		} else
-			SDEROT_DBG("register reg_bus_hdl=%x\n",
-					mdata->reg_bus_hdl);
 	}
 
 	return 0;
@@ -887,11 +869,9 @@ static int sde_mdp_bus_scale_register(struct sde_rot_data_type *mdata)
 
 static void sde_mdp_bus_scale_unregister(struct sde_rot_data_type *mdata)
 {
-	SDEROT_DBG("unregister reg_bus_hdl=%x\n", mdata->reg_bus_hdl);
-
-	if (mdata->reg_bus_hdl) {
-		msm_bus_scale_unregister_client(mdata->reg_bus_hdl);
-		mdata->reg_bus_hdl = 0;
+	if (mdata->reg_bus_icc) {
+		icc_set_bw(mdata->reg_bus_icc, 0, 0);
+		mdata->reg_bus_icc = NULL;
 	}
 }
 

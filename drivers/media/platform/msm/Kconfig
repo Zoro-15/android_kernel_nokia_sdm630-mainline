@@ -24,3 +24,4 @@ source "drivers/media/platform/msm/camera_v2-legacy/Kconfig"
 endif
 
 source "drivers/media/platform/msm/vidc_3x/Kconfig"
+source "drivers/media/platform/msm/sde/Kconfig"

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ *   Ported bus scaling to Linux 6.18 interconnect and dropped legacy r1.
  */
 
 #define pr_fmt(fmt)	"%s:%d: " fmt, __func__, __LINE__
@@ -13,13 +15,9 @@
 #include <linux/of.h>
 #include <linux/clk.h>
 #include <linux/debugfs.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
+#include <linux/interconnect.h>
 #include <linux/regulator/consumer.h>
 #include <linux/dma-direction.h>
-#include <soc/qcom/scm.h>
-#include <soc/qcom/secure_buffer.h>
-#include <asm/cacheflush.h>
 #include <uapi/linux/sched/types.h>
 
 #include "sde_rotator_base.h"
@@ -28,7 +26,6 @@
 #include "sde_rotator_util.h"
 #include "sde_rotator_io_util.h"
 #include "sde_rotator_smmu.h"
-#include "sde_rotator_r1.h"
 #include "sde_rotator_r3.h"
 #include "sde_rotator_trace.h"
 #include "sde_rotator_debug.h"
@@ -76,20 +73,7 @@
 		.ib = (ib_val),				\
 	}
 
-#define BUS_VOTE_19_MHZ 153600000
-
-static struct msm_bus_vectors rot_reg_bus_vectors[] = {
-	SDE_REG_BUS_VECTOR_ENTRY(0, 0),
-	SDE_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_19_MHZ),
-};
-static struct msm_bus_paths rot_reg_bus_usecases[ARRAY_SIZE(
-		rot_reg_bus_vectors)];
-static struct msm_bus_scale_pdata rot_reg_bus_scale_table = {
-	.usecase = rot_reg_bus_usecases,
-	.num_usecases = ARRAY_SIZE(rot_reg_bus_usecases),
-	.name = "mdss_rot_reg",
-	.active_only = 1,
-};
+#define BUS_VOTE_19_MHZ_KBPS 153600
 
 /* forward prototype */
 static int sde_rotator_update_perf(struct sde_rot_mgr *mgr);
@@ -97,20 +81,17 @@ static int sde_rotator_update_perf(struct sde_rot_mgr *mgr);
 static int sde_rotator_bus_scale_set_quota(struct sde_rot_bus_data_type *bus,
 		u64 quota)
 {
-	int new_uc_idx;
 	int ret;
+	u32 avg_kbps;
 
 	if (!bus) {
 		SDEROT_ERR("null parameter\n");
 		return -EINVAL;
 	}
 
-	if (!bus->bus_hdl) {
+	if (!bus->icc_path) {
 		SDEROT_DBG("bus scaling not enabled\n");
 		return 0;
-	} else if (bus->bus_hdl < 0) {
-		SDEROT_ERR("invalid bus handle %d\n", bus->bus_hdl);
-		return -EINVAL;
 	}
 
 	if (bus->curr_quota_val == quota) {
@@ -118,46 +99,12 @@ static int sde_rotator_bus_scale_set_quota(struct sde_rot_bus_data_type *bus,
 		return 0;
 	}
 
-	if (!bus->bus_scale_pdata || !bus->bus_scale_pdata->num_usecases) {
-		SDEROT_ERR("invalid bus scale data\n");
-		return -EINVAL;
-	}
-
-	if (!quota) {
-		new_uc_idx = 0;
-	} else {
-		struct msm_bus_vectors *vect = NULL;
-		struct msm_bus_scale_pdata *bw_table =
-			bus->bus_scale_pdata;
-		u64 port_quota = quota;
-		u32 total_axi_port_cnt;
-		int i;
-
-		new_uc_idx = (bus->curr_bw_uc_idx %
-			(bw_table->num_usecases - 1)) + 1;
-
-		total_axi_port_cnt = bw_table->usecase[new_uc_idx].num_paths;
-		if (total_axi_port_cnt == 0) {
-			SDEROT_ERR("Number of bw paths is 0\n");
-			return -ENODEV;
-		}
-		do_div(port_quota, total_axi_port_cnt);
-
-		for (i = 0; i < total_axi_port_cnt; i++) {
-			vect = &bw_table->usecase[new_uc_idx].vectors[i];
-			vect->ab = port_quota;
-			vect->ib = 0;
-		}
-	}
-	bus->curr_bw_uc_idx = new_uc_idx;
+	avg_kbps = quota ? (u32)min_t(u64, div_u64(quota, 1000), U32_MAX) : 0;
 	bus->curr_quota_val = quota;
 
-	SDEROT_EVTLOG(new_uc_idx, quota);
-	SDEROT_DBG("uc_idx=%d quota=%llu\n", new_uc_idx, quota);
-	ATRACE_BEGIN("msm_bus_scale_req_rot");
-	ret = msm_bus_scale_client_update_request(bus->bus_hdl,
-		new_uc_idx);
-	ATRACE_END("msm_bus_scale_req_rot");
+	SDEROT_EVTLOG(avg_kbps, quota);
+	SDEROT_DBG("avg_kbps=%u quota=%llu\n", avg_kbps, quota);
+	ret = icc_set_bw(bus->icc_path, avg_kbps, avg_kbps);
 
 	return ret;
 }
@@ -165,13 +112,10 @@ static int sde_rotator_bus_scale_set_quota(struct sde_rot_bus_data_type *bus,
 static int sde_rotator_enable_reg_bus(struct sde_rot_mgr *mgr, u64 quota)
 {
 	int ret = 0, changed = 0;
-	u32 usecase_ndx = 0;
+	u32 usecase_ndx = quota ? 1 : 0;
 
-	if (!mgr || !mgr->reg_bus.bus_hdl)
+	if (!mgr || !mgr->reg_bus.icc_path)
 		return 0;
-
-	if (quota)
-		usecase_ndx = 1;
 
 	if (usecase_ndx != mgr->reg_bus.curr_bw_uc_idx) {
 		mgr->reg_bus.curr_bw_uc_idx = usecase_ndx;
@@ -179,14 +123,11 @@ static int sde_rotator_enable_reg_bus(struct sde_rot_mgr *mgr, u64 quota)
 	}
 
 	SDEROT_DBG("%s, changed=%d register bus %s\n", __func__, changed,
-		quota ? "Enable":"Disable");
+		quota ? "Enable" : "Disable");
 
-	if (changed) {
-		ATRACE_BEGIN("msm_bus_scale_req_rot_reg");
-		ret = msm_bus_scale_client_update_request(mgr->reg_bus.bus_hdl,
-			usecase_ndx);
-		ATRACE_END("msm_bus_scale_req_rot_reg");
-	}
+	if (changed)
+		ret = icc_set_bw(mgr->reg_bus.icc_path, 0,
+				usecase_ndx ? BUS_VOTE_19_MHZ_KBPS : 0);
 
 	return ret;
 }
@@ -410,10 +351,6 @@ int sde_rotator_clk_ctrl(struct sde_rot_mgr *mgr, int enable)
 			if (ret)
 				goto error_rot_sub;
 
-			/* Active+Sleep */
-			msm_bus_scale_client_update_context(
-				mgr->data_bus.bus_hdl, false,
-				mgr->data_bus.curr_bw_uc_idx);
 			trace_rot_bw_ao_as_context(0);
 		} else {
 			sde_rotator_disable_clk(mgr,
@@ -425,10 +362,6 @@ int sde_rotator_clk_ctrl(struct sde_rot_mgr *mgr, int enable)
 			sde_rotator_disable_clk(mgr, SDE_ROTATOR_CLK_GCC_AHB);
 			sde_rotator_disable_clk(mgr, SDE_ROTATOR_CLK_MNOC_AHB);
 
-			/* Active Only */
-			msm_bus_scale_client_update_context(
-				mgr->data_bus.bus_hdl, true,
-				mgr->data_bus.curr_bw_uc_idx);
 			trace_rot_bw_ao_as_context(1);
 		}
 	}
@@ -576,92 +509,13 @@ static int sde_rotator_import_buffer(struct sde_layer_buffer *buffer,
 static int _sde_rotator_secure_session_ctrl(bool enable)
 {
 	struct sde_rot_data_type *mdata = sde_rot_get_mdata();
-	uint32_t *sid_info = NULL;
-	struct scm_desc desc = {0};
-	unsigned int resp = 0;
-	int ret = 0;
 
 	if (test_bit(SDE_CAPS_SEC_ATTACH_DETACH_SMMU, mdata->sde_caps_map)) {
-
-		sid_info = kzalloc(sizeof(uint32_t), GFP_KERNEL);
-		if (!sid_info)
-			return -ENOMEM;
-
-		sid_info[0] = mdata->sde_smmu[SDE_IOMMU_DOMAIN_ROT_SECURE].sid;
-		desc.arginfo = SCM_ARGS(4, SCM_VAL, SCM_RW, SCM_VAL, SCM_VAL);
-		desc.args[0] = SDE_ROTATOR_DEVICE;
-		desc.args[1] = SCM_BUFFER_PHYS(sid_info);
-		desc.args[2] = sizeof(uint32_t);
-
-		if (!mdata->sec_cam_en && enable) {
-			/*
-			 * Enable secure camera operation
-			 * Send SCM call to hypervisor to switch the
-			 * secure_vmid to secure context
-			 */
-			desc.args[3] = VMID_CP_CAMERA_PREVIEW;
-
-			mdata->sec_cam_en = 1;
-			sde_smmu_secure_ctrl(0);
-
-			dmac_flush_range(sid_info, sid_info + 1);
-			ret = scm_call2(SCM_SIP_FNID(SCM_SVC_MP,
-					MEM_PROTECT_SD_CTRL_SWITCH), &desc);
-			resp = desc.ret[0];
-			if (ret) {
-				SDEROT_ERR("scm_call(1) ret=%d, resp=%x\n",
-					ret, resp);
-				/* failure, attach smmu */
-				mdata->sec_cam_en = 0;
-				sde_smmu_secure_ctrl(1);
-				ret = -EINVAL;
-				goto end;
-			}
-
-			SDEROT_DBG(
-			  "scm(1) sid0x%x dev0x%llx vmid0x%llx ret%d resp%x\n",
-				sid_info[0], desc.args[0], desc.args[3],
-				ret, resp);
-			SDEROT_EVTLOG(1, sid_info, sid_info[0],
-					desc.args[0], desc.args[3],
-					ret, resp);
-		} else if (mdata->sec_cam_en && !enable) {
-			/*
-			 * Disable secure camera operation
-			 * Send SCM call to hypervisor to switch the
-			 * secure_vmid to non-secure context
-			 */
-			desc.args[3] = VMID_CP_PIXEL;
-			mdata->sec_cam_en = 0;
-
-			dmac_flush_range(sid_info, sid_info + 1);
-			ret = scm_call2(SCM_SIP_FNID(SCM_SVC_MP,
-				MEM_PROTECT_SD_CTRL_SWITCH), &desc);
-			resp = desc.ret[0];
-
-			SDEROT_DBG(
-			  "scm(0) sid0x%x dev0x%llx vmid0x%llx ret%d resp%d\n",
-				sid_info[0], desc.args[0], desc.args[3],
-				ret, resp);
-
-			/* force smmu to reattach */
-			sde_smmu_secure_ctrl(1);
-
-			SDEROT_EVTLOG(0, sid_info, sid_info[0],
-					desc.args[0], desc.args[3],
-					ret, resp);
-		}
-	} else {
-		return 0;
+		SDEROT_WARN("secure camera SMMU switch unsupported on 6.18\n");
+		return -EOPNOTSUPP;
 	}
 
-end:
-	kfree(sid_info);
-
-	if (ret)
-		return ret;
-
-	return resp;
+	return 0;
 }
 
 static int sde_rotator_secure_session_ctrl(bool enable)
@@ -2769,44 +2623,27 @@ static struct attribute_group sde_rotator_fs_attr_group = {
 static int sde_rotator_parse_dt_bus(struct sde_rot_mgr *mgr,
 	struct platform_device *dev)
 {
-	int ret = 0, i;
-	int usecases;
-	struct device_node *node;
+	struct icc_path *path;
 
-	mgr->data_bus.bus_scale_pdata = msm_bus_cl_get_pdata(dev);
-	if (IS_ERR_OR_NULL(mgr->data_bus.bus_scale_pdata)) {
-		ret = PTR_ERR(mgr->data_bus.bus_scale_pdata);
-		if (ret) {
-			SDEROT_ERR("msm_bus_cl_get_pdata failed. ret=%d\n",
-					ret);
-			mgr->data_bus.bus_scale_pdata = NULL;
-		}
-	}
-
-	node = of_get_child_by_name(dev->dev.of_node, "qcom,rot-reg-bus");
-	if (node) {
-		mgr->reg_bus.bus_scale_pdata
-				= msm_bus_pdata_from_node(dev, node);
-		if (IS_ERR_OR_NULL(mgr->reg_bus.bus_scale_pdata)) {
-			SDEROT_ERR("reg bus pdata parsing failed\n");
-			ret = PTR_ERR(mgr->reg_bus.bus_scale_pdata);
-			if (!mgr->reg_bus.bus_scale_pdata)
-				ret = -EINVAL;
-			mgr->reg_bus.bus_scale_pdata = NULL;
-		}
+	path = devm_of_icc_get(&dev->dev, "mdp-ddr");
+	if (IS_ERR_OR_NULL(path)) {
+		SDEROT_DBG("mdp-ddr interconnect not available (%ld)\n",
+				PTR_ERR_OR_ZERO(path));
+		mgr->data_bus.icc_path = NULL;
 	} else {
-		SDEROT_DBG(
-			"no DT entries, configuring default reg bus table\n");
-		mgr->reg_bus.bus_scale_pdata = &rot_reg_bus_scale_table;
-		usecases = mgr->reg_bus.bus_scale_pdata->num_usecases;
-		for (i = 0; i < usecases; i++) {
-			rot_reg_bus_usecases[i].num_paths = 1;
-			rot_reg_bus_usecases[i].vectors =
-				&rot_reg_bus_vectors[i];
-		}
+		mgr->data_bus.icc_path = path;
 	}
 
-	return ret;
+	path = devm_of_icc_get(&dev->dev, "display-cfg");
+	if (IS_ERR_OR_NULL(path)) {
+		SDEROT_DBG("display-cfg interconnect not available (%ld)\n",
+				PTR_ERR_OR_ZERO(path));
+		mgr->reg_bus.icc_path = NULL;
+	} else {
+		mgr->reg_bus.icc_path = path;
+	}
+
+	return 0;
 }
 
 static int sde_rotator_parse_dt(struct sde_rot_mgr *mgr,
@@ -2906,45 +2743,18 @@ error:
 
 static void sde_rotator_bus_scale_unregister(struct sde_rot_mgr *mgr)
 {
-	SDEROT_DBG("unregister bus_hdl=%x, reg_bus_hdl=%x\n",
-		mgr->data_bus.bus_hdl, mgr->reg_bus.bus_hdl);
-
-	if (mgr->data_bus.bus_hdl)
-		msm_bus_scale_unregister_client(mgr->data_bus.bus_hdl);
-
-	if (mgr->reg_bus.bus_hdl)
-		msm_bus_scale_unregister_client(mgr->reg_bus.bus_hdl);
+	if (mgr->data_bus.icc_path) {
+		icc_set_bw(mgr->data_bus.icc_path, 0, 0);
+		mgr->data_bus.icc_path = NULL;
+	}
+	if (mgr->reg_bus.icc_path) {
+		icc_set_bw(mgr->reg_bus.icc_path, 0, 0);
+		mgr->reg_bus.icc_path = NULL;
+	}
 }
 
 static int sde_rotator_bus_scale_register(struct sde_rot_mgr *mgr)
 {
-	if (!mgr->data_bus.bus_scale_pdata) {
-		SDEROT_DBG("Bus scaling is not enabled\n");
-		return 0;
-	}
-
-	mgr->data_bus.bus_hdl =
-		msm_bus_scale_register_client(
-		mgr->data_bus.bus_scale_pdata);
-	if (!mgr->data_bus.bus_hdl) {
-		SDEROT_ERR("bus_client register failed\n");
-		return -EINVAL;
-	}
-	SDEROT_DBG("registered bus_hdl=%x\n", mgr->data_bus.bus_hdl);
-
-	if (mgr->reg_bus.bus_scale_pdata) {
-		mgr->reg_bus.bus_hdl =
-			msm_bus_scale_register_client(
-			mgr->reg_bus.bus_scale_pdata);
-		if (!mgr->reg_bus.bus_hdl) {
-			SDEROT_ERR("register bus_client register failed\n");
-			sde_rotator_bus_scale_unregister(mgr);
-		} else {
-			SDEROT_DBG("registered register bus_hdl=%x\n",
-					mgr->reg_bus.bus_hdl);
-		}
-	}
-
 	return 0;
 }
 
@@ -2968,7 +2778,7 @@ static inline int sde_rotator_search_dt_clk(struct platform_device *pdev,
 		tmp = NULL;
 	}
 
-	strlcpy(mgr->rot_clk[clk_idx].clk_name, clk_name,
+	strscpy(mgr->rot_clk[clk_idx].clk_name, clk_name,
 			sizeof(mgr->rot_clk[clk_idx].clk_name));
 
 	mgr->rot_clk[clk_idx].clk = tmp;
@@ -3154,9 +2964,6 @@ int sde_rotator_core_init(struct sde_rot_mgr **pmgr,
 	SDEROT_DBG("mdss revision %x\n", mdata->mdss_version);
 
 	if (IS_SDE_MAJOR_MINOR_SAME(mdata->mdss_version,
-			SDE_MDP_HW_REV_107)) {
-		mgr->ops_hw_init = sde_rotator_r1_init;
-	} else if (IS_SDE_MAJOR_MINOR_SAME(mdata->mdss_version,
 			SDE_MDP_HW_REV_300) ||
 		IS_SDE_MAJOR_MINOR_SAME(mdata->mdss_version,
 			SDE_MDP_HW_REV_320) ||

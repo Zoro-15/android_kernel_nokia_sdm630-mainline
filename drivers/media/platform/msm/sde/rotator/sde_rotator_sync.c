@@ -2,6 +2,8 @@
 /*
  * Copyright (c) 2015-2020, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ *   Updated dma_fence_ops for Linux 6.18.
  */
 
 #define pr_fmt(fmt)	"%s: " fmt, __func__
@@ -157,20 +159,6 @@ static void sde_rot_fence_release(struct dma_fence *fence)
 	kfree_rcu(f, base.rcu);
 }
 
-static void sde_rot_fence_value_str(struct dma_fence *fence, char *str,
-		int size)
-{
-	snprintf(str, size, "%u", fence->seqno);
-}
-
-static void sde_rot_fence_timeline_value_str(struct dma_fence *fence,
-		char *str, int size)
-{
-	struct sde_rot_timeline *tl = to_sde_rot_timeline(fence);
-
-	snprintf(str, size, "%u", tl->curr_value);
-}
-
 static struct dma_fence_ops sde_rot_fence_ops = {
 	.get_driver_name = sde_rot_fence_get_driver_name,
 	.get_timeline_name = sde_rot_fence_get_timeline_name,
@@ -178,8 +166,6 @@ static struct dma_fence_ops sde_rot_fence_ops = {
 	.signaled = sde_rot_fence_signaled,
 	.wait = dma_fence_default_wait,
 	.release = sde_rot_fence_release,
-	.fence_value_str = sde_rot_fence_value_str,
-	.timeline_value_str = sde_rot_fence_timeline_value_str,
 };
 
 /*
