@@ -486,7 +486,7 @@
 	pinctrl-0 = <&i2c4_default &ts_int_active &ts_rst>;
 
 	touchscreen@38 {
-		compatible = "focaltech,ft8716";
+		compatible = "focaltech,ft8716-pl2";
 		reg = <0x38>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <67 IRQ_TYPE_EDGE_FALLING>;
