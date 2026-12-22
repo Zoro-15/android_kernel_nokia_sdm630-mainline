@@ -2,6 +2,8 @@
 /*
  * Bare minimum qcom WCN3990 Bluetooth power control driver
  * legacy vendor.qti.bluetooth@1.0 needs /dev/btpower
+ *
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  */
 
 #include <linux/delay.h>
@@ -34,29 +36,78 @@ struct qcom_btpower {
 
 static struct qcom_btpower *g_btpower;
 
-static const char * const wcn3990_vreg_names[] = {
-	"vddio",
-	"vddxo",
-	"vddrf",
-	"vddch0",
+struct qcom_btpower_vreg {
+	const char *name;
+	int min_uV;
+	int max_uV;
+	int load_uA;
+};
+
+static const struct qcom_btpower_vreg wcn3990_vregs[] = {
+	{ "vddio",  1800000, 1950000,  15000 },
+	{ "vddxo",  1800000, 1900000,  80000 },
+	{ "vddrf",  1304000, 1370000, 300000 },
+	{ "vddch0", 3312000, 3400000, 450000 },
 };
 
 static int qcom_btpower_set(struct qcom_btpower *btp, int enable)
 {
-	int ret;
+	int i, ret;
 
 	if (enable == 1) {
-		ret = regulator_bulk_enable(btp->num_vregs, btp->vregs);
-		if (ret) {
-			dev_err(btp->dev, "failed to enable BT regulators: %d\n", ret);
-			return ret;
+		for (i = 0; i < btp->num_vregs; i++) {
+			const struct qcom_btpower_vreg *spec = &wcn3990_vregs[i];
+			struct regulator *reg = btp->vregs[i].consumer;
+
+			if (spec->min_uV && spec->max_uV) {
+				ret = regulator_set_voltage(reg, spec->min_uV,
+							    spec->max_uV);
+				if (ret) {
+					dev_err(btp->dev,
+						"failed to set voltage on %s: %d\n",
+						spec->name, ret);
+					goto err_disable;
+				}
+			}
+
+			if (spec->load_uA) {
+				ret = regulator_set_load(reg, spec->load_uA);
+				if (ret) {
+					dev_err(btp->dev,
+						"failed to set load on %s: %d\n",
+						spec->name, ret);
+					goto err_disable;
+				}
+			}
+
+			ret = regulator_enable(reg);
+			if (ret) {
+				dev_err(btp->dev, "failed to enable %s: %d\n",
+					spec->name, ret);
+				regulator_set_load(reg, 0);
+				goto err_disable;
+			}
 		}
 		msleep(20);
 	} else if (enable == 0) {
-		regulator_bulk_disable(btp->num_vregs, btp->vregs);
+		for (i = btp->num_vregs - 1; i >= 0; i--) {
+			struct regulator *reg = btp->vregs[i].consumer;
+
+			regulator_disable(reg);
+			regulator_set_load(reg, 0);
+		}
 	}
 
 	return 0;
+
+err_disable:
+	while (--i >= 0) {
+		struct regulator *reg = btp->vregs[i].consumer;
+
+		regulator_disable(reg);
+		regulator_set_load(reg, 0);
+	}
+	return ret;
 }
 
 static long qcom_btpower_ioctl(struct file *file, unsigned int cmd,
@@ -129,14 +180,14 @@ static int qcom_btpower_probe(struct platform_device *pdev)
 	btp->dev = &pdev->dev;
 	mutex_init(&btp->lock);
 
-	btp->num_vregs = ARRAY_SIZE(wcn3990_vreg_names);
+	btp->num_vregs = ARRAY_SIZE(wcn3990_vregs);
 	btp->vregs = devm_kcalloc(&pdev->dev, btp->num_vregs,
 				  sizeof(*btp->vregs), GFP_KERNEL);
 	if (!btp->vregs)
 		return -ENOMEM;
 
 	for (i = 0; i < btp->num_vregs; i++)
-		btp->vregs[i].supply = wcn3990_vreg_names[i];
+		btp->vregs[i].supply = wcn3990_vregs[i].name;
 
 	ret = devm_regulator_bulk_get(&pdev->dev, btp->num_vregs, btp->vregs);
 	if (ret)
