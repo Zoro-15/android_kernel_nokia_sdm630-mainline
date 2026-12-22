@@ -16,8 +16,6 @@
 #include <linux/pm_qos.h>
 #include <linux/clk.h>
 #include <linux/io.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <linux/iommu.h>
 #include <linux/dma-direction.h>
 #include <linux/dma-buf.h>
