@@ -12,12 +12,11 @@
  * GNU General Public License for more details.
  */
 
-#include <asm/dma-iommu.h>
 #include <asm/memory.h>
-#include <linux/clk/qcom.h>
-#include <linux/coresight-stm.h>
 #include <linux/delay.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/hash.h>
+#include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iommu.h>
@@ -27,12 +26,14 @@
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
-#include <soc/qcom/scm.h>
-#include <soc/qcom/socinfo.h>
 #include <linux/soc/qcom/smem.h>
-#include <soc/qcom/subsystem_restart.h>
+
+#ifndef SMEM_IMAGE_VERSION_TABLE
+#define SMEM_IMAGE_VERSION_TABLE	469
+#endif
 #include "hfi_packetization.h"
 #include "msm_vidc_debug.h"
+#include "venus_boot.h"
 #include "venus_hfi.h"
 #include "vidc_hfi_io.h"
 
@@ -593,8 +594,8 @@ static int __smem_alloc(struct venus_hfi_device *dev,
 	dprintk(VIDC_DBG, "%s: ptr = %pK, size = %d\n",
 			__func__,
 			alloc->kvaddr, size);
-	rc = msm_smem_cache_operations(alloc->dma_buf, 0, alloc->size,
-		SMEM_CACHE_CLEAN);
+	rc = msm_smem_cache_operations(alloc->dma_buf, SMEM_CACHE_CLEAN, 0,
+		alloc->size);
 	if (rc) {
 		dprintk(VIDC_WARN, "Failed to clean cache\n");
 		dprintk(VIDC_WARN, "This may result in undefined behavior\n");
@@ -751,19 +752,19 @@ static int __vote_bandwidth(struct bus_info *bus,
 		unsigned long *freq)
 {
 	int rc = 0;
-	uint64_t ab = 0;
+
+	if (!bus->icc_path)
+		return 0;
 
 	if (*freq)
 		*freq = clamp_t(typeof(*freq), *freq, bus->range[0],
 				bus->range[1]);
 
-	/* Bus Driver expects values in Bps */
-	ab = *freq * 1000;
-	dprintk(VIDC_PROF, "Voting bus %s to ab %llu\n", bus->name, ab);
-	rc = msm_bus_scale_update_bw(bus->client, ab, 0);
+	dprintk(VIDC_PROF, "Voting bus %s to %lu kBps\n", bus->name, *freq);
+	rc = icc_set_bw(bus->icc_path, *freq, *freq);
 	if (rc)
-		dprintk(VIDC_ERR, "Failed voting bus %s to ab %llu, rc=%d\n",
-				bus->name, ab, rc);
+		dprintk(VIDC_ERR, "Failed voting bus %s to %lu kBps, rc=%d\n",
+				bus->name, *freq, rc);
 
 	return rc;
 }
@@ -898,25 +899,9 @@ static int __alloc_imem(struct venus_hfi_device *device, unsigned long size)
 
 	switch (device->res->imem_type) {
 	case IMEM_VMEM:
-	{
-		phys_addr_t vmem_buffer = 0;
-
-		rc = vmem_allocate(size, &vmem_buffer);
-		if (rc) {
-			if (rc == -ENOTSUPP) {
-				dprintk(VIDC_DBG,
-					"Target does not support vmem\n");
-				rc = 0;
-			}
-			goto imem_alloc_failed;
-		} else if (!vmem_buffer) {
-			rc = -ENOMEM;
-			goto imem_alloc_failed;
-		}
-
-		imem->vmem = vmem_buffer;
-		break;
-	}
+		dprintk(VIDC_DBG, "Target does not support vmem\n");
+		rc = 0;
+		goto imem_alloc_failed;
 	case IMEM_NONE:
 		rc = 0;
 		break;
@@ -949,7 +934,6 @@ static int __free_imem(struct venus_hfi_device *device)
 		/* Follow the semantics of free(NULL), which is a no-op. */
 		break;
 	case IMEM_VMEM:
-		vmem_free(imem->vmem);
 		break;
 	default:
 		rc = -ENOTSUPP;
@@ -1020,32 +1004,16 @@ imem_set_failed:
 
 static int __tzbsp_set_video_state(enum tzbsp_video_state state)
 {
-	struct tzbsp_video_set_state_req cmd = {0};
-	int tzbsp_rsp = 0;
-	int rc = 0;
-	struct scm_desc desc = {0};
+	int rc;
 
-	desc.args[0] = cmd.state = state;
-	desc.args[1] = cmd.spare = 0;
-	desc.arginfo = SCM_ARGS(2);
-
-	rc = scm_call2(SCM_SIP_FNID(SCM_SVC_BOOT,
-			TZBSP_VIDEO_SET_STATE), &desc);
-	tzbsp_rsp = desc.ret[0];
-
+	rc = qcom_scm_set_remote_state(state, 0);
 	if (rc) {
-		dprintk(VIDC_ERR, "Failed scm_call %d\n", rc);
+		dprintk(VIDC_ERR, "qcom_scm_set_remote_state(%d) failed: %d\n",
+			state, rc);
 		return rc;
 	}
 
-	dprintk(VIDC_DBG, "Set state %d, resp %d\n", state, tzbsp_rsp);
-	if (tzbsp_rsp) {
-		dprintk(VIDC_ERR,
-				"Failed to set video core state to suspend: %d\n",
-				tzbsp_rsp);
-		return -EINVAL;
-	}
-
+	dprintk(VIDC_DBG, "Set video state %d\n", state);
 	return 0;
 }
 
@@ -1749,7 +1717,7 @@ static int __get_qdss_iommu_virtual_addr(struct venus_hfi_device *dev,
 			rc = iommu_map(domain, iova,
 					qdss_addr_tbl[i].start,
 					qdss_addr_tbl[i].size,
-					IOMMU_READ | IOMMU_WRITE);
+					IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
 
 			if (rc) {
 				dprintk(VIDC_ERR,
@@ -2150,11 +2118,7 @@ static int venus_hfi_core_init(void *device)
 		dprintk(VIDC_WARN, "Failed to send image version pkt to f/w\n");
 
 	if (dev->res->pm_qos_latency_us) {
-#ifdef CONFIG_SMP
-		dev->qos.type = PM_QOS_REQ_AFFINE_IRQ;
-		dev->qos.irq = dev->hal_data->irq;
-#endif
-		pm_qos_add_request(&dev->qos, PM_QOS_CPU_DMA_LATENCY,
+		cpu_latency_qos_add_request(&dev->qos,
 				dev->res->pm_qos_latency_us);
 	}
 
@@ -2181,8 +2145,8 @@ static int venus_hfi_core_release(void *dev)
 	mutex_lock(&device->lock);
 
 	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
+		cpu_latency_qos_request_active(&device->qos))
+		cpu_latency_qos_remove_request(&device->qos);
 	__set_state(device, VENUS_STATE_DEINIT);
 	__unload_fw(device);
 
@@ -3273,17 +3237,10 @@ static void __flush_debug_queue(struct venus_hfi_device *device, u8 *packet)
 		if (pkt->packet_type == HFI_MSG_SYS_COV) {
 			struct hfi_msg_sys_coverage_packet *pkt =
 				(struct hfi_msg_sys_coverage_packet *) packet;
-			int stm_size = 0;
-
 			SKIP_INVALID_PKT(pkt->size,
 				pkt->msg_size, sizeof(*pkt));
-
-			stm_size = stm_log_inv_ts(0, 0,
-				pkt->rg_msg_data, pkt->msg_size);
-			if (stm_size == 0)
-				dprintk(VIDC_ERR,
-					"In %s, stm_log returned size of 0\n",
-					__func__);
+			dprintk(VIDC_DBG, "FW coverage packet (%u bytes)\n",
+				pkt->msg_size);
 
 		} else if (pkt->packet_type == HFI_MSG_SYS_DEBUG) {
 			struct hfi_msg_sys_debug_packet *pkt =
@@ -3595,7 +3552,7 @@ static int __init_regs_and_interrupts(struct venus_hfi_device *device,
 
 	hal->irq = res->irq;
 	hal->firmware_base = res->firmware_base;
-	hal->register_base = devm_ioremap_nocache(&res->pdev->dev,
+	hal->register_base = devm_ioremap(&res->pdev->dev,
 			res->register_base, res->register_size);
 	hal->register_size = res->register_size;
 	if (!hal->register_base) {
@@ -3759,37 +3716,31 @@ static void __deinit_bus(struct venus_hfi_device *device)
 	device->bus_vote = DEFAULT_BUS_VOTE;
 
 	venus_hfi_for_each_bus_reverse(device, bus) {
-		msm_bus_scale_unregister(bus->client);
-		bus->client = NULL;
+		if (bus->icc_path) {
+			icc_put(bus->icc_path);
+			bus->icc_path = NULL;
+		}
 	}
 }
 
 static int __init_bus(struct venus_hfi_device *device)
 {
 	struct bus_info *bus = NULL;
-	int rc = 0;
 
 	if (!device)
 		return -EINVAL;
 
 	venus_hfi_for_each_bus(device, bus) {
-		bus->client = msm_bus_scale_register(bus->master, bus->slave,
-				bus->name, false);
-		if (IS_ERR_OR_NULL(bus->client)) {
-			rc = PTR_ERR(bus->client) ?: -EBADHANDLE;
-			dprintk(VIDC_ERR, "Failed to register bus %s: %d\n",
-					bus->name, rc);
-			bus->client = NULL;
-			goto err_add_dev;
+		bus->icc_path = of_icc_get(&device->res->pdev->dev, bus->name);
+		if (IS_ERR(bus->icc_path)) {
+			dprintk(VIDC_WARN, "Optional icc path %s unavailable (%ld)\n",
+					bus->name, PTR_ERR(bus->icc_path));
+			bus->icc_path = NULL;
 		}
 	}
 
 	device->bus_vote = DEFAULT_BUS_VOTE;
 	return 0;
-
-err_add_dev:
-	__deinit_bus(device);
-	return rc;
 }
 
 static void __deinit_regulators(struct venus_hfi_device *device)
@@ -3912,8 +3863,6 @@ static int __protect_cp_mem(struct venus_hfi_device *device)
 	unsigned int resp = 0;
 	int rc = 0;
 	struct context_bank_info *cb;
-	struct scm_desc desc = {0};
-
 	if (!device)
 		return -EINVAL;
 
@@ -3924,30 +3873,37 @@ static int __protect_cp_mem(struct venus_hfi_device *device)
 
 	list_for_each_entry(cb, &device->res->context_banks, list) {
 		if (!strcmp(cb->name, "venus_ns")) {
-			desc.args[1] = memprot.cp_size =
-				cb->addr_range.start;
+			memprot.cp_size = cb->addr_range.start;
 			dprintk(VIDC_DBG, "%s memprot.cp_size: %#x\n",
 				__func__, memprot.cp_size);
 		}
 
 		if (!strcmp(cb->name, "venus_sec_non_pixel")) {
-			desc.args[2] = memprot.cp_nonpixel_start =
-				cb->addr_range.start;
-			desc.args[3] = memprot.cp_nonpixel_size =
-				cb->addr_range.size;
+			memprot.cp_nonpixel_start = cb->addr_range.start;
+			memprot.cp_nonpixel_size = cb->addr_range.size;
 			dprintk(VIDC_DBG,
 				"%s memprot.cp_nonpixel_start: %#x size: %#x\n",
 				__func__, memprot.cp_nonpixel_start,
 				memprot.cp_nonpixel_size);
 		}
 	}
-	desc.arginfo = SCM_ARGS(4);
-	rc = scm_call2(SCM_SIP_FNID(SCM_SVC_MP,
-		       TZBSP_MEM_PROTECT_VIDEO_VAR), &desc);
-	resp = desc.ret[0];
+	/*
+	 * SDM630/660 TZ requires valid cp_nonpixel range to unlock the
+	 * non-secure IOVA aperture (>= cp_size, i.e. 0x79000000..0xD9000000),
+	 * matching mainline drivers/media/platform/qcom/venus/core.c.
+	 */
+	if (!memprot.cp_size)
+		memprot.cp_size = 0x79000000;
+	if (!memprot.cp_nonpixel_size) {
+		memprot.cp_nonpixel_start = 0x01000000;
+		memprot.cp_nonpixel_size = 0x28000000;
+	}
+
+	rc = qcom_scm_mem_protect_video_var(memprot.cp_start, memprot.cp_size,
+			memprot.cp_nonpixel_start, memprot.cp_nonpixel_size);
 	if (rc) {
-		dprintk(VIDC_ERR, "Failed to protect memory(%d) response: %d\n",
-				rc, resp);
+		dprintk(VIDC_ERR, "qcom_scm_mem_protect_video_var failed: %d\n",
+				rc);
 	}
 
 	trace_venus_hfi_var_done(
@@ -4208,8 +4164,8 @@ static inline int __suspend(struct venus_hfi_device *device)
 	dprintk(VIDC_DBG, "Entering power collapse\n");
 
 	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
+		cpu_latency_qos_request_active(&device->qos))
+		cpu_latency_qos_remove_request(&device->qos);
 
 	rc = __tzbsp_set_video_state(TZBSP_VIDEO_STATE_SUSPEND);
 	if (rc) {
@@ -4274,11 +4230,7 @@ static inline int __resume(struct venus_hfi_device *device)
 	__set_threshold_registers(device);
 
 	if (device->res->pm_qos_latency_us) {
-#ifdef CONFIG_SMP
-		device->qos.type = PM_QOS_REQ_AFFINE_IRQ;
-		device->qos.irq = device->hal_data->irq;
-#endif
-		pm_qos_add_request(&device->qos, PM_QOS_CPU_DMA_LATENCY,
+		cpu_latency_qos_add_request(&device->qos,
 				device->res->pm_qos_latency_us);
 	}
 	dprintk(VIDC_INFO, "Resumed from power collapse\n");
@@ -4317,34 +4269,22 @@ static int __load_fw(struct venus_hfi_device *device)
 		goto fail_venus_power_on;
 	}
 
-	if ((!device->res->use_non_secure_pil && !device->res->firmware_base)
-			|| device->res->use_non_secure_pil) {
-		if (!device->resources.fw.cookie)
-			device->resources.fw.cookie =
-				subsystem_get_with_fwname("venus",
-				device->res->fw_name);
-
-		if (IS_ERR_OR_NULL(device->resources.fw.cookie)) {
-			dprintk(VIDC_ERR, "Failed to download firmware\n");
-			device->resources.fw.cookie = NULL;
-			rc = -ENOMEM;
+	if (!device->resources.fw.cookie) {
+		rc = venus_boot_load_fw(device->res);
+		if (rc) {
+			dprintk(VIDC_ERR, "Failed to load Venus firmware: %d\n", rc);
 			goto fail_load_fw;
 		}
+		device->resources.fw.cookie = (void *)1;
 	}
 
-	if (!device->res->use_non_secure_pil && !device->res->firmware_base) {
+	if (!device->res->use_non_secure_pil) {
 		rc = __protect_cp_mem(device);
-		if (rc) {
-			dprintk(VIDC_ERR, "Failed to protect memory\n");
-			goto fail_protect_mem;
-		}
+		if (rc)
+			dprintk(VIDC_WARN, "Non-fatal protect_cp_mem rc=%d\n", rc);
 	}
 	trace_msm_v4l2_vidc_fw_load_end("msm_v4l2_vidc venus_fw load end");
-	return rc;
-fail_protect_mem:
-	if (device->resources.fw.cookie)
-		subsystem_put(device->resources.fw.cookie);
-	device->resources.fw.cookie = NULL;
+	return 0;
 fail_load_fw:
 	__venus_power_off(device, true);
 fail_venus_power_on:
@@ -4365,7 +4305,7 @@ static void __unload_fw(struct venus_hfi_device *device)
 		flush_workqueue(device->venus_pm_workq);
 
 	__vote_buses(device, NULL, 0);
-	subsystem_put(device->resources.fw.cookie);
+	venus_boot_unload_fw(device->res);
 	__interface_queues_release(device);
 	__venus_power_off(device, false);
 	device->resources.fw.cookie = NULL;
