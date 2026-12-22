@@ -311,6 +311,11 @@
 		bus-vectors = "suspend", "svs", "nominal", "turbo";
 		qcom,bus-votes = <0 150000000 320000000 320000000>;
 		status = "okay";
+
+		cam-ahb-icc {
+			interconnects = <&gnoc 0 &mnoc 9>;
+			interconnect-names = "cam-ahb";
+		};
 	};
 
 	qcom,csiphy@c824000 {

@@ -20,8 +20,6 @@
 #include <linux/interrupt.h>
 #include <linux/iommu.h>
 #include <linux/msm_ion.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <media/videobuf2-core.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>

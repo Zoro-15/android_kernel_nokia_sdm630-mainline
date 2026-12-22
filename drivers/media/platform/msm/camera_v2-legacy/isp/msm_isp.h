@@ -1,4 +1,5 @@
 /* Copyright (c) 2013-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -21,8 +22,6 @@
 #include <linux/delay.h>
 #include <media/v4l2-subdev.h>
 #include <media/msmb_isp.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 
 #include "msm_buf_mgr.h"
 #include "cam_hw_ops.h"
