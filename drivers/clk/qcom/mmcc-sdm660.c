@@ -2583,7 +2583,11 @@ static struct gdsc venus_core0_gdsc = {
 	},
 	.parent = &venus_gdsc.pd,
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = HW_CTRL,
+	/*
+	 * Venus firmware manages inter-frame power collapse via the GDSC's HW
+	 * trigger once booted (qcom,support-hw-trigger -> set_hwmode_dev).
+	 */
+	.flags = HW_CTRL_TRIGGER,
 };
 
 static struct gdsc mdss_gdsc = {
