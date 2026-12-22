@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ */
+#include <linux/fih_proc.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
@@ -8,20 +13,24 @@
 #include <linux/slab.h>
 #include "fih_touch.h"
 
-#define FIH_PROC_DIR			"AllHWList"
-#define FIH_PROC_TOUCH_PATH		"AllHWList/Touch"
-#define FIH_PROC_TP_SELF_TEST		"AllHWList/tp_self_test"
-#define FIH_PROC_TP_IC_FW_VER		"AllHWList/tp_fw_ver"
-#define FIH_PROC_TP_UPGRADE		"AllHWList/tp_upgrade"
-#define FIH_PROC_TP_FILE_FW_FW		"AllHWList/tp_fwim_ver"
-#define FIH_PROC_TP_VENDOR		"AllHWList/tp_vendor"
-#define FIH_PROC_TP_DOUBLE_TAP		"AllHWList/tp_double_tap"
-#define FIH_PROC_TP_ALT_RST		"AllHWList/tp_alt_rst"
-#define FIH_PROC_TP_ALT_ST_COUNT	"AllHWList/tp_alt_st_count"
-#define FIH_PROC_TP_ALT_ST_ENABLE	"AllHWList/tp_alt_st_enable"
+#define FIH_PROC_TOUCH_PATH		"Touch"
+#define FIH_PROC_TP_SELF_TEST		"tp_self_test"
+#define FIH_PROC_TP_IC_FW_VER		"tp_fw_ver"
+#define FIH_PROC_TP_UPGRADE		"tp_upgrade"
+#define FIH_PROC_TP_FILE_FW_FW		"tp_fwim_ver"
+#define FIH_PROC_TP_VENDOR		"tp_vendor"
+#define FIH_PROC_TP_DOUBLE_TAP		"tp_double_tap"
+#define FIH_PROC_TP_ALT_RST		"tp_alt_rst"
+#define FIH_PROC_TP_ALT_ST_COUNT	"tp_alt_st_count"
+#define FIH_PROC_TP_ALT_ST_ENABLE	"tp_alt_st_enable"
 
 struct fih_touch_cb touch_cb;
+EXPORT_SYMBOL(touch_cb);
 int tp_probe_success;
+EXPORT_SYMBOL(tp_probe_success);
+
+static DEFINE_MUTEX(fih_touch_proc_lock);
+static bool fih_touch_proc_created;
 
 static char fih_touch[32] = "unknown";
 
@@ -30,6 +39,7 @@ void fih_info_set_touch(char *info)
 	pr_info("F@Touch Touch Firmware Set\n");
 	strscpy(fih_touch, info, sizeof(fih_touch));
 }
+EXPORT_SYMBOL(fih_info_set_touch);
 
 static int fih_touch_read_show(struct seq_file *m, void *v)
 {
@@ -328,36 +338,65 @@ static const struct proc_ops touch_alt_st_enable_file_ops = {
 	.proc_release	= single_release,
 };
 
+void fih_touch_register(void)
+{
+	struct proc_dir_entry *parent;
+
+	mutex_lock(&fih_touch_proc_lock);
+	tp_probe_success = 1;
+	if (fih_touch_proc_created) {
+		mutex_unlock(&fih_touch_proc_lock);
+		return;
+	}
+
+	parent = fih_allhwlist_dir();
+	if (!parent) {
+		mutex_unlock(&fih_touch_proc_lock);
+		return;
+	}
+
+	proc_create(FIH_PROC_TOUCH_PATH, 0444, parent, &touch_info_file_ops);
+	proc_create(FIH_PROC_TP_SELF_TEST, 0644, parent, &touch_self_test_proc_file_ops);
+	proc_create(FIH_PROC_TP_IC_FW_VER, 0444, parent, &touch_fwver_proc_file_ops);
+	proc_create(FIH_PROC_TP_FILE_FW_FW, 0444, parent, &touch_fwimver_proc_file_ops);
+	proc_create(FIH_PROC_TP_UPGRADE, 0644, parent, &touch_upgrade_proc_file_ops);
+	proc_create(FIH_PROC_TP_VENDOR, 0444, parent, &touch_vendor_proc_file_ops);
+	proc_create(FIH_PROC_TP_DOUBLE_TAP, 0664, parent, &touch_double_tap_proc_file_ops);
+	proc_create(FIH_PROC_TP_ALT_RST, 0644, parent, &touch_alt_rst_file_ops);
+	proc_create(FIH_PROC_TP_ALT_ST_COUNT, 0444, parent, &touch_alt_st_count_file_ops);
+	proc_create(FIH_PROC_TP_ALT_ST_ENABLE, 0644, parent, &touch_alt_st_enable_file_ops);
+
+	fih_touch_proc_created = true;
+	mutex_unlock(&fih_touch_proc_lock);
+}
+EXPORT_SYMBOL(fih_touch_register);
+
 static int __init fih_touch_init(void)
 {
-	if (!tp_probe_success)
-		return 0;
-
-	proc_mkdir(FIH_PROC_DIR, NULL);
-	proc_create(FIH_PROC_TOUCH_PATH, 0, NULL, &touch_info_file_ops);
-	proc_create(FIH_PROC_TP_SELF_TEST, 0, NULL, &touch_self_test_proc_file_ops);
-	proc_create(FIH_PROC_TP_IC_FW_VER, 0, NULL, &touch_fwver_proc_file_ops);
-	proc_create(FIH_PROC_TP_FILE_FW_FW, 0, NULL, &touch_fwimver_proc_file_ops);
-	proc_create(FIH_PROC_TP_UPGRADE, 0, NULL, &touch_upgrade_proc_file_ops);
-	proc_create(FIH_PROC_TP_VENDOR, 0, NULL, &touch_vendor_proc_file_ops);
-	proc_create(FIH_PROC_TP_DOUBLE_TAP, 0, NULL, &touch_double_tap_proc_file_ops);
-	proc_create(FIH_PROC_TP_ALT_RST, 0, NULL, &touch_alt_rst_file_ops);
-	proc_create(FIH_PROC_TP_ALT_ST_COUNT, 0, NULL, &touch_alt_st_count_file_ops);
-	proc_create(FIH_PROC_TP_ALT_ST_ENABLE, 0, NULL, &touch_alt_st_enable_file_ops);
+	if (tp_probe_success)
+		fih_touch_register();
 
 	return 0;
 }
 
 static void __exit fih_touch_exit(void)
 {
-	if (!tp_probe_success)
+	struct proc_dir_entry *parent = fih_allhwlist_dir();
+
+	if (!fih_touch_proc_created || !parent)
 		return;
 
-	remove_proc_entry(FIH_PROC_TP_IC_FW_VER, NULL);
-	remove_proc_entry(FIH_PROC_TP_FILE_FW_FW, NULL);
-	remove_proc_entry(FIH_PROC_TP_UPGRADE, NULL);
-	remove_proc_entry(FIH_PROC_TP_VENDOR, NULL);
-	remove_proc_entry(FIH_PROC_TP_DOUBLE_TAP, NULL);
+	remove_proc_entry(FIH_PROC_TOUCH_PATH, parent);
+	remove_proc_entry(FIH_PROC_TP_SELF_TEST, parent);
+	remove_proc_entry(FIH_PROC_TP_IC_FW_VER, parent);
+	remove_proc_entry(FIH_PROC_TP_FILE_FW_FW, parent);
+	remove_proc_entry(FIH_PROC_TP_UPGRADE, parent);
+	remove_proc_entry(FIH_PROC_TP_VENDOR, parent);
+	remove_proc_entry(FIH_PROC_TP_DOUBLE_TAP, parent);
+	remove_proc_entry(FIH_PROC_TP_ALT_RST, parent);
+	remove_proc_entry(FIH_PROC_TP_ALT_ST_COUNT, parent);
+	remove_proc_entry(FIH_PROC_TP_ALT_ST_ENABLE, parent);
+	fih_touch_proc_created = false;
 }
 
 late_initcall(fih_touch_init);
