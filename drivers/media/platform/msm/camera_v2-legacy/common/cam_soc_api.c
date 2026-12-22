@@ -1,4 +1,5 @@
 /* Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -25,7 +26,6 @@
 #include <linux/of_platform.h>
 #include <linux/of_irq.h>
 #include <linux/string.h>
-#include <linux/msm-bus.h>
 #include <linux/clk.h>
 #include <linux/clk/qcom.h>
 #include <linux/interconnect.h>
@@ -35,7 +35,6 @@
 struct msm_cam_bus_pscale_data {
 	struct icc_path *icc;
 	struct device_node *icc_node;
-	struct msm_bus_scale_pdata *pdata;
 	uint32_t bus_client;
 	uint32_t num_usecases;
 	uint32_t num_paths;
@@ -979,9 +978,6 @@ EXPORT_SYMBOL(msm_camera_put_reg_base);
 uint32_t msm_camera_register_bus_client(struct platform_device *pdev,
 	enum cam_bus_client id)
 {
-	int rc = 0;
-	uint32_t bus_client, num_usecases, num_paths;
-	struct msm_bus_scale_pdata *pdata;
 	struct device_node *of_node;
 
 	CDBG("Register client ID: %d\n", id);
@@ -991,82 +987,30 @@ uint32_t msm_camera_register_bus_client(struct platform_device *pdev,
 		return -EINVAL;
 	}
 
-	of_node = pdev->dev.of_node;
-
-	if (!IS_ENABLED(CONFIG_QCOM_BUS_SCALING)) {
-		/*
-		 * No legacy msm-bus on this kernel: there is no bandwidth to
-		 * vote, but the clients must still register.
-		 */
-		if (g_cv[id].bus_client)
-			return -EINVAL;
-		g_cv[id].dyn_vote = of_property_read_bool(of_node,
-				"qcom,msm-bus-vector-dyn-vote");
-		/*
-		 * The "mem" path of the node (its master to the DDR) takes the
-		 * place of the msm-bus vote
-		 */
-		g_cv[id].icc = of_icc_get(&pdev->dev, "mem");
-		if (IS_ERR(g_cv[id].icc))
-			g_cv[id].icc = NULL;
-		g_cv[id].icc_node = of_node;
-		g_cv[id].pdata = NULL;
-		g_cv[id].bus_client = 1;
-		g_cv[id].vector_index = 0;
-		g_cv[id].num_usecases = 2;
-		g_cv[id].num_paths = 1;
-		mutex_init(&g_cv[id].lock);
-		return 0;
-	}
-
-	if (!g_cv[id].pdata) {
-		rc = of_property_read_u32(of_node, "qcom,msm-bus,num-cases",
-				&num_usecases);
-		if (rc) {
-			pr_err("num-usecases not found\n");
-			return -EINVAL;
-		}
-		rc = of_property_read_u32(of_node, "qcom,msm-bus,num-paths",
-				&num_paths);
-		if (rc) {
-			pr_err("num-usecases not found\n");
-			return -EINVAL;
-		}
-
-		if (num_paths != 1) {
-			pr_err("Exceeds number of paths\n");
-			return -EINVAL;
-		}
-
-		if (of_property_read_bool(of_node,
-				"qcom,msm-bus-vector-dyn-vote")) {
-			if (num_usecases != 2) {
-				pr_err("Excess or less vectors\n");
-				return -EINVAL;
-			}
-			g_cv[id].dyn_vote = true;
-		}
-
-		pdata = msm_bus_cl_get_pdata(pdev);
-		if (!pdata) {
-			pr_err("failed get_pdata client_id :%d\n", id);
-			return -EINVAL;
-		}
-		bus_client = msm_bus_scale_register_client(pdata);
-		if (!bus_client) {
-			pr_err("Unable to register bus client :%d\n", id);
-			return -EINVAL;
-		}
-	} else {
-		pr_err("vector already setup client_id : %d\n", id);
+	if (g_cv[id].bus_client)
 		return -EINVAL;
-	}
 
-	g_cv[id].pdata = pdata;
-	g_cv[id].bus_client = bus_client;
+	of_node = pdev->dev.of_node;
+	g_cv[id].dyn_vote = of_property_read_bool(of_node,
+			"qcom,msm-bus-vector-dyn-vote");
+
+	/*
+	 * Look up the primary memory interconnect path ("mem", or the first
+	 * interconnect entry such as "vfe-mem").
+	 */
+	g_cv[id].icc = of_icc_get(&pdev->dev, "mem");
+	if (IS_ERR_OR_NULL(g_cv[id].icc))
+		g_cv[id].icc = of_icc_get(&pdev->dev, NULL);
+	if (IS_ERR(g_cv[id].icc)) {
+		pr_warn("%s: no interconnect path for client %d: %ld\n",
+			__func__, id, PTR_ERR(g_cv[id].icc));
+		g_cv[id].icc = NULL;
+	}
+	g_cv[id].icc_node = of_node;
+	g_cv[id].bus_client = 1;
 	g_cv[id].vector_index = 0;
-	g_cv[id].num_usecases = num_usecases;
-	g_cv[id].num_paths = num_paths;
+	g_cv[id].num_usecases = 2;
+	g_cv[id].num_paths = 1;
 	mutex_init(&g_cv[id].lock);
 	CDBG("Exit Client ID: %d\n", id);
 	return 0;
@@ -1076,10 +1020,6 @@ EXPORT_SYMBOL(msm_camera_register_bus_client);
 /* Update the bus bandwidth */
 uint32_t msm_camera_update_bus_bw(int id, uint64_t ab, uint64_t ib)
 {
-	struct msm_bus_paths *path;
-	struct msm_bus_scale_pdata *pdata;
-	int idx = 0;
-
 	if (id >= CAM_BUS_CLIENT_MAX) {
 		pr_err("Invalid params");
 		return -EINVAL;
@@ -1091,27 +1031,9 @@ uint32_t msm_camera_update_bus_bw(int id, uint64_t ab, uint64_t ib)
 		return -EINVAL;
 	}
 	if (g_cv[id].icc) {
-		/* msm-bus counted bytes per second, the interconnect kB/s */
+		/* Callers pass bytes/sec; interconnect expects kB/sec */
 		icc_set_bw(g_cv[id].icc, div_u64(ab, 1000), div_u64(ib, 1000));
-		return 0;
 	}
-	if (!g_cv[id].pdata)	/* no legacy msm-bus: nothing to vote */
-		return 0;
-
-	mutex_lock(&g_cv[id].lock);
-	idx = g_cv[id].vector_index;
-	idx = 1 - idx;
-	g_cv[id].vector_index = idx;
-	mutex_unlock(&g_cv[id].lock);
-
-	pdata = g_cv[id].pdata;
-	path = &(pdata->usecase[idx]);
-	path->vectors[0].ab = ab;
-	path->vectors[0].ib = ib;
-
-	CDBG("Register client ID : %d [ab : %llx, ib : %llx], update :%d\n",
-		id, ab, ib, idx);
-	msm_bus_scale_client_update_request(g_cv[id].bus_client, idx);
 
 	return 0;
 }
@@ -1145,10 +1067,6 @@ uint32_t msm_camera_update_bus_vector(enum cam_bus_client id,
 			return -EINVAL;
 		return icc_set_bw(g_cv[id].icc, ab, ib);
 	}
-	if (!g_cv[id].pdata)	/* no legacy msm-bus: nothing to vote */
-		return 0;
-	msm_bus_scale_client_update_request(g_cv[id].bus_client,
-		vector_index);
 
 	return 0;
 }
@@ -1170,7 +1088,6 @@ uint32_t msm_camera_unregister_bus_client(enum cam_bus_client id)
 		icc_put(g_cv[id].icc);
 		g_cv[id].icc = NULL;
 	}
-	msm_bus_scale_unregister_client(g_cv[id].bus_client);
 	g_cv[id].bus_client = 0;
 	g_cv[id].num_usecases = 0;
 	g_cv[id].num_paths = 0;

@@ -1,4 +1,5 @@
 /* Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -16,7 +17,6 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-fh.h>
 #include <media/v4l2-ctrls.h>
-#include <linux/msm-bus.h>
 #include "cam_soc_api.h"
 
 /* Max number of clocks defined in device tree */
@@ -353,9 +353,6 @@ struct msm_jpegdma_device {
 	struct jpegdma_reg_cfg *prefetch_regs;
 
 	enum cam_bus_client bus_client;
-	struct msm_bus_vectors bus_vectors;
-	struct msm_bus_paths bus_paths;
-	struct msm_bus_scale_pdata bus_scale_data;
 
 	int iommu_hndl;
 	unsigned int iommu_attached_cnt;

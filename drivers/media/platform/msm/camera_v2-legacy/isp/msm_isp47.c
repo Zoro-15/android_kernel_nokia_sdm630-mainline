@@ -1,4 +1,5 @@
 /* Copyright (c) 2013-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -98,59 +99,6 @@ static uint8_t stats_irq_map_comp_mask[] = {
 	(~(ping_pong >> (stats_pingpong_offset_map[idx])) & 0x1) * 2)
 
 #define VFE47_SRC_CLK_DTSI_IDX 5
-
-static struct msm_bus_vectors msm_isp_init_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = 0,
-		.ib  = 0,
-	},
-};
-
-/* During open node request min ab/ib bus bandwidth which
-*  is needed to successfully enable bus clocks
-*/
-static struct msm_bus_vectors msm_isp_ping_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = MSM_ISP_MIN_AB,
-		.ib  = MSM_ISP_MIN_IB,
-	},
-};
-
-static struct msm_bus_vectors msm_isp_pong_vectors[] = {
-	{
-		.src = MSM_BUS_MASTER_VFE,
-		.dst = MSM_BUS_SLAVE_EBI_CH0,
-		.ab  = 0,
-		.ib  = 0,
-	},
-};
-
-static struct msm_bus_paths msm_isp_bus_client_config[] = {
-	{
-		ARRAY_SIZE(msm_isp_init_vectors),
-		msm_isp_init_vectors,
-	},
-	{
-		ARRAY_SIZE(msm_isp_ping_vectors),
-		msm_isp_ping_vectors,
-	},
-	{
-		ARRAY_SIZE(msm_isp_pong_vectors),
-		msm_isp_pong_vectors,
-	},
-};
-
-static struct msm_bus_scale_pdata msm_isp_bus_client_pdata = {
-	msm_isp_bus_client_config,
-	NULL,
-	ARRAY_SIZE(msm_isp_bus_client_config),
-	.name = "msm_camera_isp",
-	0
-};
 
 uint32_t msm_vfe47_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
 {
@@ -2544,22 +2492,15 @@ void msm_vfe47_deinit_bandwidth_mgr(
 		icc_put(isp_bandwidth_mgr->icc);
 		isp_bandwidth_mgr->icc = NULL;
 	}
-	msm_bus_scale_client_update_request(
-	   isp_bandwidth_mgr->bus_client, 0);
-	msm_bus_scale_unregister_client(isp_bandwidth_mgr->bus_client);
 	isp_bandwidth_mgr->bus_client = 0;
 }
 
 int msm_vfe47_init_bandwidth_mgr(struct vfe_device *vfe_dev,
 	struct msm_isp_bandwidth_mgr *isp_bandwidth_mgr)
 {
-	int rc = 0;
-
-	/*
-	 * msm-bus is gone: ask the interconnect for the bandwidth between the
-	 * VFE and the DDR instead (the "vfe-mem" path of the vfe node).
-	 */
 	isp_bandwidth_mgr->icc = of_icc_get(&vfe_dev->pdev->dev, "vfe-mem");
+	if (IS_ERR_OR_NULL(isp_bandwidth_mgr->icc))
+		isp_bandwidth_mgr->icc = of_icc_get(&vfe_dev->pdev->dev, NULL);
 	if (IS_ERR(isp_bandwidth_mgr->icc)) {
 		pr_err("%s: no interconnect path for the VFE: %ld\n", __func__,
 			PTR_ERR(isp_bandwidth_mgr->icc));
@@ -2569,19 +2510,9 @@ int msm_vfe47_init_bandwidth_mgr(struct vfe_device *vfe_dev,
 			   div_u64(MSM_ISP_MIN_AB, 1000),
 			   div_u64(MSM_ISP_MIN_IB, 1000));
 	}
-	isp_bandwidth_mgr->bus_client =
-		msm_bus_scale_register_client(&msm_isp_bus_client_pdata);
-	if (!isp_bandwidth_mgr->bus_client) {
-		pr_err("%s: client register failed\n", __func__);
-		return -EINVAL;
-	}
+	isp_bandwidth_mgr->bus_client = 1;
 	isp_bandwidth_mgr->bus_vector_active_idx = 1;
-	rc = msm_bus_scale_client_update_request(
-		isp_bandwidth_mgr->bus_client,
-		isp_bandwidth_mgr->bus_vector_active_idx);
-	if (rc)
-		msm_vfe47_deinit_bandwidth_mgr(isp_bandwidth_mgr);
-	return rc;
+	return 0;
 }
 
 int msm_vfe47_update_bandwidth(
@@ -2590,27 +2521,15 @@ int msm_vfe47_update_bandwidth(
 	int i;
 	uint64_t ab = 0;
 	uint64_t ib = 0;
-	struct msm_bus_paths *path;
 
-	ALT_VECTOR_IDX(isp_bandwidth_mgr->bus_vector_active_idx);
-	path = &(msm_isp_bus_client_pdata.usecase[
-			isp_bandwidth_mgr->bus_vector_active_idx]);
-	path->vectors[0].ab = 0;
-	path->vectors[0].ib = 0;
 	for (i = 0; i < MAX_ISP_CLIENT; i++) {
 		if (isp_bandwidth_mgr->client_info[i].active) {
-			path->vectors[0].ab +=
-				isp_bandwidth_mgr->client_info[i].ab;
-			path->vectors[0].ib +=
-				isp_bandwidth_mgr->client_info[i].ib;
 			ab += isp_bandwidth_mgr->client_info[i].ab;
 			ib += isp_bandwidth_mgr->client_info[i].ib;
 		}
 	}
-	msm_bus_scale_client_update_request(isp_bandwidth_mgr->bus_client,
-		isp_bandwidth_mgr->bus_vector_active_idx);
 	if (isp_bandwidth_mgr->icc) {
-		/* msm-bus counted bytes per second, the interconnect kB/s */
+		/* Callers pass bytes/sec; interconnect expects kB/sec */
 		icc_set_bw(isp_bandwidth_mgr->icc, div_u64(ab, 1000),
 			   div_u64(ib, 1000));
 	}

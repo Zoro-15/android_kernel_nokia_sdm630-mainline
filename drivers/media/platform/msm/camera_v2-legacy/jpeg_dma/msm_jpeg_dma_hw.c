@@ -1,4 +1,5 @@
 /* Copyright (c) 2015-2017, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -20,8 +21,6 @@
 #include <linux/spinlock.h>
 #include <linux/iommu.h>
 #include <linux/msm_ion.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <media/videobuf2-core.h>
 
 #include "msm_camera_io_util.h"
@@ -882,10 +881,7 @@ static int msm_jpegdma_hw_set_speed(struct msm_jpegdma_device *dma,
 	}
 	dma->active_clock_rate = speed->core_clock;
 
-	dma->bus_vectors.ab = new_sp.bus_ab;
-	dma->bus_vectors.ib = new_sp.bus_ib;
-
-	ret = msm_bus_scale_client_update_request(dma->bus_client, 0);
+	ret = msm_camera_update_bus_vector(dma->bus_client, 1);
 	if (ret < 0) {
 		dev_err(dma->dev, "Fail bus scale update %d\n", ret);
 		return -EINVAL;
