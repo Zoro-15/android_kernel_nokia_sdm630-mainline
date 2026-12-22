@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ *   Ported to Linux 6.18 DMA-BUF/IOMMU and void remove standards.
  */
 
 #define pr_fmt(fmt)	"%s: " fmt, __func__
@@ -12,11 +14,10 @@
 #include <linux/iommu.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/of_device.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma-buf.h>
 #include <linux/of_platform.h>
-#include <linux/msm_dma_iommu_mapping.h>
-#include <asm/dma-iommu.h>
 
 #include "soc/qcom/secure_buffer.h"
 #include "sde_rotator_base.h"
@@ -118,7 +119,7 @@ static int sde_smmu_util_parse_dt_clock(struct platform_device *pdev,
 	for (i = 0; i < mp->num_clk; i++) {
 		of_property_read_string_index(pdev->dev.of_node, "clock-names",
 							i, &clock_name);
-		strlcpy(mp->clk_config[i].clk_name, clock_name,
+		strscpy(mp->clk_config[i].clk_name, clock_name,
 				sizeof(mp->clk_config[i].clk_name));
 
 		of_property_read_u32_index(pdev->dev.of_node, "clock-rate",
@@ -315,9 +316,9 @@ struct dma_buf_attachment *sde_smmu_dma_buf_attach(
 {
 	struct sde_smmu_client *sde_smmu = sde_smmu_get_cb(domain);
 
-	if (!sde_smmu) {
+	if (!sde_smmu || !sde_smmu->dev) {
 		SDEROT_ERR("not able to get smmu context\n");
-		return NULL;
+		return ERR_PTR(-ENODEV);
 	}
 
 	return dma_buf_attach(dma_buf, sde_smmu->dev);
@@ -338,7 +339,7 @@ int sde_smmu_map_dma_buf(struct dma_buf *dma_buf,
 	struct sde_smmu_client *sde_smmu = sde_smmu_get_cb(domain);
 	unsigned long attrs = 0;
 
-	if (!sde_smmu) {
+	if (!sde_smmu || !sde_smmu->dev) {
 		SDEROT_ERR("not able to get smmu context\n");
 		return -EINVAL;
 	}
@@ -360,7 +361,7 @@ void sde_smmu_unmap_dma_buf(struct sg_table *table, int domain,
 {
 	struct sde_smmu_client *sde_smmu = sde_smmu_get_cb(domain);
 
-	if (!sde_smmu) {
+	if (!sde_smmu || !sde_smmu->dev) {
 		SDEROT_ERR("not able to get smmu context\n");
 		return;
 	}
@@ -623,7 +624,7 @@ int sde_smmu_probe(struct platform_device *pdev)
 		if (!mp->vreg_config)
 			return -ENOMEM;
 
-		strlcpy(mp->vreg_config->vreg_name, "gdsc-mdss",
+		strscpy(mp->vreg_config->vreg_name, "gdsc-mdss",
 				sizeof(mp->vreg_config->vreg_name));
 		mp->num_vreg = 1;
 	}
@@ -675,9 +676,6 @@ int sde_smmu_probe(struct platform_device *pdev)
 	dma_set_max_seg_size(dev, DMA_BIT_MASK(32));
 	dma_set_seg_boundary(dev, (unsigned long)DMA_BIT_MASK(64));
 
-	iommu_set_fault_handler(sde_smmu->rot_domain,
-			sde_smmu_fault_handler, (void *)sde_smmu);
-
 	sde_smmu_enable_power(sde_smmu, false);
 
 	mdata->iommu_ctrl = _sde_smmu_ctrl;
@@ -699,7 +697,7 @@ release_vreg:
 	return rc;
 }
 
-int sde_smmu_remove(struct platform_device *pdev)
+static void sde_smmu_remove(struct platform_device *pdev)
 {
 	int i;
 	struct sde_smmu_client *sde_smmu;
@@ -719,7 +717,6 @@ int sde_smmu_remove(struct platform_device *pdev)
 				sde_smmu->mp.num_vreg, false);
 		sde_smmu->mp.num_vreg = 0;
 	}
-	return 0;
 }
 
 static struct platform_driver sde_smmu_driver = {
