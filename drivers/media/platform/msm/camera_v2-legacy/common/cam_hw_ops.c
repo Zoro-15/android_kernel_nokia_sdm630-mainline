@@ -1,4 +1,5 @@
 /* Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -13,8 +14,8 @@
 #define pr_fmt(fmt) "CAM-AHB %s:%d " fmt, __func__, __LINE__
 #define TRUE   1
 #include <linux/module.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
+#include <linux/interconnect.h>
+#include <linux/math64.h>
 #include <linux/of_platform.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/rpm-smd-regulator.h>
@@ -35,11 +36,9 @@ struct cam_bus_vector {
 };
 
 struct cam_ahb_client_data {
-	struct msm_bus_scale_pdata *pbus_data;
-	u32 ahb_client;
+	struct device *icc_dev;
+	struct icc_path *icc_path;
 	u32 ahb_clk_state;
-	struct msm_bus_vectors *paths;
-	struct msm_bus_paths *usecases;
 	struct cam_bus_vector *vectors;
 	u32 *votes;
 	u32 cnt;
@@ -49,6 +48,38 @@ struct cam_ahb_client_data {
 };
 
 static struct cam_ahb_client_data data;
+
+static int cam_ahb_ensure_icc(void)
+{
+	struct icc_path *path;
+
+	if (data.icc_path)
+		return 0;
+	if (!data.icc_dev)
+		return -ENODEV;
+
+	path = of_icc_get(data.icc_dev, "cam-ahb");
+	if (IS_ERR(path))
+		return PTR_ERR(path);
+
+	data.icc_path = path;
+	return 0;
+}
+
+static int cam_ahb_apply_vote(u32 index)
+{
+	int rc;
+
+	if (index >= data.cnt)
+		return -EINVAL;
+
+	rc = cam_ahb_ensure_icc();
+	if (rc)
+		return rc;
+
+	/* DT qcom,bus-votes are in bytes/sec; interconnect expects kB/sec */
+	return icc_set_bw(data.icc_path, 0, div_u64(data.votes[index], 1000));
+}
 
 int get_vector_index(char *name)
 {
@@ -111,78 +142,53 @@ int cam_ahb_clk_init(struct platform_device *pdev)
 		}
 	}
 
-	data.paths = devm_kzalloc(&pdev->dev,
-		sizeof(struct msm_bus_vectors) * cnt,
-		GFP_KERNEL);
-	if (!data.paths) {
-		rc = -ENOMEM;
-		goto err1;
-	}
-
-	data.usecases = devm_kzalloc(&pdev->dev,
-		sizeof(struct msm_bus_paths) * cnt,
-		GFP_KERNEL);
-	if (!data.usecases) {
-		rc = -ENOMEM;
-		goto err2;
-	}
-
-	data.pbus_data = devm_kzalloc(&pdev->dev,
-		sizeof(struct msm_bus_scale_pdata),
-		GFP_KERNEL);
-	if (!data.pbus_data) {
-		rc = -ENOMEM;
-		goto err3;
-	}
-
 	data.votes = devm_kzalloc(&pdev->dev, sizeof(u32) * cnt,
 		GFP_KERNEL);
 	if (!data.votes) {
 		rc = -ENOMEM;
-		goto err4;
+		goto err1;
 	}
 
 	rc = of_property_read_u32_array(of_node, "qcom,bus-votes",
 		data.votes, cnt);
-
-	for (i = 0; i < data.cnt; i++) {
-		data.paths[i] = (struct msm_bus_vectors) {
-			MSM_BUS_MASTER_AMPSS_M0,
-			MSM_BUS_SLAVE_CAMERA_CFG,
-			0,
-			data.votes[i]
-		};
-		data.usecases[i] = (struct msm_bus_paths) {
-			.num_paths = 1,
-			.vectors   = &data.paths[i],
-		};
-		CDBG("dbg: votes[%d] = %u\n", i, data.votes[i]);
+	if (rc < 0) {
+		pr_err("failed to read qcom,bus-votes: %d\n", rc);
+		goto err2;
 	}
 
-	*data.pbus_data = (struct msm_bus_scale_pdata) {
-		.name = "msm_camera_ahb",
-		.num_usecases = data.cnt,
-		.usecase = data.usecases,
-	};
+	/*
+	 * Interconnect lives on a child node so fw_devlink does not defer
+	 * qcom,msm-cam past the camera subdevice initcalls.
+	 */
+	{
+		struct device_node *icc_np =
+			of_get_child_by_name(of_node, "cam-ahb-icc");
 
-	data.ahb_client =
-		msm_bus_scale_register_client(data.pbus_data);
-	if (!data.ahb_client) {
-		pr_err("ahb vote registering failed\n");
-		rc = -EINVAL;
-		goto err5;
+		if (icc_np) {
+			struct platform_device *icc_pdev =
+				of_platform_device_create(icc_np, "cam-ahb-icc",
+							  &pdev->dev);
+			of_node_put(icc_np);
+			if (icc_pdev)
+				data.icc_dev = &icc_pdev->dev;
+		} else {
+			data.icc_dev = &pdev->dev;
+		}
 	}
+	rc = cam_ahb_ensure_icc();
+	if (rc && rc != -EPROBE_DEFER)
+		pr_warn("cam-ahb interconnect unavailable (%d)\n", rc);
 
 	index = get_vector_index("suspend");
 	if (index < 0) {
 		pr_err("svs vector not supported\n");
 		rc = -EINVAL;
-		goto err6;
+		goto err2;
 	}
 
-	/* request for svs in init */
-	msm_bus_scale_client_update_request(data.ahb_client,
-		index);
+	/* request for suspend in init (if interconnect already probed) */
+	if (data.icc_path)
+		cam_ahb_apply_vote(index);
 	data.ahb_clk_state = CAM_AHB_SUSPEND_VOTE;
 	data.probe_done = TRUE;
 	mutex_init(&data.lock);
@@ -190,22 +196,11 @@ int cam_ahb_clk_init(struct platform_device *pdev)
 	CDBG("dbg, done registering ahb votes\n");
 	CDBG("dbg, clk state :%u, probe :%d\n",
 		data.ahb_clk_state, data.probe_done);
-	return rc;
+	return 0;
 
-err6:
-	msm_bus_scale_unregister_client(data.ahb_client);
-err5:
+err2:
 	devm_kfree(&pdev->dev, data.votes);
 	data.votes = NULL;
-err4:
-	devm_kfree(&pdev->dev, data.pbus_data);
-	data.pbus_data = NULL;
-err3:
-	devm_kfree(&pdev->dev, data.usecases);
-	data.usecases = NULL;
-err2:
-	devm_kfree(&pdev->dev, data.paths);
-	data.paths = NULL;
 err1:
 	devm_kfree(&pdev->dev, data.vectors);
 	data.vectors = NULL;
@@ -235,10 +230,9 @@ int cam_consolidate_ahb_vote(enum cam_ahb_clk_client id,
 	}
 
 	CDBG("dbg: max vote : %u\n", max);
-	if (max >= 0) {
+	if (max < data.cnt) {
 		if (max != data.ahb_clk_state) {
-			msm_bus_scale_client_update_request(data.ahb_client,
-				max);
+			cam_ahb_apply_vote(max);
 			data.ahb_clk_state = max;
 			CDBG("dbg: state : %u, vector : %d\n",
 				data.ahb_clk_state, max);
