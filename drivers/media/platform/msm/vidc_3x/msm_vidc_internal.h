@@ -22,8 +22,6 @@
 #include <linux/completion.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <linux/kref.h>
 #include <media/v4l2-dev.h>
 #include <media/v4l2-device.h>
@@ -375,7 +373,7 @@ struct buffer_info {
 	bool inactive;
 	bool mapped[VIDEO_MAX_PLANES];
 	int same_fd_ref[VIDEO_MAX_PLANES];
-	struct timeval timestamp;
+	struct timespec64 timestamp;
 	struct crop_info crop_data;
 };
 

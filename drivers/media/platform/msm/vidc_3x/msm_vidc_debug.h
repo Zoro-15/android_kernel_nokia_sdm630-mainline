@@ -16,8 +16,24 @@
 #define __MSM_VIDC_DEBUG__
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/ktime.h>
 #include "msm_vidc_internal.h"
-#include "trace/events/msm_vidc.h"
+
+#define trace_msm_vidc_perf_bus_vote(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_buffer_event_start(...)	do {} while (0)
+#define trace_msm_v4l2_vidc_buffer_event_end(...)	do {} while (0)
+#define trace_msm_smem_buffer_dma_op_start(...)		do {} while (0)
+#define trace_msm_smem_buffer_dma_op_end(...)		do {} while (0)
+#define trace_msm_smem_buffer_iommu_op_start(...)	do {} while (0)
+#define trace_msm_smem_buffer_iommu_op_end(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_open_start(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_open_end(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_close_start(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_close_end(...)		do {} while (0)
+#define trace_msm_vidc_common_state_change(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_fw_load_start(...)		do {} while (0)
+#define trace_msm_v4l2_vidc_fw_load_end(...)		do {} while (0)
+#define trace_venus_hfi_var_done(...)			do {} while (0)
 
 #ifndef VIDC_DBG_LABEL
 #define VIDC_DBG_LABEL "msm_vidc"
@@ -126,28 +142,20 @@ void msm_vidc_debugfs_update(struct msm_vidc_inst *inst,
 static inline void tic(struct msm_vidc_inst *i, enum profiling_points p,
 				 char *b)
 {
-	struct timeval __ddl_tv;
-
 	if (!i->debug.pdata[p].name[0])
-		memcpy(i->debug.pdata[p].name, b, 64);
+		strscpy(i->debug.pdata[p].name, b, sizeof(i->debug.pdata[p].name));
 	if ((msm_vidc_debug & VIDC_PROF) &&
 		i->debug.pdata[p].sampling) {
-		do_gettimeofday(&__ddl_tv);
-		i->debug.pdata[p].start =
-			(__ddl_tv.tv_sec * 1000) + (__ddl_tv.tv_usec / 1000);
-			i->debug.pdata[p].sampling = false;
+		i->debug.pdata[p].start = (int)ktime_to_ms(ktime_get());
+		i->debug.pdata[p].sampling = false;
 	}
 }
 
 static inline void toc(struct msm_vidc_inst *i, enum profiling_points p)
 {
-	struct timeval __ddl_tv;
-
 	if ((msm_vidc_debug & VIDC_PROF) &&
 		!i->debug.pdata[p].sampling) {
-		do_gettimeofday(&__ddl_tv);
-		i->debug.pdata[p].stop = (__ddl_tv.tv_sec * 1000)
-			+ (__ddl_tv.tv_usec / 1000);
+		i->debug.pdata[p].stop = (int)ktime_to_ms(ktime_get());
 		i->debug.pdata[p].cumulative += i->debug.pdata[p].stop -
 			i->debug.pdata[p].start;
 		i->debug.pdata[p].sampling = true;

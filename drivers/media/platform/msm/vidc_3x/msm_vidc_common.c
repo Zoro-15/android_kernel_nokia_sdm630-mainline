@@ -17,8 +17,6 @@
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/bitops.h>
-#include <soc/qcom/subsystem_restart.h>
-#include <soc/qcom/boot_stats.h>
 #include <asm/div64.h>
 #include "msm_vidc_common.h"
 #include "vidc_hfi_api.h"
@@ -200,7 +198,24 @@ int msm_comm_ctrl_init(struct msm_vidc_inst *inst,
 			ctrl = v4l2_ctrl_new_custom(&inst->ctrl_handler,
 					&ctrl_cfg, NULL);
 		} else {
-			if (drv_ctrls[idx].type == V4L2_CTRL_TYPE_MENU) {
+			if (drv_ctrls[idx].type == V4L2_CTRL_TYPE_MENU &&
+			    drv_ctrls[idx].qmenu) {
+				struct v4l2_ctrl_config qcfg = {
+					.ops = ctrl_ops,
+					.id = drv_ctrls[idx].id,
+					.name = v4l2_ctrl_get_name(
+						drv_ctrls[idx].id),
+					.type = V4L2_CTRL_TYPE_MENU,
+					.max = drv_ctrls[idx].maximum,
+					.menu_skip_mask =
+						drv_ctrls[idx].menu_skip_mask,
+					.def = drv_ctrls[idx].default_value,
+					.qmenu = drv_ctrls[idx].qmenu,
+				};
+
+				ctrl = v4l2_ctrl_new_custom(
+					&inst->ctrl_handler, &qcfg, NULL);
+			} else if (drv_ctrls[idx].type == V4L2_CTRL_TYPE_MENU) {
 				ctrl = v4l2_ctrl_new_std_menu(
 					&inst->ctrl_handler,
 					ctrl_ops,
@@ -279,6 +294,7 @@ enum multi_stream msm_comm_get_stream_output_mode(struct msm_vidc_inst *inst)
 		default:
 			return HAL_VIDEO_DECODER_PRIMARY;
 	}
+	return HAL_VIDEO_DECODER_PRIMARY;
 }
 
 static int msm_comm_get_mbs_per_frame(struct msm_vidc_inst *inst)
@@ -1790,7 +1806,7 @@ static void handle_sys_error(enum hal_command_response cmd, void *data)
 	struct hfi_device *hdev = NULL;
 	int rc = 0;
 
-	subsystem_crashed("venus");
+	dprintk(VIDC_ERR, "Venus sys error reported\n");
 	if (!response) {
 		dprintk(VIDC_ERR,
 			"Failed to get valid response for sys error\n");
@@ -2310,7 +2326,6 @@ static void handle_fbd(enum hal_command_response cmd, void *data)
 				vb->planes[extra_idx].length);
 		}
 		if (first_enc_frame == 1) {
-			boot_stats_init();
 			pr_debug("KPI: First Encoded frame received\n");
 			first_enc_frame++;
 		}
@@ -4704,7 +4719,7 @@ void msm_comm_flush_dynamic_buffers(struct msm_vidc_inst *inst)
 				ptr[1] = binfo->buff_off[0];
 				ptr[2] = binfo->uvaddr[0];
 				ptr[3] = (u32) binfo->timestamp.tv_sec;
-				ptr[4] = (u32) binfo->timestamp.tv_usec;
+				ptr[4] = (u32) (binfo->timestamp.tv_nsec / NSEC_PER_USEC);
 				ptr[5] = binfo->v4l2_index;
 				dprintk(VIDC_DBG,
 					"released buffer held in driver before issuing flush: %pa fd[0]: %d\n",
@@ -5435,4 +5450,25 @@ int msm_vidc_comm_s_parm(struct msm_vidc_inst *inst, struct v4l2_streamparm *a)
 	}
 exit:
 	return rc;
+}
+
+/*
+ * Linux 6.18 vb2 clears V4L2_BUF_FLAG_IN_REQUEST (0x80) and REQUEST_FD
+ * (0x800000) on DQBUF, which collide with QTI's END_OF_SUBFRAME and
+ * DROP_FRAME flags. Restore them on DQBUF and clear DROP_FRAME before QBUF.
+ */
+void msm_comm_restore_qcom_buf_flags(struct vb2_queue *q,
+		struct v4l2_buffer *b)
+{
+	struct vb2_buffer *vb = vb2_get_buffer(q, b->index);
+
+	if (vb)
+		b->flags |= to_vb2_v4l2_buffer(vb)->flags &
+			(V4L2_QCOM_BUF_DROP_FRAME |
+			 V4L2_QCOM_BUF_END_OF_SUBFRAME);
+}
+
+void msm_comm_clear_qcom_buf_flags(struct v4l2_buffer *b)
+{
+	b->flags &= ~V4L2_QCOM_BUF_DROP_FRAME;
 }

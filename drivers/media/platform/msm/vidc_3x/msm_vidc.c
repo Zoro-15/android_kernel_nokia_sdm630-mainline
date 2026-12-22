@@ -337,7 +337,7 @@ static inline void populate_buf_info(struct buffer_info *binfo,
 	binfo->memory = b->memory;
 	binfo->v4l2_index = b->index;
 	binfo->timestamp.tv_sec = b->timestamp.tv_sec;
-	binfo->timestamp.tv_usec = b->timestamp.tv_usec;
+	binfo->timestamp.tv_nsec = b->timestamp.tv_usec * NSEC_PER_USEC;
 	dprintk(VIDC_DBG, "%s: fd[%d] = %d b->index = %d",
 			__func__, i, binfo->fd[0], b->index);
 }
@@ -352,7 +352,7 @@ static inline void repopulate_v4l2_buffer(struct v4l2_buffer *b,
 	b->memory = binfo->memory;
 	b->index = binfo->v4l2_index;
 	b->timestamp.tv_sec = binfo->timestamp.tv_sec;
-	b->timestamp.tv_usec = binfo->timestamp.tv_usec;
+	b->timestamp.tv_usec = binfo->timestamp.tv_nsec / NSEC_PER_USEC;
 	binfo->dequeued = false;
 	for (i = 0; i < binfo->num_planes; ++i) {
 		b->m.planes[i].reserved[0] = binfo->fd[i];
@@ -1112,8 +1112,8 @@ int msm_vidc_enum_framesizes(void *instance, struct v4l2_frmsizeenum *fsize)
 }
 EXPORT_SYMBOL(msm_vidc_enum_framesizes);
 
-static void *vidc_get_userptr(struct device *dev, unsigned long vaddr,
-			unsigned long size, enum dma_data_direction dma_dir)
+static void *vidc_get_userptr(struct vb2_buffer *vb, struct device *dev,
+			unsigned long vaddr, unsigned long size)
 {
 	return (void *)0xdeadbeef;
 }
@@ -1130,20 +1130,23 @@ static const struct vb2_mem_ops msm_vidc_vb2_mem_ops = {
 static inline int vb2_bufq_init(struct msm_vidc_inst *inst,
 		enum v4l2_buf_type type, enum session_type sess)
 {
+	struct buf_queue *bufq = NULL;
 	struct vb2_queue *q = NULL;
 
 	if (type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-		q = &inst->bufq[CAPTURE_PORT].vb2_bufq;
+		bufq = &inst->bufq[CAPTURE_PORT];
 	} else if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-		q = &inst->bufq[OUTPUT_PORT].vb2_bufq;
+		bufq = &inst->bufq[OUTPUT_PORT];
 	} else {
 		dprintk(VIDC_ERR, "buf_type = %d not recognised\n", type);
 		return -EINVAL;
 	}
 
+	q = &bufq->vb2_bufq;
 	q->type = type;
 	q->io_modes = VB2_MMAP | VB2_USERPTR;
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+	q->lock = &bufq->lock;
 
 	if (sess == MSM_VIDC_DECODER)
 		q->ops = msm_vdec_get_vb2q_ops();
@@ -1161,7 +1164,6 @@ static int setup_event_queue(void *inst,
 	struct msm_vidc_inst *vidc_inst = (struct msm_vidc_inst *)inst;
 
 	v4l2_fh_init(&vidc_inst->event_handler, pvdev);
-	v4l2_fh_add(&vidc_inst->event_handler);
 
 	return 0;
 }
@@ -1341,7 +1343,6 @@ void *msm_vidc_open(int core_id, int session_type)
 	return inst;
 fail_init:
 	mutex_lock(&core->lock);
-	v4l2_fh_del(&inst->event_handler);
 	v4l2_fh_exit(&inst->event_handler);
 	list_del(&inst->list);
 	mutex_unlock(&core->lock);
@@ -1420,7 +1421,6 @@ int msm_vidc_destroy(struct msm_vidc_inst *inst)
 
 	msm_comm_ctrl_deinit(inst);
 
-	v4l2_fh_del(&inst->event_handler);
 	v4l2_fh_exit(&inst->event_handler);
 
 	for (i = 0; i < MAX_PORT_NUM; i++)

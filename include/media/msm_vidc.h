@@ -18,7 +18,6 @@
 #include <linux/poll.h>
 #include <linux/videodev2.h>
 #include <linux/types.h>
-#include <linux/msm_ion.h>
 #include <uapi/media/msm_vidc.h>
 
 #define HAL_BUFFER_MAX 0xd

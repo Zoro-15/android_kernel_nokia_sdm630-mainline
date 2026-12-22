@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# VIDEO CORE
+# VIDEO CORE (vidc_3x ported to Linux 6.18 standards)
 #
 source "drivers/media/platform/msm/vidc_3x/governors/Kconfig"
 
 menuconfig MSM_VIDC_3X_V4L2
 	tristate "Qualcomm Technologies, Inc. MSM V4L2 3X based video driver"
-		depends on ARCH_QCOM && VIDEO_V4L2
-		select VIDEOBUF2_CORE
+	depends on ARCH_QCOM && VIDEO_DEV
+	select VIDEOBUF2_CORE
+	select VIDEOBUF2_V4L2
+	select QCOM_MDT_LOADER
+	select QCOM_SCM
 	help
-		Enable support of MSM V4L2 3X based video driver for
-		Qualcomm Technologies, Inc.
-
+	  Enable support of MSM V4L2 3X based video driver for
+	  Qualcomm Technologies, Inc. SDM630/SDM660 (Venus 4.4).

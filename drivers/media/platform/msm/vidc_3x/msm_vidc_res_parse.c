@@ -12,7 +12,7 @@
  * GNU General Public License for more details.
  */
 
-#include <asm/dma-iommu.h>
+#include <linux/dma-mapping.h>
 #include <linux/iommu.h>
 #include <linux/of.h>
 #include <linux/slab.h>
@@ -21,7 +21,6 @@
 #include "msm_vidc_resources.h"
 #include "msm_vidc_res_parse.h"
 #include "venus_boot.h"
-#include "soc/qcom/secure_buffer.h"
 #include <linux/io.h>
 
 enum clock_properties {
@@ -820,19 +819,6 @@ static int msm_vidc_populate_bus(struct device *dev,
 		goto err_bus;
 	}
 
-	rc = of_property_read_u32(dev->of_node, "qcom,bus-master",
-			&bus->master);
-	if (rc) {
-		dprintk(VIDC_ERR, "'qcom,bus-master' not found in node\n");
-		goto err_bus;
-	}
-
-	rc = of_property_read_u32(dev->of_node, "qcom,bus-slave", &bus->slave);
-	if (rc) {
-		dprintk(VIDC_ERR, "'qcom,bus-slave' not found in node\n");
-		goto err_bus;
-	}
-
 	rc = of_property_read_string(dev->of_node, "qcom,mode",
 			&bus->mode);
 	if (!rc && !strcmp(bus->mode, PERF_GOV))
@@ -855,8 +841,8 @@ static int msm_vidc_populate_bus(struct device *dev,
 
 	buses->count++;
 	bus->dev = dev;
-	dprintk(VIDC_DBG, "Found bus %s [%d->%d] with mode %s\n",
-			bus->name, bus->master, bus->slave, bus->mode);
+	dprintk(VIDC_DBG, "Found bus %s (mode=%s, range=%u..%u kBps)\n",
+			bus->name, bus->mode, bus->range[0], bus->range[1]);
 
 err_bus:
 	return rc;
@@ -989,7 +975,7 @@ static int msm_vidc_load_regulator_table(
 					"Failed to alloc memory for regulator name\n");
 			goto err_reg_name_alloc;
 		}
-		strlcpy(rinfo->name, domains_property->name,
+		strscpy(rinfo->name, domains_property->name,
 			(supply - domains_property->name) + 1);
 
 		rinfo->has_hw_power_collapse = of_property_read_bool(
@@ -1205,8 +1191,12 @@ int read_platform_resources_from_dt(
 	res->register_base = kres ? kres->start : -1;
 	res->register_size = kres ? (kres->end + 1 - kres->start) : -1;
 
-	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	res->irq = kres ? kres->start : -1;
+	rc = platform_get_irq(pdev, 0);
+	if (rc < 0) {
+		dprintk(VIDC_ERR, "Failed to get IRQ: %d\n", rc);
+		return rc;
+	}
+	res->irq = rc;
 
 	of_property_read_u32(pdev->dev.of_node,
 			"qcom,imem-size", &res->imem_size);
@@ -1398,6 +1388,22 @@ static int msm_vidc_setup_context_bank(struct context_bank_info *cb,
 	cb->domain = iommu_get_domain_for_dev(cb->dev);
 
 	/*
+	 * Constrain IOVAs to the context bank's virtual-addr-pool upper bound
+	 * (e.g. 0xD8FFFFFF for SDM630/660 Venus 4.4) so dma-iommu allocates
+	 * strictly inside Venus's non-secure IOVA window (0x79000000..0xD9000000).
+	 */
+	if (cb->addr_range.size) {
+		u64 dma_limit = (u64)cb->addr_range.start + cb->addr_range.size - 1;
+
+		dev->bus_dma_limit = dma_limit;
+		rc = dma_set_mask_and_coherent(dev, dma_limit);
+	} else {
+		rc = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	}
+	if (rc)
+		dprintk(VIDC_WARN, "dma_set_mask_and_coherent failed: %d\n", rc);
+
+	/*
 	 * configure device segment size and segment boundary to ensure
 	 * iommu mapping returns one mapping (which is required for partial
 	 * cache operations)
@@ -1563,9 +1569,10 @@ static int msm_vidc_populate_context_bank(struct device *dev,
 		goto err_setup_cb;
 	}
 
-	iommu_set_fault_handler(cb->domain,
-		msm_vidc_smmu_fault_handler, (void *)core);
-
+	/*
+	 * Linux 6.18 managed DMA IOMMU domains do not allow custom
+	 * iommu_set_fault_handler() overrides.
+	 */
 	return 0;
 
 err_setup_cb:
