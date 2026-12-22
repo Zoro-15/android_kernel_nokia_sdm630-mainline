@@ -15,6 +15,7 @@
 #ifndef __MSM_VIDC_RESOURCES_H__
 #define __MSM_VIDC_RESOURCES_H__
 
+#include <linux/interconnect.h>
 #include <linux/platform_device.h>
 #include <media/msm_vidc.h>
 #define MAX_BUFFER_TYPES 32
@@ -113,11 +114,9 @@ struct clock_set {
 
 struct bus_info {
 	char *name;
-	int master;
-	int slave;
 	unsigned int range[2];
 	struct device *dev;
-	struct msm_bus_client_handle *client;
+	struct icc_path *icc_path;
 	bool is_prfm_gov_used;
 	const char *mode;
 };

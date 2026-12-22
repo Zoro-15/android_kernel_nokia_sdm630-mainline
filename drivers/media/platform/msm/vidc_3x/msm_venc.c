@@ -4133,8 +4133,8 @@ int msm_venc_querycap(struct msm_vidc_inst *inst, struct v4l2_capability *cap)
 			"Invalid input, inst = %pK, cap = %pK\n", inst, cap);
 		return -EINVAL;
 	}
-	strlcpy(cap->driver, MSM_VIDC_DRV_NAME, sizeof(cap->driver));
-	strlcpy(cap->card, MSM_VENC_DVC_NAME, sizeof(cap->card));
+	strscpy(cap->driver, MSM_VIDC_DRV_NAME, sizeof(cap->driver));
+	strscpy(cap->card, MSM_VENC_DVC_NAME, sizeof(cap->card));
 	cap->bus_info[0] = 0;
 	//cap->version = MSM_VIDC_VERSION;
 	cap->capabilities = V4L2_CAP_VIDEO_CAPTURE_MPLANE |
@@ -4165,7 +4165,7 @@ int msm_venc_enum_fmt(struct msm_vidc_inst *inst, struct v4l2_fmtdesc *f)
 
 	memset(f->reserved, 0, sizeof(f->reserved));
 	if (fmt) {
-		strlcpy(f->description, fmt->description,
+		strscpy(f->description, fmt->description,
 				sizeof(f->description));
 		f->pixelformat = fmt->fourcc;
 	} else {
@@ -4626,8 +4626,9 @@ int msm_venc_qbuf(struct msm_vidc_inst *inst, struct v4l2_buffer *b)
 			"Failed to find buffer queue for type = %d\n", b->type);
 		return -EINVAL;
 	}
+	msm_comm_clear_qcom_buf_flags(b);
 	mutex_lock(&q->lock);
-	rc = vb2_qbuf(&q->vb2_bufq, b);
+	rc = vb2_qbuf(&q->vb2_bufq, NULL, b);
 	mutex_unlock(&q->lock);
 	if (rc)
 		dprintk(VIDC_ERR, "Failed to qbuf, %d\n", rc);
@@ -4647,6 +4648,8 @@ int msm_venc_dqbuf(struct msm_vidc_inst *inst, struct v4l2_buffer *b)
 	}
 	mutex_lock(&q->lock);
 	rc = vb2_dqbuf(&q->vb2_bufq, b, true);
+	if (!rc)
+		msm_comm_restore_qcom_buf_flags(&q->vb2_bufq, b);
 	mutex_unlock(&q->lock);
 	if (rc)
 		dprintk(VIDC_DBG, "Failed to dqbuf, %d\n", rc);
