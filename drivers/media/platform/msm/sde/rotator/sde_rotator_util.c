@@ -18,12 +18,9 @@
 #include <linux/slab.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include <linux/regulator/consumer.h>
 #include <media/msm_media_info.h>
 #include <linux/videodev2.h>
-#include <linux/ion.h>
 
 #include "sde_rotator_util.h"
 #include "sde_rotator_smmu.h"
@@ -795,8 +792,6 @@ static int sde_mdp_put_img(struct sde_mdp_img_data *data, bool rotator,
 					data->len, domain, data->flags);
 		}
 		if (!data->skip_detach) {
-			data->srcp_attachment->dma_map_attrs |=
-				DMA_ATTR_DELAYED_UNMAP;
 			dma_buf_unmap_attachment(data->srcp_attachment,
 				data->srcp_table,
 				sde_smmu_set_dma_direction(dir));
@@ -897,28 +892,6 @@ static int sde_mdp_map_buffer(struct sde_mdp_img_data *data, bool rotator,
 	}
 
 	if (!IS_ERR_OR_NULL(data->srcp_dma_buf)) {
-		/*
-		 * dma_buf_map_attachment will call into
-		 * dma_map_sg_attrs, and so all cache maintenance
-		 * attribute and lazy unmap attribute will be all
-		 * provided here.
-		 */
-		data->srcp_attachment->dma_map_attrs |=
-			DMA_ATTR_DELAYED_UNMAP;
-
-		if (data->srcp_dma_buf && data->srcp_dma_buf->ops &&
-				data->srcp_dma_buf->ops->get_flags) {
-			if (data->srcp_dma_buf->ops->get_flags(
-						data->srcp_dma_buf,
-						&flags) == 0) {
-				if ((flags & ION_FLAG_CACHED) == 0) {
-					SDEROT_DBG("dmabuf is uncached type\n");
-					data->srcp_attachment->dma_map_attrs |=
-						DMA_ATTR_SKIP_CPU_SYNC;
-				}
-			}
-		}
-
 		sgt = dma_buf_map_attachment(
 				data->srcp_attachment,
 				sde_smmu_set_dma_direction(dir));
@@ -931,12 +904,11 @@ static int sde_mdp_map_buffer(struct sde_mdp_img_data *data, bool rotator,
 		data->srcp_table = sgt;
 
 		data->len = 0;
-		for_each_sg(sgt->sgl, sg, sgt->nents, i) {
-			data->len += sg->length;
-		}
+		for_each_sgtable_dma_sg(sgt, sg, i)
+			data->len += sg_dma_len(sg);
 
 		if (sde_mdp_is_map_needed(data)) {
-			data->addr = data->srcp_table->sgl->dma_address;
+			data->addr = sg_dma_address(sgt->sgl);
 			SDEROT_DBG("map %pad/%lx f:%x\n",
 					&data->addr,
 					data->len,
@@ -1214,8 +1186,6 @@ static const struct dma_buf_ops sde_rot_dmabuf_ops = {
 	.map_dma_buf	= sde_rot_dmabuf_map_tiny,
 	.unmap_dma_buf	= sde_rot_dmabuf_unmap,
 	.release	= sde_rot_dmabuf_release,
-	.map		= sde_rot_dmabuf_no_map,
-	.unmap		= sde_rot_dmabuf_no_unmap,
 	.mmap		= sde_rot_dmabuf_no_mmap,
 };
 

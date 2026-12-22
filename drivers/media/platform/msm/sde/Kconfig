@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 config SDE_ROTATOR
 	bool "QTI V4L2 based SDE Rotator"
-	depends on ARCH_QCOM && VIDEO_V4L2
+	depends on ARCH_QCOM && VIDEO_DEV
 	select V4L2_MEM2MEM_DEV
 	select VIDEOBUF2_CORE
 	select SYNC_FILE
