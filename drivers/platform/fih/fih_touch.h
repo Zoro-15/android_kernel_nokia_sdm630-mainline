@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ */
 #ifndef __FIH_TOUCH_H
 #define __FIH_TOUCH_H
 
 void fih_info_set_touch(char *info);
+void fih_touch_register(void);
 
 struct fih_touch_cb {
 	void (*touch_selftest)(void);

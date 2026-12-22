@@ -2,8 +2,11 @@
 /*
  * FIH DRAM info proc entries (/proc/AllHWList/draminfo, dramtest_result)
  * Forward-ported from 4.19 CAF driver to Linux 6.18 proc_ops.
+ *
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  */
 
+#include <linux/fih_proc.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -87,7 +90,7 @@ static int fih_ddr_probe(struct platform_device *pdev)
 
 	fih_ddr_property(pdev);
 
-	proc_parent = proc_mkdir(FIH_PROC_DIR, NULL);
+	proc_parent = fih_allhwlist_dir();
 	if (!proc_parent) {
 		pr_err("fail to create proc/%s\n", FIH_PROC_DIR);
 		return -ENOMEM;
@@ -95,7 +98,6 @@ static int fih_ddr_probe(struct platform_device *pdev)
 
 	if (!proc_create(FIH_DDR_PROC_PATH, 0, proc_parent, &fih_ddr_fops_info)) {
 		pr_err("fail to create proc/%s/%s\n", FIH_PROC_DIR, FIH_DDR_PROC_PATH);
-		remove_proc_entry(FIH_PROC_DIR, NULL);
 		proc_parent = NULL;
 		return -ENOMEM;
 	}
@@ -103,7 +105,6 @@ static int fih_ddr_probe(struct platform_device *pdev)
 	if (!proc_create(FIH_DDRTEST_PROC_PATH, 0, proc_parent, &fih_ddr_fops_test)) {
 		pr_err("fail to create proc/%s/%s\n", FIH_PROC_DIR, FIH_DDRTEST_PROC_PATH);
 		remove_proc_entry(FIH_DDR_PROC_PATH, proc_parent);
-		remove_proc_entry(FIH_PROC_DIR, NULL);
 		proc_parent = NULL;
 		return -ENOMEM;
 	}
@@ -118,7 +119,6 @@ static void fih_ddr_remove(struct platform_device *pdev)
 
 	remove_proc_entry(FIH_DDRTEST_PROC_PATH, proc_parent);
 	remove_proc_entry(FIH_DDR_PROC_PATH, proc_parent);
-	remove_proc_entry(FIH_PROC_DIR, NULL);
 	proc_parent = NULL;
 }
 

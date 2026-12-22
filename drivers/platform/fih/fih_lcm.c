@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
+ */
+#include <linux/fih_proc.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -60,18 +64,23 @@ static const struct proc_ops awer_status_operations = {
 	.proc_release	= single_release,
 };
 
+static struct proc_dir_entry *fih_lcm0_dir;
+
 static int __init fih_lcm_init(void)
 {
-	struct proc_dir_entry *lcm0_dir;
+	struct proc_dir_entry *parent = fih_allhwlist_dir();
 
-	lcm0_dir = proc_mkdir("AllHWList/LCM0", NULL);
-	if (!lcm0_dir)
+	if (!parent)
 		return -ENOMEM;
 
-	if (!proc_create("awer_cnt", 0444, lcm0_dir, &awer_cnt_operations))
+	fih_lcm0_dir = proc_mkdir("LCM0", parent);
+	if (!fih_lcm0_dir)
+		return -ENOMEM;
+
+	if (!proc_create("awer_cnt", 0444, fih_lcm0_dir, &awer_cnt_operations))
 		pr_err("Unable to create /proc/AllHWList/LCM0/awer_cnt\n");
 
-	if (!proc_create("awer_status", 0444, lcm0_dir, &awer_status_operations))
+	if (!proc_create("awer_status", 0444, fih_lcm0_dir, &awer_status_operations))
 		pr_err("Unable to create /proc/AllHWList/LCM0/awer_status\n");
 
 	return 0;
@@ -79,8 +88,12 @@ static int __init fih_lcm_init(void)
 
 static void __exit fih_lcm_exit(void)
 {
-	remove_proc_entry("AllHWList/LCM0/awer_cnt", NULL);
-	remove_proc_entry("AllHWList/LCM0/awer_status", NULL);
+	if (!fih_lcm0_dir)
+		return;
+
+	remove_proc_entry("awer_cnt", fih_lcm0_dir);
+	remove_proc_entry("awer_status", fih_lcm0_dir);
+	remove_proc_entry("LCM0", fih_allhwlist_dir());
 }
 
 late_initcall(fih_lcm_init);

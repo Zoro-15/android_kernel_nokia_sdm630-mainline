@@ -20,6 +20,7 @@
 #include <asoc/msm-cdc-pinctrl.h>
 #include "codecs/sdm660_cdc/msm-analog-cdc.h"
 #if defined(CONFIG_FIH_SDM630_SDM660_PROJS)
+#include <linux/fih_proc.h>
 #include <linux/proc_fs.h>
 #endif
 
@@ -4816,12 +4817,13 @@ static const struct proc_ops ext_spk_amp_file_ops = {
 
 static int fih_ext_spk_amp_init(void)
 {
-	if (proc_create("AllHWList/ExtSpkAmp", 0, NULL, &ext_spk_amp_file_ops) == NULL) {
-		proc_mkdir("AllHWList", NULL);
-		if (proc_create("AllHWList/ExtSpkAmp", 0, NULL, &ext_spk_amp_file_ops) == NULL) {
-			pr_err("%s: fail to create proc/%s\n", __func__, "AllHWList/ExtSpkAmp");
-			return 1;
-		}
+	struct proc_dir_entry *parent = fih_allhwlist_dir();
+
+	if (!parent)
+		parent = proc_mkdir("AllHWList", NULL);
+	if (!parent || !proc_create("ExtSpkAmp", 0444, parent, &ext_spk_amp_file_ops)) {
+		pr_err("%s: fail to create proc/%s\n", __func__, "AllHWList/ExtSpkAmp");
+		return 1;
 	}
 	return 0;
 }

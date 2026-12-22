@@ -2,16 +2,33 @@
 /*
  * FIH device info proc entries (/proc/devmodel, /proc/hwmodel, etc.)
  * Forward-ported from 4.19 CAF driver to Linux 6.18 proc_ops.
+ *
+ * Copyright (c) 2026 duckyduckg <duckyduckg65@gmail.com>
  */
 
+#include <linux/fih_proc.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/string.h>
+
+static DEFINE_MUTEX(fih_allhwlist_lock);
+static struct proc_dir_entry *fih_allhwlist_entry;
+
+struct proc_dir_entry *fih_allhwlist_dir(void)
+{
+	mutex_lock(&fih_allhwlist_lock);
+	if (!fih_allhwlist_entry)
+		fih_allhwlist_entry = proc_mkdir("AllHWList", NULL);
+	mutex_unlock(&fih_allhwlist_lock);
+	return fih_allhwlist_entry;
+}
+EXPORT_SYMBOL(fih_allhwlist_dir);
 
 static char devmodel[8];
 static char baseband[8];
