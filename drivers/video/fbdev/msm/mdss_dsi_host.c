@@ -2523,9 +2523,9 @@ static int mdss_dsi_bus_bandwidth_vote(struct dsi_shared_data *sdata, bool on)
 		}
 	}
 
-	if (changed) {
-		rc = msm_bus_scale_client_update_request(sdata->bus_handle,
-							 on ? 1 : 0);
+	if (changed && sdata->icc_path) {
+		rc = icc_set_bw(sdata->icc_path, 0,
+				sdata->bus_bw_kbps[on ? 1 : 0]);
 		if (rc)
 			pr_err("%s: Bus bandwidth vote failed\n", __func__);
 	}

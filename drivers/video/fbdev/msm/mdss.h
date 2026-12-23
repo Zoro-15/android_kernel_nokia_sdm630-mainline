@@ -4,7 +4,10 @@
 #ifndef MDSS_H
 #define MDSS_H
 
+#include <linux/interconnect.h>
 #include <linux/msm_ion.h>
+
+#define MAX_AXI_PORT_COUNT 3
 #include <linux/msm_mdp.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
@@ -405,6 +408,12 @@ struct mdss_data_type {
 	u32 bus_channels;
 	u32 curr_bw_uc_idx;
 	u32 ao_bw_uc_idx; /* active only idx */
+	struct icc_path *icc_data[MAX_AXI_PORT_COUNT];
+	struct icc_path *icc_reg;
+	u64 icc_ab[MAX_AXI_PORT_COUNT];
+	u64 icc_ib[MAX_AXI_PORT_COUNT];
+	u32 *reg_bus_bw_kbps;
+	u32 num_reg_bus_levels;
 	struct msm_bus_scale_pdata *bus_scale_table;
 	struct msm_bus_scale_pdata *reg_bus_scale_table;
 	struct msm_bus_scale_pdata *hw_rt_bus_scale_table;

@@ -81,7 +81,6 @@ struct msm_mdp_interface mdp5 = {
 #define IB_QUOTA 2000000000
 #define AB_QUOTA 2000000000
 
-#define MAX_AXI_PORT_COUNT 3
 
 #define MEM_PROTECT_SD_CTRL 0xF
 #define MEM_PROTECT_SD_CTRL_FLAT 0x14
@@ -127,22 +126,6 @@ struct mdss_hw mdss_misc_hw = {
 #define BUS_VOTE_19_MHZ 153600000
 #define BUS_VOTE_40_MHZ 320000000
 #define BUS_VOTE_80_MHZ 640000000
-
-static struct msm_bus_vectors mdp_reg_bus_vectors[] = {
-	MDP_REG_BUS_VECTOR_ENTRY(0, 0),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_19_MHZ),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_40_MHZ),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_80_MHZ),
-};
-static struct msm_bus_paths mdp_reg_bus_usecases[ARRAY_SIZE(
-		mdp_reg_bus_vectors)];
-static struct msm_bus_scale_pdata mdp_reg_bus_scale_table = {
-	.usecase = mdp_reg_bus_usecases,
-	.num_usecases = ARRAY_SIZE(mdp_reg_bus_usecases),
-	.name = "mdss_reg",
-	.active_only = true,
-};
-static int mdss_mdp_parse_dt_bus_scale(struct platform_device *pdev);
 
 u32 invalid_mdp107_wb_output_fmts[] = {
 	MDP_XRGB_8888,
@@ -489,60 +472,83 @@ static irqreturn_t mdss_irq_handler(int irq, void *ptr)
 	return ret;
 }
 
+static int mdss_mdp_icc_apply(struct mdss_data_type *mdata, bool zero)
+{
+	int i, rc = 0;
+
+	for (i = 0; i < mdata->axi_port_cnt && i < MAX_AXI_PORT_COUNT; i++) {
+		u32 avg_kbps = zero ? 0 : (u32)div_u64(mdata->icc_ab[i], 1000);
+		u32 peak_kbps = zero ? 0 : (u32)div_u64(mdata->icc_ib[i], 1000);
+
+		if (!mdata->icc_data[i])
+			continue;
+		rc = icc_set_bw(mdata->icc_data[i], avg_kbps, peak_kbps);
+		if (rc)
+			break;
+	}
+
+	return rc;
+}
+
 static int mdss_mdp_bus_scale_register(struct mdss_data_type *mdata)
 {
-	struct msm_bus_scale_pdata *reg_bus_pdata;
+	static const char * const data_names[MAX_AXI_PORT_COUNT] = {
+		"mdp-ddr", "mdp1-ddr",
+	};
+	struct device *dev = &mdata->pdev->dev;
+	struct icc_path *path;
 	int i, rc;
 
-	if (!mdata->bus_hdl) {
-		rc = mdss_mdp_parse_dt_bus_scale(mdata->pdev);
-		if (rc) {
-			pr_err("Error in device tree : bus scale\n");
+	if (!mdata->icc_data[0]) {
+		mdata->axi_port_cnt = 0;
+		for (i = 0; i < MAX_AXI_PORT_COUNT && data_names[i]; i++) {
+			path = devm_of_icc_get(dev, data_names[i]);
+			if (IS_ERR(path)) {
+				if (PTR_ERR(path) == -EPROBE_DEFER)
+					return -EPROBE_DEFER;
+				if (i == 0) {
+					pr_err("failed to get %s interconnect (%ld)\n",
+					       data_names[i], PTR_ERR(path));
+					return PTR_ERR(path);
+				}
+				break;
+			}
+			mdata->icc_data[mdata->axi_port_cnt++] = path;
+		}
+
+		rc = of_property_read_u32(dev->of_node,
+					  "qcom,mdss-num-nrt-paths",
+					  &mdata->nrt_axi_port_cnt);
+		if (rc && mdata->has_fixed_qos_arbiter_enabled) {
+			pr_err("Error. qcom,mdss-num-nrt-paths prop not found.rc=%d\n",
+			       rc);
 			return rc;
 		}
+	}
 
-		mdata->bus_hdl =
-			msm_bus_scale_register_client(mdata->bus_scale_table);
-		if (!mdata->bus_hdl) {
-			pr_err("bus_client register failed\n");
-			return -EINVAL;
+	if (!mdata->icc_reg) {
+		path = devm_of_icc_get(dev, "display-cfg");
+		if (IS_ERR(path)) {
+			if (PTR_ERR(path) == -EPROBE_DEFER)
+				return -EPROBE_DEFER;
+			pr_warn("display-cfg interconnect unavailable (%ld)\n",
+				PTR_ERR(path));
+		} else {
+			int cnt = of_property_count_u32_elems(dev->of_node,
+							      "qcom,reg-bus-bw-kbps");
+
+			mdata->icc_reg = path;
+			if (cnt > 0) {
+				mdata->reg_bus_bw_kbps = devm_kcalloc(dev, cnt,
+						sizeof(*mdata->reg_bus_bw_kbps),
+						GFP_KERNEL);
+				if (mdata->reg_bus_bw_kbps &&
+				    !of_property_read_u32_array(dev->of_node,
+						"qcom,reg-bus-bw-kbps",
+						mdata->reg_bus_bw_kbps, cnt))
+					mdata->num_reg_bus_levels = cnt;
+			}
 		}
-
-		pr_debug("register bus_hdl=%x\n", mdata->bus_hdl);
-	}
-
-	if (!mdata->reg_bus_scale_table) {
-		reg_bus_pdata = &mdp_reg_bus_scale_table;
-		for (i = 0; i < reg_bus_pdata->num_usecases; i++) {
-			mdp_reg_bus_usecases[i].num_paths = 1;
-			mdp_reg_bus_usecases[i].vectors =
-				&mdp_reg_bus_vectors[i];
-		}
-		mdata->reg_bus_scale_table = reg_bus_pdata;
-	}
-
-	if (!mdata->reg_bus_hdl) {
-		mdata->reg_bus_hdl =
-			msm_bus_scale_register_client(
-			      mdata->reg_bus_scale_table);
-		if (!mdata->reg_bus_hdl)
-			/* Continue without reg_bus scaling */
-			pr_warn("reg_bus_client register failed\n");
-		else
-			pr_debug("register reg_bus_hdl=%x\n",
-					mdata->reg_bus_hdl);
-	}
-
-	if (mdata->hw_rt_bus_scale_table && !mdata->hw_rt_bus_hdl) {
-		mdata->hw_rt_bus_hdl =
-			msm_bus_scale_register_client(
-			      mdata->hw_rt_bus_scale_table);
-		if (!mdata->hw_rt_bus_hdl)
-			/* Continue without reg_bus scaling */
-			pr_warn("hw_rt_bus client register failed\n");
-		else
-			pr_debug("register hw_rt_bus=%x\n",
-					mdata->hw_rt_bus_hdl);
 	}
 
 	/*
@@ -555,21 +561,15 @@ static int mdss_mdp_bus_scale_register(struct mdss_data_type *mdata)
 
 static void mdss_mdp_bus_scale_unregister(struct mdss_data_type *mdata)
 {
-	pr_debug("unregister bus_hdl=%x\n", mdata->bus_hdl);
+	int i;
 
-	if (mdata->bus_hdl)
-		msm_bus_scale_unregister_client(mdata->bus_hdl);
+	mdss_mdp_icc_apply(mdata, true);
+	for (i = 0; i < MAX_AXI_PORT_COUNT; i++)
+		mdata->icc_data[i] = NULL;
 
-	pr_debug("unregister reg_bus_hdl=%x\n", mdata->reg_bus_hdl);
-
-	if (mdata->reg_bus_hdl) {
-		msm_bus_scale_unregister_client(mdata->reg_bus_hdl);
-		mdata->reg_bus_hdl = 0;
-	}
-
-	if (mdata->hw_rt_bus_hdl) {
-		msm_bus_scale_unregister_client(mdata->hw_rt_bus_hdl);
-		mdata->hw_rt_bus_hdl = 0;
+	if (mdata->icc_reg) {
+		icc_set_bw(mdata->icc_reg, 0, 0);
+		mdata->icc_reg = NULL;
 	}
 }
 
@@ -582,26 +582,26 @@ static int mdss_mdp_bus_scale_set_quota(u64 ab_quota_rt, u64 ab_quota_nrt,
 	int new_uc_idx;
 	u64 ab_quota[MAX_AXI_PORT_COUNT] = {0, 0};
 	u64 ib_quota[MAX_AXI_PORT_COUNT] = {0, 0};
-	int rc;
+	u32 total_axi_port_cnt = mdss_res->axi_port_cnt;
+	int i, rc;
 
-	if (mdss_res->bus_hdl < 1) {
-		pr_err("invalid bus handle %d\n", mdss_res->bus_hdl);
+	if (!mdss_res->icc_data[0]) {
+		pr_err("invalid interconnect handle\n");
 		return -EINVAL;
 	}
 
 	if (!ab_quota_rt && !ab_quota_nrt && !ib_quota_rt && !ib_quota_nrt)  {
 		new_uc_idx = 0;
+		for (i = 0; i < total_axi_port_cnt; i++) {
+			mdss_res->icc_ab[i] = 0;
+			mdss_res->icc_ib[i] = 0;
+		}
 	} else {
-		int i;
-		struct msm_bus_vectors *vect = NULL;
-		struct msm_bus_scale_pdata *bw_table =
-			mdss_res->bus_scale_table;
 		u32 nrt_axi_port_cnt = mdss_res->nrt_axi_port_cnt;
-		u32 total_axi_port_cnt = mdss_res->axi_port_cnt;
 		u32 rt_axi_port_cnt = total_axi_port_cnt - nrt_axi_port_cnt;
 		int match_cnt = 0;
 
-		if (!bw_table || !total_axi_port_cnt ||
+		if (!total_axi_port_cnt ||
 		    total_axi_port_cnt > MAX_AXI_PORT_COUNT) {
 			pr_err("invalid input\n");
 			return -EINVAL;
@@ -641,11 +641,8 @@ static int mdss_mdp_bus_scale_set_quota(u64 ab_quota_rt, u64 ab_quota_nrt,
 		}
 
 		for (i = 0; i < total_axi_port_cnt; i++) {
-			vect = &bw_table->usecase
-				[mdss_res->curr_bw_uc_idx].vectors[i];
-			/* avoid performing updates for small changes */
-			if ((ab_quota[i] == vect->ab) &&
-				(ib_quota[i] == vect->ib))
+			if ((ab_quota[i] == mdss_res->icc_ab[i]) &&
+				(ib_quota[i] == mdss_res->icc_ib[i]))
 				match_cnt++;
 		}
 
@@ -654,17 +651,10 @@ static int mdss_mdp_bus_scale_set_quota(u64 ab_quota_rt, u64 ab_quota_nrt,
 			return 0;
 		}
 
-		new_uc_idx = (mdss_res->curr_bw_uc_idx %
-			(bw_table->num_usecases - 1)) + 1;
-
+		new_uc_idx = 1;
 		for (i = 0; i < total_axi_port_cnt; i++) {
-			vect = &bw_table->usecase[new_uc_idx].vectors[i];
-			vect->ab = ab_quota[i];
-			vect->ib = ib_quota[i];
-
-			pr_debug("uc_idx=%d %s path idx=%d ab=%llu ib=%llu\n",
-				new_uc_idx, (i < rt_axi_port_cnt) ? "rt" : "nrt"
-				, i, vect->ab, vect->ib);
+			mdss_res->icc_ab[i] = ab_quota[i];
+			mdss_res->icc_ib[i] = ib_quota[i];
 		}
 	}
 	mdss_res->curr_bw_uc_idx = new_uc_idx;
@@ -673,10 +663,9 @@ static int mdss_mdp_bus_scale_set_quota(u64 ab_quota_rt, u64 ab_quota_nrt,
 	if ((mdss_res->bus_ref_cnt == 0) && mdss_res->curr_bw_uc_idx) {
 		rc = 0;
 	} else { /* vote BW if bus_bw_cnt > 0 or uc_idx is zero */
-		ATRACE_BEGIN("msm_bus_scale_req");
-		rc = msm_bus_scale_client_update_request(mdss_res->bus_hdl,
-			new_uc_idx);
-		ATRACE_END("msm_bus_scale_req");
+		ATRACE_BEGIN("mdss_icc_set_bw");
+		rc = mdss_mdp_icc_apply(mdss_res, !new_uc_idx);
+		ATRACE_END("mdss_icc_set_bw");
 	}
 	return rc;
 }
@@ -729,7 +718,8 @@ int mdss_update_reg_bus_vote(struct reg_bus_client *bus_client, u32 usecase_ndx)
 	u32 max_usecase_ndx = VOTE_INDEX_DISABLE;
 	struct reg_bus_client *client, *temp_client;
 
-	if (!mdss_res || !mdss_res->reg_bus_hdl || !bus_client)
+	if (!mdss_res || !mdss_res->icc_reg || !mdss_res->num_reg_bus_levels ||
+	    !bus_client)
 		return 0;
 
 	mutex_lock(&mdss_res->reg_bus_lock);
@@ -751,9 +741,12 @@ int mdss_update_reg_bus_vote(struct reg_bus_client *bus_client, u32 usecase_ndx)
 		__builtin_return_address(0), changed, max_usecase_ndx,
 		bus_client->name, bus_client->id, usecase_ndx);
 	MDSS_XLOG(changed, max_usecase_ndx, bus_client->id, usecase_ndx);
-	if (changed)
-		ret = msm_bus_scale_client_update_request(mdss_res->reg_bus_hdl,
-			max_usecase_ndx);
+	if (changed) {
+		u32 idx = min(max_usecase_ndx,
+			      mdss_res->num_reg_bus_levels - 1);
+		ret = icc_set_bw(mdss_res->icc_reg, 0,
+				 mdss_res->reg_bus_bw_kbps[idx]);
+	}
 
 	mutex_unlock(&mdss_res->reg_bus_lock);
 	return ret;
@@ -1428,8 +1421,8 @@ static void __mdss_mdp_clk_control(struct mdss_data_type *mdata, bool enable)
 			pr_err("IOMMU attach failed\n");
 
 		/* Active+Sleep */
-		msm_bus_scale_client_update_context(mdata->bus_hdl,
-			false, mdata->curr_bw_uc_idx);
+		if (mdata->curr_bw_uc_idx)
+			mdss_mdp_icc_apply(mdata, false);
 
 		spin_lock_irqsave(&mdp_lock, flags);
 		mdata->clk_ena = enable;
@@ -1464,8 +1457,8 @@ static void __mdss_mdp_clk_control(struct mdss_data_type *mdata, bool enable)
 		mdss_iommu_ctrl(0);
 
 		/* Active-Only */
-		msm_bus_scale_client_update_context(mdata->bus_hdl,
-			true, mdata->ao_bw_uc_idx);
+		if (!mdata->ao_bw_uc_idx)
+			mdss_mdp_icc_apply(mdata, true);
 
 		mdss_update_reg_bus_vote(mdata->reg_bus_clt,
 			VOTE_INDEX_DISABLE);
@@ -1749,16 +1742,15 @@ void mdss_bus_bandwidth_ctrl(int enable)
 
 		if (!enable) {
 			if (!mdata->handoff_pending) {
-				msm_bus_scale_client_update_request(
-						mdata->bus_hdl, 0);
+				mdss_mdp_icc_apply(mdata, true);
 				mdata->ao_bw_uc_idx = 0;
 			}
 			pm_runtime_mark_last_busy(&mdata->pdev->dev);
 			pm_runtime_put_autosuspend(&mdata->pdev->dev);
 		} else {
 			pm_runtime_get_sync(&mdata->pdev->dev);
-			msm_bus_scale_client_update_request(
-				mdata->bus_hdl, mdata->curr_bw_uc_idx);
+			if (mdata->curr_bw_uc_idx)
+				mdss_mdp_icc_apply(mdata, false);
 		}
 	}
 
@@ -4734,80 +4726,6 @@ static int mdss_mdp_parse_dt_ppb_off(struct platform_device *pdev)
 			mdata->ppb_cfg[index] = be32_to_cpu(arr[index]);
 	}
 	return 0;
-}
-
-static int mdss_mdp_parse_dt_bus_scale(struct platform_device *pdev)
-{
-	int rc, paths;
-	struct device_node *node;
-	struct mdss_data_type *mdata = platform_get_drvdata(pdev);
-
-	rc = of_property_read_u32(pdev->dev.of_node,
-			"qcom,msm-bus,num-paths", &paths);
-	if (rc) {
-		pr_err("Error. qcom,msm-bus,num-paths prop not found.rc=%d\n",
-			rc);
-		return rc;
-	}
-	mdss_res->axi_port_cnt = paths;
-
-	rc = of_property_read_u32(pdev->dev.of_node,
-			"qcom,mdss-num-nrt-paths", &mdata->nrt_axi_port_cnt);
-	if (rc && mdata->has_fixed_qos_arbiter_enabled) {
-		pr_err("Error. qcom,mdss-num-nrt-paths prop not found.rc=%d\n",
-			rc);
-		return rc;
-	}
-	rc = 0;
-	mdata->bus_scale_table = msm_bus_cl_get_pdata(pdev);
-	if (IS_ERR_OR_NULL(mdata->bus_scale_table)) {
-		rc = PTR_ERR(mdata->bus_scale_table);
-		if (!rc)
-			rc = -EINVAL;
-		pr_err("msm_bus_cl_get_pdata failed. rc=%d\n", rc);
-		mdata->bus_scale_table = NULL;
-		return rc;
-	}
-
-	/*
-	 * if mdss-reg-bus is not found then default table is picked
-	 * hence below code wont return error.
-	 */
-	node = of_get_child_by_name(pdev->dev.of_node, "qcom,mdss-reg-bus");
-	if (node) {
-		mdata->reg_bus_scale_table =
-			msm_bus_pdata_from_node(pdev, node);
-		if (IS_ERR_OR_NULL(mdata->reg_bus_scale_table)) {
-			rc = PTR_ERR(mdata->reg_bus_scale_table);
-			if (!rc)
-				pr_err("bus_pdata reg_bus failed rc=%d\n", rc);
-			rc = 0;
-			mdata->reg_bus_scale_table = NULL;
-		}
-	} else {
-		rc = 0;
-		mdata->reg_bus_scale_table = NULL;
-		pr_debug("mdss-reg-bus not found\n");
-	}
-
-	node = of_get_child_by_name(pdev->dev.of_node, "qcom,mdss-hw-rt-bus");
-	if (node) {
-		mdata->hw_rt_bus_scale_table =
-			msm_bus_pdata_from_node(pdev, node);
-		if (IS_ERR_OR_NULL(mdata->hw_rt_bus_scale_table)) {
-			rc = PTR_ERR(mdata->hw_rt_bus_scale_table);
-			if (!rc)
-				pr_err("hw_rt_bus_scale failed rc=%d\n", rc);
-			rc = 0;
-			mdata->hw_rt_bus_scale_table = NULL;
-		}
-	} else {
-		rc = 0;
-		mdata->hw_rt_bus_scale_table = NULL;
-		pr_debug("mdss-hw-rt-bus not found\n");
-	}
-
-	return rc;
 }
 
 static int mdss_mdp_parse_dt_handler(struct platform_device *pdev,
