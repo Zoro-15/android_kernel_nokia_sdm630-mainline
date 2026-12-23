@@ -251,7 +251,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
         case ID_IOCTL_SET_IRQ_TYPE: //91
             //ELAN_DEBUG("[IOCTL] SET IRQ TYPE\n");
-            irq_set_irq_type(fp->irq, IRQF_TRIGGER_FALLING | IRQF_NO_SUSPEND | IRQF_ONESHOT);
+            irq_set_irq_type(fp->irq, IRQ_TYPE_EDGE_FALLING);
             break;
 
 		default:
@@ -529,7 +529,7 @@ static int elan_probe(struct platform_device *pdev)
 	fp->hal_wake_lock = wakeup_source_register(&pdev->dev, "hal_fp_wake_lock");
 
 	ret = request_irq(fp->irq, elan_irq_handler,
-			  IRQF_NO_SUSPEND | IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+			  IRQF_NO_SUSPEND | IRQF_TRIGGER_RISING,
 			  pdev->dev.driver->name, fp);
 	if (ret) {
 		ELAN_DEBUG("request irq failed, ret = %d\n", ret);

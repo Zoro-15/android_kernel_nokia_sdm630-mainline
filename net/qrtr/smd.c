@@ -122,11 +122,25 @@ static void qcom_smd_qrtr_add_device_worker(struct work_struct *work)
 	struct qrtr_new_server *new_server = container_of(work, struct qrtr_new_server, work);
 	struct qrtr_smd_dev *qsdev = new_server->parent;
 	struct qrtr_device *qdev;
+	struct device *existing;
+	char name[48];
 	int ret;
 
-	qdev = kzalloc(sizeof(*qdev), GFP_KERNEL);
-	if (!qdev)
+	scnprintf(name, sizeof(name), "%u-%u-%u-%u",
+		  new_server->node, new_server->port,
+		  new_server->service, new_server->instance);
+	existing = device_find_child_by_name(qsdev->dev, name);
+	if (existing) {
+		put_device(existing);
+		devm_kfree(qsdev->dev, new_server);
 		return;
+	}
+
+	qdev = kzalloc(sizeof(*qdev), GFP_KERNEL);
+	if (!qdev) {
+		devm_kfree(qsdev->dev, new_server);
+		return;
+	}
 
 	qdev->node = new_server->node;
 	qdev->port = new_server->port;
@@ -135,7 +149,7 @@ static void qcom_smd_qrtr_add_device_worker(struct work_struct *work)
 
 	devm_kfree(qsdev->dev, new_server);
 
-	dev_set_name(&qdev->dev, "%d-%d", qdev->node, qdev->port);
+	dev_set_name(&qdev->dev, "%s", name);
 
 	qdev->dev.bus = &qrtr_bus;
 	qdev->dev.parent = qsdev->dev;
@@ -153,13 +167,16 @@ static void qcom_smd_qrtr_del_device_worker(struct work_struct *work)
 {
 	struct qrtr_del_server *del_server = container_of(work, struct qrtr_del_server, work);
 	struct qrtr_smd_dev *qsdev = del_server->parent;
-	struct device *dev = device_find_child(qsdev->dev, &del_server->port,
-					       qcom_smd_qrtr_match_device_by_port);
+	unsigned int port = del_server->port;
+	struct device *dev;
 
 	devm_kfree(qsdev->dev, del_server);
 
-	if (dev)
+	while ((dev = device_find_child(qsdev->dev, &port,
+					qcom_smd_qrtr_match_device_by_port))) {
 		device_unregister(dev);
+		put_device(dev);
+	}
 }
 
 static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int node,
