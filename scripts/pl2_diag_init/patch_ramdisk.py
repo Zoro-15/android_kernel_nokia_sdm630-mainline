@@ -229,6 +229,11 @@ def main() -> int:
     ap.add_argument("--output", required=True, type=Path, help="Patched cpio output")
     ap.add_argument("--init", required=True, type=Path, help="pl2_diag_init binary")
     ap.add_argument("--adb-key", type=Path, default=None, help="Optional adbkey.pub")
+    ap.add_argument(
+        "--init-only",
+        action="store_true",
+        help="Only replace /init with pl2_diag_init; leave prop.default and debug props untouched",
+    )
     args = ap.parse_args()
 
     init_bytes = args.init.read_bytes()
@@ -243,32 +248,33 @@ def main() -> int:
 
     upsert_reg_file(entries, "init", init_bytes, 0o750)
 
-    prop_found = False
-    for e in entries:
-        if e["name"] == "prop.default":
-            patched = patch_prop_default(e["data"].decode("utf-8"))
-            e["data"] = patched.encode("utf-8")
-            prop_found = True
-            break
-    if not prop_found:
-        raise ValueError("Input ramdisk does not contain 'prop.default'")
+    if not args.init_only:
+        prop_found = False
+        for e in entries:
+            if e["name"] == "prop.default":
+                patched = patch_prop_default(e["data"].decode("utf-8"))
+                e["data"] = patched.encode("utf-8")
+                prop_found = True
+                break
+        if not prop_found:
+            raise ValueError("Input ramdisk does not contain 'prop.default'")
 
-    upsert_reg_file(entries, "force_debuggable", b"", 0o644)
-    # /product/etc/build.prop in the 4.19 ROM sets ro.bpf.kver_override=5.10.239;
-    # adb_debug.prop loads after partition build.props, so restoring 6.18.0 fixes
-    # libnetd_updatable getsockoptTest() expecting EPERM (<=6.0) instead of EINVAL (6.1+).
-    upsert_reg_file(
-        entries,
-        "adb_debug.prop",
-        (
-            "ro.adb.secure=0\n"
-            "ro.debuggable=1\n"
-            "ro.force.debuggable=1\n"
-            "ro.secure=0\n"
-            "ro.bpf.kver_override=6.18.0\n"
-        ).encode("utf-8"),
-        0o644,
-    )
+        upsert_reg_file(entries, "force_debuggable", b"", 0o644)
+        # /product/etc/build.prop in the 4.19 ROM sets ro.bpf.kver_override=5.10.239;
+        # adb_debug.prop loads after partition build.props, so restoring 6.18.0 fixes
+        # libnetd_updatable getsockoptTest() expecting EPERM (<=6.0) instead of EINVAL (6.1+).
+        upsert_reg_file(
+            entries,
+            "adb_debug.prop",
+            (
+                "ro.adb.secure=0\n"
+                "ro.debuggable=1\n"
+                "ro.force.debuggable=1\n"
+                "ro.secure=0\n"
+                "ro.bpf.kver_override=6.18.0\n"
+            ).encode("utf-8"),
+            0o644,
+        )
 
     if args.adb_key is not None:
         raw_key = args.adb_key.read_bytes().strip()
