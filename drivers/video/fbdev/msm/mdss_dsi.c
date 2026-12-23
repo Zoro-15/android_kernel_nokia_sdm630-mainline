@@ -478,10 +478,29 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
 
         if (panel_id == FIH_R69338_1080P_VIDEO_PANEL_PL2 &&
             gdouble_tap_enable && !ctrl_pdata->esd_need_reset) {
-            udelay(10 * 1000);
-            if (gpio_is_valid(ctrl_pdata->rst_gpio)) {
+            /*
+             * R69338 locks up (dln0_phy_err/PANEL_ALIVE=0, grey screen) if
+             * woken from Sleep-In with only a rst_gpio pulse while IOVDD
+             * stayed on during DT2W sleep. Keep IOVDD on in power_off() so
+             * GT1152 can detect double-tap, then run the full IOVDD + reset
+             * sequence here at wake to match the working DT2W=0 path.
+             */
+            if (gpio_is_valid(ctrl_pdata->rst_gpio))
                 gpio_set_value(ctrl_pdata->rst_gpio, 0);
-                udelay(5 * 1000);
+            if (gpio_is_valid(ctrl_pdata->iovdd_enable)) {
+                msleep(18);
+                gpio_set_value(ctrl_pdata->iovdd_enable, 0);
+                msleep(20);
+                gpio_set_value(ctrl_pdata->iovdd_enable, 1);
+                udelay(2 * 1000);
+            } else {
+                msleep(10);
+            }
+            if (gpio_is_valid(ctrl_pdata->rst_gpio)) {
+                gpio_set_value(ctrl_pdata->rst_gpio, 1);
+                msleep(5);
+                gpio_set_value(ctrl_pdata->rst_gpio, 0);
+                msleep(5);
                 gpio_set_value(ctrl_pdata->rst_gpio, 1);
                 msleep(100);
             }
