@@ -11,6 +11,7 @@
 #include "pm660.dtsi"
 #include "pm660l.dtsi"
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/usb/pd.h>
 
 /delete-node/ &qseecom_mem;
 /delete-node/ &zap_shader_region;
@@ -33,9 +34,15 @@
 	battery: battery {
 		compatible = "simple-battery";
 
-		charge-full-design-microamp-hours = <4000000>;
-		voltage-min-design-microvolt = <3400000>;
+		charge-full-design-microamp-hours = <3000000>;
+		voltage-min-design-microvolt = <3200000>;
 		voltage-max-design-microvolt = <4400000>;
+		constant-charge-current-max-microamp = <3000000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
+		precharge-current-microamp = <500000>;
+		charge-term-current-microamp = <100000>;
+		alert-celsius = <15 45>;
+		operating-range-celsius = <0 55>;
 	};
 	
 	aliases {
@@ -256,16 +263,7 @@
 		qcom,retention;
 		qcom,global_pt;
 	};
-	
-	/*
-	 * Until we hook up type-c detection, we
-	 * have to stick with this. But it works.
-	 */
-	extcon_usb: extcon-usb {
-		compatible = "linux,extcon-usb-gpio";
-		id-gpios = <&tlmm 58 GPIO_ACTIVE_HIGH>;
-	};
-	
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -600,6 +598,51 @@
 	monitored-battery = <&battery>;
 
 	status = "okay";
+};
+
+&pm660_vbus {
+	regulator-max-microamp = <1500000>;
+
+	status = "okay";
+};
+
+&pm660_typec {
+	vdd-pdphy-supply = <&vreg_l7b_3p125>;
+
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+
+		power-role = "dual";
+		data-role = "dual";
+		try-power-role = "sink";
+		self-powered;
+
+		source-pdos = <PDO_FIXED(5000, 1500,
+					 PDO_FIXED_DUAL_ROLE |
+					 PDO_FIXED_USB_COMM |
+					 PDO_FIXED_DATA_SWAP)>;
+		sink-pdos = <PDO_FIXED(5000, 3000,
+				       PDO_FIXED_DUAL_ROLE |
+				       PDO_FIXED_USB_COMM |
+				       PDO_FIXED_DATA_SWAP)
+			     PDO_FIXED(9000, 2000, 0)>;
+		op-sink-microwatt = <18000000>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				pm660_typec_hs_out: endpoint {
+					remote-endpoint = <&usb3_dwc3_hs>;
+				};
+			};
+		};
+	};
 };
 
 &pm660_fg {
@@ -1104,8 +1147,14 @@
 	phys = <&qusb2phy0>;
 	phy-names = "usb2-phy";
 
-	dr_mode = "peripheral";
-	extcon = <&pm660_charger>;
+	dr_mode = "otg";
+	usb-role-switch;
+
+	port {
+		usb3_dwc3_hs: endpoint {
+			remote-endpoint = <&pm660_typec_hs_out>;
+		};
+	};
 };
 
 /*
