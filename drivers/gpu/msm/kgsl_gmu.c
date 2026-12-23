@@ -9,7 +9,7 @@
 #include <linux/io.h>
 #include <linux/iommu.h>
 #include <linux/mailbox_client.h>
-#include "msm-bus.h"
+#include <linux/interconnect.h>
 #include <linux/of_platform.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -777,37 +777,6 @@ static int rpmh_arc_votes_init(struct kgsl_device *device,
  * @handle: Provided by bus driver. It contains TCS command sets for
  * all BW use cases of a bus client.
  */
-static void build_rpmh_bw_votes(struct gmu_bw_votes *rpmh_vote,
-		unsigned int num_usecases, struct msm_bus_tcs_handle handle)
-{
-	struct msm_bus_tcs_usecase *tmp;
-	int i, j;
-
-	for (i = 0; i < num_usecases; i++) {
-		tmp = &handle.usecases[i];
-		for (j = 0; j < tmp->num_cmds; j++) {
-			if (!i) {
-			/*
-			 * Wait bitmask and TCS command addresses are
-			 * same for all bw use cases. To save data volume
-			 * exchanged between driver and GMU, only
-			 * transfer bitmasks and TCS command addresses
-			 * of first set of bw use case
-			 */
-				rpmh_vote->cmds_per_bw_vote = tmp->num_cmds;
-				rpmh_vote->cmds_wait_bitmask =
-						tmp->cmds[j].wait ?
-						rpmh_vote->cmds_wait_bitmask
-						| BIT(i)
-						: rpmh_vote->cmds_wait_bitmask
-						& (~BIT(i));
-				rpmh_vote->cmd_addrs[j] = tmp->cmds[j].addr;
-			}
-			rpmh_vote->cmd_data[i][j] = tmp->cmds[j].data;
-		}
-	}
-}
-
 static void build_bwtable_cmd_cache(struct gmu_device *gmu)
 {
 	struct hfi_bwtable_cmd *cmd = &gmu->hfi.bwtbl_cmd;
@@ -840,48 +809,14 @@ static void build_bwtable_cmd_cache(struct gmu_device *gmu)
 }
 
 /*
- * gmu_bus_vote_init - initialized RPMh votes needed for bw scaling by GMU.
+ * gmu_bus_vote_init - initialize GMU BW table cache.
  * @gmu: Pointer to GMU device
  * @pwr: Pointer to KGSL power controller
  */
 static int gmu_bus_vote_init(struct gmu_device *gmu, struct kgsl_pwrctrl *pwr)
 {
-	struct msm_bus_tcs_usecase *usecases;
-	struct msm_bus_tcs_handle hdl;
-	struct rpmh_votes_t *votes = &gmu->rpmh_votes;
-	int ret;
-
-	usecases  = kcalloc(gmu->num_bwlevels, sizeof(*usecases), GFP_KERNEL);
-	if (!usecases)
-		return -ENOMEM;
-
-	hdl.num_usecases = gmu->num_bwlevels;
-	hdl.usecases = usecases;
-
-	/*
-	 * Query TCS command set for each use case defined in GPU b/w table
-	 */
-	ret = msm_bus_scale_query_tcs_cmd_all(&hdl, gmu->pcl);
-	if (ret)
-		goto out;
-
-	build_rpmh_bw_votes(&votes->ddr_votes, gmu->num_bwlevels, hdl);
-
-	/*
-	 *Query CNOC TCS command set for each use case defined in cnoc bw table
-	 */
-	ret = msm_bus_scale_query_tcs_cmd_all(&hdl, gmu->ccl);
-	if (ret)
-		goto out;
-
-	build_rpmh_bw_votes(&votes->cnoc_votes, gmu->num_cnocbwlevels, hdl);
-
 	build_bwtable_cmd_cache(gmu);
-
-out:
-	kfree(usecases);
-
-	return ret;
+	return 0;
 }
 
 static int gmu_rpmh_init(struct kgsl_device *device,
@@ -1026,41 +961,82 @@ static int gmu_clocks_probe(struct gmu_device *gmu, struct device_node *node)
 	return 0;
 }
 
+static int gmu_icc_set_bw(struct gmu_device *gmu, unsigned int level)
+{
+	u32 peak_kbps = 0;
+
+	if (!gmu->icc_path)
+		return 0;
+
+	if (level < gmu->num_bwlevels && gmu->bus_bw_kbps)
+		peak_kbps = gmu->bus_bw_kbps[level];
+
+	return icc_set_bw(gmu->icc_path, 0, peak_kbps);
+}
+
 static int gmu_gpu_bw_probe(struct kgsl_device *device, struct gmu_device *gmu)
 {
-	struct msm_bus_scale_pdata *bus_scale_table =
-		kgsl_get_bus_scale_table(device);
+	struct device *gpu_dev = &device->pdev->dev;
+	struct icc_path *path;
+	int count, ret;
 
-	if (bus_scale_table == NULL) {
+	count = of_property_count_u32_elems(gpu_dev->of_node,
+					    "qcom,bus-ib-kbps");
+	if (count <= 0) {
 		dev_err(&gmu->pdev->dev, "dt: cannot get bus table\n");
 		return -ENODEV;
 	}
 
-	gmu->num_bwlevels = bus_scale_table->num_usecases;
-	gmu->pcl = msm_bus_scale_register_client(bus_scale_table);
-	if (!gmu->pcl) {
-		dev_err(&gmu->pdev->dev, "dt: cannot register bus client\n");
-		return -ENODEV;
-	}
+	path = devm_of_icc_get(gpu_dev, "gfx-mem");
+	if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+		path = devm_of_icc_get(gpu_dev, "gpu-ddr");
+	if (IS_ERR(path))
+		return PTR_ERR(path);
+
+	gmu->bus_bw_kbps = devm_kcalloc(&gmu->pdev->dev, count,
+					sizeof(*gmu->bus_bw_kbps), GFP_KERNEL);
+	if (!gmu->bus_bw_kbps)
+		return -ENOMEM;
+
+	ret = of_property_read_u32_array(gpu_dev->of_node, "qcom,bus-ib-kbps",
+					 gmu->bus_bw_kbps, count);
+	if (ret)
+		return ret;
+
+	gmu->icc_path = path;
+	gmu->num_bwlevels = count;
 
 	return 0;
 }
 
 static int gmu_cnoc_bw_probe(struct gmu_device *gmu)
 {
-	struct msm_bus_scale_pdata *cnoc_table;
+	struct device *dev = &gmu->pdev->dev;
+	struct icc_path *path;
+	int count, ret;
 
-	cnoc_table = msm_bus_cl_get_pdata(gmu->pdev);
-	if (cnoc_table == NULL) {
-		dev_err(&gmu->pdev->dev, "dt: cannot get cnoc table\n");
-		return -ENODEV;
-	}
+	path = devm_of_icc_get(dev, "cnoc");
+	if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+		path = devm_of_icc_get(dev, NULL);
+	if (IS_ERR(path))
+		return PTR_ERR(path);
 
-	gmu->num_cnocbwlevels = cnoc_table->num_usecases;
-	gmu->ccl = msm_bus_scale_register_client(cnoc_table);
-	if (!gmu->ccl) {
-		dev_err(&gmu->pdev->dev, "dt: cannot register cnoc client\n");
-		return -ENODEV;
+	gmu->cnoc_icc_path = path;
+	count = of_property_count_u32_elems(dev->of_node, "qcom,cnoc-bw-kbps");
+	if (count > 0) {
+		gmu->cnoc_bw_kbps = devm_kcalloc(dev, count,
+						 sizeof(*gmu->cnoc_bw_kbps),
+						 GFP_KERNEL);
+		if (!gmu->cnoc_bw_kbps)
+			return -ENOMEM;
+
+		ret = of_property_read_u32_array(dev->of_node,
+						 "qcom,cnoc-bw-kbps",
+						 gmu->cnoc_bw_kbps, count);
+		if (ret)
+			return ret;
+
+		gmu->num_cnocbwlevels = count;
 	}
 
 	return 0;
@@ -1620,7 +1596,7 @@ static int gmu_start(struct kgsl_device *device)
 		gmu_dev_ops->irq_enable(device);
 
 		/* Vote for minimal DDR BW for GMU to init */
-		ret = msm_bus_scale_client_update_request(gmu->pcl,
+		ret = gmu_icc_set_bw(gmu,
 				pwr->pwrlevels[pwr->default_pwrlevel].bus_min);
 		if (ret)
 			dev_err(&gmu->pdev->dev,
@@ -1640,7 +1616,7 @@ static int gmu_start(struct kgsl_device *device)
 		if (ret)
 			goto error_gmu;
 
-		msm_bus_scale_client_update_request(gmu->pcl, 0);
+		gmu_icc_set_bw(gmu, 0);
 		break;
 
 	case KGSL_STATE_SLUMBER:
@@ -1735,7 +1711,7 @@ static void gmu_stop(struct kgsl_device *device)
 	gmu_disable_clks(device);
 	gmu_disable_gdsc(device);
 
-	msm_bus_scale_client_update_request(gmu->pcl, 0);
+	gmu_icc_set_bw(gmu, 0);
 	return;
 
 error:
@@ -1770,14 +1746,14 @@ static void gmu_remove(struct kgsl_device *device)
 		i++;
 	}
 
-	if (gmu->ccl) {
-		msm_bus_scale_unregister_client(gmu->ccl);
-		gmu->ccl = 0;
+	if (gmu->cnoc_icc_path) {
+		icc_set_bw(gmu->cnoc_icc_path, 0, 0);
+		gmu->cnoc_icc_path = NULL;
 	}
 
-	if (gmu->pcl) {
-		msm_bus_scale_unregister_client(gmu->pcl);
-		gmu->pcl = 0;
+	if (gmu->icc_path) {
+		icc_set_bw(gmu->icc_path, 0, 0);
+		gmu->icc_path = NULL;
 	}
 
 	if (gmu->fw_image) {
