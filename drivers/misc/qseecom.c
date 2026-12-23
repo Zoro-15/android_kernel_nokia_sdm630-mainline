@@ -53,14 +53,15 @@
 #include <linux/of.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/workqueue.h>
+#include <linux/interconnect.h>
 /*
- * ACK 6.12 port compat: the legacy msm-bus/msm-bus-board, crypto/ice,
- * pfk, socinfo and qtee-shmbridge drivers do not exist on this tree.
- * msm-bus bandwidth voting is a no-op returning 0; the CE clocks
- * themselves are switched through the common clock framework when the
- * DT omits qcom,no-clock-support, while
- * CE/ICE/key paths degrade to -ENODEV with pr_debug so that the
- * listener-register + send-cmd paths used at boot keep working.
+ * Linux 6.18 port notes: crypto/ice, pfk, socinfo and qtee-shmbridge
+ * drivers do not exist on this tree. Bandwidth voting uses the standard
+ * Linux interconnect framework when enabled in DT (interconnects +
+ * qcom,bus-bw-kbps); CE clocks are switched through the common clock
+ * framework when the DT omits qcom,no-clock-support, while CE/ICE/key
+ * paths degrade to -ENODEV with pr_debug so that the listener-register
+ * and send-cmd paths used at boot keep working.
  * SCM firmware errors from __scm_smc_call_legacy() propagate unchanged.
  */
 struct qtee_shm {
@@ -68,35 +69,6 @@ struct qtee_shm {
 	phys_addr_t paddr;
 	size_t size;
 };
-
-
-/* msm-bus bandwidth voting has no ACK equivalent: always a no-op. */
-static inline int __qseecom_bus_scale_noop(uint32_t mode)
-{
-	pr_debug("bus scaling request %u ignored (no msm-bus on ACK)\n",
-		 mode);
-	return 0;
-}
-#define msm_bus_scale_client_update_request(client, mode) \
-	__qseecom_bus_scale_noop(mode)
-
-struct msm_bus_scale_pdata;
-static inline void *msm_bus_cl_get_pdata(struct platform_device *pdev)
-{
-	pr_debug("bus pdata unavailable\n");
-	return NULL;
-}
-
-static inline uint32_t msm_bus_scale_register_client(void *pdata)
-{
-	pr_debug("bus client registration unsupported\n");
-	return 1;
-}
-
-static inline void msm_bus_scale_unregister_client(uint32_t client)
-{
-	pr_debug("bus client unregister unsupported: %u\n", client);
-}
 
 
 /*
@@ -359,7 +331,9 @@ struct qseecom_control {
 	int qsee_bw_count;
 	int qsee_sfpb_bw_count;
 
-	uint32_t qsee_perf_client;
+	struct icc_path *qsee_icc_path;
+	u32 bus_bw_kbps[4][2];
+	unsigned int num_bus_levels;
 	struct qseecom_clk qsee;
 	struct qseecom_clk ce_drv;
 
@@ -1844,12 +1818,26 @@ static int __qseecom_unregister_listener_kthread_func(void *data)
 	return 0;
 }
 
-static int __qseecom_set_msm_bus_request(uint32_t mode)
+static int qseecom_icc_update_request(uint32_t mode)
+{
+	u32 ab = 0, ib = 0;
+
+	if (!qseecom.qsee_icc_path)
+		return 0;
+
+	if (mode < qseecom.num_bus_levels) {
+		ab = qseecom.bus_bw_kbps[mode][0];
+		ib = qseecom.bus_bw_kbps[mode][1];
+	}
+
+	return icc_set_bw(qseecom.qsee_icc_path, ab, ib);
+}
+
+static int __qseecom_set_bus_request(uint32_t mode)
 {
 	int ret = 0;
 	struct qseecom_clk *qclk;
 
-	/* Only the CE clocks are switched here; the msm-bus vote is a no-op. */
 	if (qseecom.no_clock_support || !qseecom.support_bus_scaling)
 		return 0;
 
@@ -1866,8 +1854,7 @@ static int __qseecom_set_msm_bus_request(uint32_t mode)
 	}
 
 	if ((!ret) && (qseecom.current_mode != mode)) {
-		ret = msm_bus_scale_client_update_request(
-					qseecom.qsee_perf_client, mode);
+		ret = qseecom_icc_update_request(mode);
 		if (ret) {
 			pr_err("Bandwidth req failed(%d) MODE (%d)\n",
 							ret, mode);
@@ -1890,7 +1877,7 @@ static void qseecom_bw_inactive_req_work(struct work_struct *work)
 	mutex_lock(&app_access_lock);
 	mutex_lock(&qsee_bw_mutex);
 	if (qseecom.timer_running)
-		__qseecom_set_msm_bus_request(INACTIVE);
+		__qseecom_set_bus_request(INACTIVE);
 	pr_debug("current_mode = %d, cumulative_mode = %d\n",
 				qseecom.current_mode, qseecom.cumulative_mode);
 	qseecom.timer_running = false;
@@ -1943,7 +1930,7 @@ static int qseecom_scale_bus_bandwidth_timer(uint32_t mode)
 		request_mode = mode;
 	}
 
-	ret = __qseecom_set_msm_bus_request(request_mode);
+	ret = __qseecom_set_bus_request(request_mode);
 	if (ret) {
 		pr_err("set msm bus request failed (%d),request_mode (%d)\n",
 			ret, request_mode);
@@ -5801,7 +5788,7 @@ static int qsee_vote_for_clock(struct qseecom_dev_handle *data,
 		return 0;
 
 	qclk = &qseecom.qsee;
-	if (!qseecom.qsee_perf_client)
+	if (!qseecom.qsee_icc_path)
 		return ret;
 
 	switch (clk_type) {
@@ -5809,15 +5796,12 @@ static int qsee_vote_for_clock(struct qseecom_dev_handle *data,
 		mutex_lock(&qsee_bw_mutex);
 		if (!qseecom.qsee_bw_count) {
 			if (qseecom.qsee_sfpb_bw_count > 0)
-				ret = msm_bus_scale_client_update_request(
-					qseecom.qsee_perf_client, 3);
+				ret = qseecom_icc_update_request(3);
 			else {
 				if (qclk->ce_core_src_clk != NULL)
 					ret = __qseecom_enable_clk(CLK_QSEE);
 				if (!ret) {
-					ret =
-					msm_bus_scale_client_update_request(
-						qseecom.qsee_perf_client, 1);
+					ret = qseecom_icc_update_request(1);
 					if ((ret) &&
 						(qclk->ce_core_src_clk != NULL))
 						__qseecom_disable_clk(CLK_QSEE);
@@ -5840,15 +5824,12 @@ static int qsee_vote_for_clock(struct qseecom_dev_handle *data,
 		mutex_lock(&qsee_bw_mutex);
 		if (!qseecom.qsee_sfpb_bw_count) {
 			if (qseecom.qsee_bw_count > 0)
-				ret = msm_bus_scale_client_update_request(
-					qseecom.qsee_perf_client, 3);
+				ret = qseecom_icc_update_request(3);
 			else {
 				if (qclk->ce_core_src_clk != NULL)
 					ret = __qseecom_enable_clk(CLK_QSEE);
 				if (!ret) {
-					ret =
-					msm_bus_scale_client_update_request(
-						qseecom.qsee_perf_client, 2);
+					ret = qseecom_icc_update_request(2);
 					if ((ret) &&
 						(qclk->ce_core_src_clk != NULL))
 						__qseecom_disable_clk(CLK_QSEE);
@@ -5885,7 +5866,7 @@ static void qsee_disable_clock_vote(struct qseecom_dev_handle *data,
 
 	if (qseecom.no_clock_support)
 		return;
-	if (!qseecom.qsee_perf_client)
+	if (!qseecom.qsee_icc_path)
 		return;
 
 	switch (clk_type) {
@@ -5899,11 +5880,9 @@ static void qsee_disable_clock_vote(struct qseecom_dev_handle *data,
 
 		if (qseecom.qsee_bw_count == 1) {
 			if (qseecom.qsee_sfpb_bw_count > 0)
-				ret = msm_bus_scale_client_update_request(
-					qseecom.qsee_perf_client, 2);
+				ret = qseecom_icc_update_request(2);
 			else {
-				ret = msm_bus_scale_client_update_request(
-						qseecom.qsee_perf_client, 0);
+				ret = qseecom_icc_update_request(0);
 				if ((!ret) && (qclk->ce_core_src_clk != NULL))
 					__qseecom_disable_clk(CLK_QSEE);
 			}
@@ -5929,11 +5908,9 @@ static void qsee_disable_clock_vote(struct qseecom_dev_handle *data,
 		}
 		if (qseecom.qsee_sfpb_bw_count == 1) {
 			if (qseecom.qsee_bw_count > 0)
-				ret = msm_bus_scale_client_update_request(
-						qseecom.qsee_perf_client, 1);
+				ret = qseecom_icc_update_request(1);
 			else {
-				ret = msm_bus_scale_client_update_request(
-						qseecom.qsee_perf_client, 0);
+				ret = qseecom_icc_update_request(0);
 				if ((!ret) && (qclk->ce_core_src_clk != NULL))
 					__qseecom_disable_clk(CLK_QSEE);
 			}
@@ -8522,7 +8499,7 @@ static void __qseecom_release_disable_clk(struct qseecom_dev_handle *data)
 		if (data->mode != INACTIVE) {
 			qseecom_unregister_bus_bandwidth_needs(data);
 			if (qseecom.cumulative_mode == INACTIVE)
-				__qseecom_set_msm_bus_request(INACTIVE);
+				__qseecom_set_bus_request(INACTIVE);
 		}
 		mutex_unlock(&qsee_bw_mutex);
 	} else {
@@ -9408,11 +9385,29 @@ static int qseecom_init_bus(struct platform_device *pdev)
 	INIT_WORK(&qseecom.bw_inactive_req_ws,
 				qseecom_bw_inactive_req_work);
 	qseecom.timer_running = false;
-	qseecom.qsee_perf_client = msm_bus_scale_register_client(
-					msm_bus_cl_get_pdata(pdev));
-	if (!qseecom.qsee_perf_client) {
-		pr_err("Unable to register bus client\n");
-		return -EINVAL;
+	{
+		struct icc_path *path;
+		int count;
+
+		path = devm_of_icc_get(&pdev->dev, "crypto-mem");
+		if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+			path = devm_of_icc_get(&pdev->dev, NULL);
+		if (IS_ERR(path))
+			return PTR_ERR(path);
+
+		qseecom.qsee_icc_path = path;
+		count = of_property_count_u32_elems(pdev->dev.of_node,
+						    "qcom,bus-bw-kbps");
+		if (count >= 2 && (count % 2) == 0) {
+			unsigned int levels = min_t(unsigned int, count / 2,
+					ARRAY_SIZE(qseecom.bus_bw_kbps));
+
+			if (!of_property_read_u32_array(pdev->dev.of_node,
+					"qcom,bus-bw-kbps",
+					(u32 *)qseecom.bus_bw_kbps,
+					levels * 2))
+				qseecom.num_bus_levels = levels;
+		}
 	}
 	return 0;
 }
@@ -9421,8 +9416,8 @@ static void qseecom_deinit_bus(void)
 {
 	if (!qseecom.support_bus_scaling || qseecom.no_clock_support)
 		return;
-	msm_bus_scale_client_update_request(qseecom.qsee_perf_client, 0);
-	msm_bus_scale_unregister_client(qseecom.qsee_perf_client);
+	qseecom_icc_update_request(INACTIVE);
+	qseecom.qsee_icc_path = NULL;
 	cancel_work_sync(&qseecom.bw_inactive_req_ws);
 	timer_delete_sync(&qseecom.bw_scale_down_timer);
 }
@@ -9957,8 +9952,7 @@ static int qseecom_suspend(struct platform_device *pdev, pm_message_t state)
 	mutex_lock(&clk_access_lock);
 
 	if (qseecom.current_mode != INACTIVE) {
-		ret = msm_bus_scale_client_update_request(
-			qseecom.qsee_perf_client, INACTIVE);
+		ret = qseecom_icc_update_request(INACTIVE);
 		if (ret)
 			pr_err("Fail to scale down bus\n");
 		else
@@ -10003,8 +9997,7 @@ static int qseecom_resume(struct platform_device *pdev)
 		mode = qseecom.cumulative_mode;
 
 	if (qseecom.cumulative_mode != INACTIVE) {
-		ret = msm_bus_scale_client_update_request(
-			qseecom.qsee_perf_client, mode);
+		ret = qseecom_icc_update_request(mode);
 		if (ret)
 			pr_err("Fail to scale up bus to %d\n", mode);
 		else
