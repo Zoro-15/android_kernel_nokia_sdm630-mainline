@@ -9,10 +9,12 @@
 
 #include <linux/clk/qcom.h>
 #include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/gpio/driver.h>
 #include <linux/ktime.h>
 #include <linux/msm_kgsl.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/string.h>
@@ -55,16 +57,38 @@ static inline void gpio_free_array(const struct gpio *array, size_t num)
 		gpio_free((array++)->gpio);
 }
 
+static const char * const cam_named_gpio_con_ids[] = {
+	"mclk",
+	"cam-reset",
+	"vdig",
+};
+
+static const char * const cam_named_gpio_props[] = {
+	"mclk-gpios",
+	"cam-reset-gpios",
+	"vdig-gpios",
+};
+
 static inline int of_gpio_count(const struct device_node *np)
 {
 	int n = of_count_phandle_with_args(np, "gpios", "#gpio-cells");
+	int i, named = 0;
 
-	return n < 0 ? 0 : n;
+	if (n > 0)
+		return n;
+
+	for (i = 0; i < ARRAY_SIZE(cam_named_gpio_props); i++) {
+		if (of_property_present(np, cam_named_gpio_props[i]))
+			named++;
+	}
+
+	return named;
 }
 
 /*
- * Return the Linux GPIO number without requesting the line so shared
- * sensor/actuator/eeprom/ir_cut lookups do not fail with -EBUSY.
+ * Return the Linux GPIO number without holding the line. For named shared
+ * camera GPIOs (mclk/cam-reset/vdig), resolve via gpiod_get() so Linux 7.3's
+ * gpio-shared-proxy arbitrates access between eeprom and sensor nodes.
  */
 static inline int of_get_gpio(const struct device_node *np, int index)
 {
@@ -72,6 +96,38 @@ static inline int of_get_gpio(const struct device_node *np, int index)
 	struct gpio_device *gdev;
 	struct gpio_chip *gc;
 	int ret, offset;
+
+	if (of_count_phandle_with_args(np, "gpios", "#gpio-cells") <= 0) {
+		struct platform_device *pdev;
+		struct gpio_desc *desc;
+		int i, seen = 0;
+
+		for (i = 0; i < ARRAY_SIZE(cam_named_gpio_props); i++) {
+			if (!of_property_present(np, cam_named_gpio_props[i]))
+				continue;
+			if (seen++ == index)
+				break;
+		}
+		if (i >= ARRAY_SIZE(cam_named_gpio_props))
+			return -ENOENT;
+
+		pdev = of_find_device_by_node((struct device_node *)np);
+		if (!pdev)
+			return -EPROBE_DEFER;
+
+		desc = gpiod_get(&pdev->dev, cam_named_gpio_con_ids[i],
+				 GPIOD_ASIS);
+		if (IS_ERR(desc)) {
+			ret = PTR_ERR(desc);
+			put_device(&pdev->dev);
+			return ret;
+		}
+
+		ret = desc_to_gpio(desc);
+		gpiod_put(desc);
+		put_device(&pdev->dev);
+		return ret;
+	}
 
 	ret = of_parse_phandle_with_args(np, "gpios", "#gpio-cells",
 					 index, &args);

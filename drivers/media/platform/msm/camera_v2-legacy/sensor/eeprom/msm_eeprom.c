@@ -1150,7 +1150,13 @@ static int msm_eeprom_get_dt_data(struct msm_eeprom_ctrl_t *e_ctrl)
 			goto ERROR3;
 		}
 		for (i = 0; i < gpio_array_size; i++) {
-			gpio_array[i] = of_get_gpio(of_node, i);
+			int gpio = of_get_gpio(of_node, i);
+
+			if (gpio < 0) {
+				rc = gpio;
+				goto ERROR4;
+			}
+			gpio_array[i] = gpio;
 			CDBG("%s gpio_array[%d] = %d\n", __func__, i,
 				gpio_array[i]);
 		}

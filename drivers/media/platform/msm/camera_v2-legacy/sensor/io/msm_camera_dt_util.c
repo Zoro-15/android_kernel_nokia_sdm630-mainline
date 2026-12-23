@@ -1394,14 +1394,20 @@ int32_t msm_sensor_driver_get_gpio_data(
 		goto FREE_GPIO_CONF;
 
 	for (i = 0; i < gpio_array_size; i++) {
-		gpio_array[i] = of_get_gpio(of_node, i);
+		int gpio = of_get_gpio(of_node, i);
+
+		if (gpio < 0) {
+			rc = gpio;
+			goto FREE_GPIO_ARRAY;
+		}
+		gpio_array[i] = gpio;
 		CDBG("gpio_array[%d] = %d", i, gpio_array[i]);
 	}
 	rc = msm_camera_get_dt_gpio_req_tbl(of_node, gconf, gpio_array,
 		gpio_array_size);
 	if (rc < 0) {
 		pr_err("failed in msm_camera_get_dt_gpio_req_tbl\n");
-		goto FREE_GPIO_CONF;
+		goto FREE_GPIO_ARRAY;
 	}
 
 	rc = msm_camera_init_gpio_pin_tbl(of_node, gconf, gpio_array,
@@ -1415,6 +1421,8 @@ int32_t msm_sensor_driver_get_gpio_data(
 
 FREE_GPIO_REQ_TBL:
 	kfree(gconf->cam_gpio_req_tbl);
+FREE_GPIO_ARRAY:
+	kfree(gpio_array);
 FREE_GPIO_CONF:
 	kfree(gconf);
 	kfree(gpio_array);

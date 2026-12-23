@@ -294,9 +294,9 @@
 			     &fih_cam_sensor_rear_active>;
 		pinctrl-1 = <&cam_sensor_mclk0_suspend
 			     &fih_cam_sensor_rear_suspend>;
-		gpios = <&tlmm 32 0>,
-			<&tlmm 46 0>,
-			<&pm660l_gpios 4 0>;
+		mclk-gpios = <&tlmm 32 0>;
+		cam-reset-gpios = <&tlmm 46 0>;
+		vdig-gpios = <&pm660l_gpios 4 0>;
 		qcom,gpio-reset = <1>;
 		qcom,gpio-vdig = <2>;
 		qcom,gpio-req-tbl-num = <0 1 2>;
@@ -331,9 +331,9 @@
 			     &fih_cam_sensor_front_active>;
 		pinctrl-1 = <&cam_sensor_mclk1_suspend
 			     &fih_cam_sensor_front_suspend>;
-		gpios = <&tlmm 33 0>,
-			<&tlmm 47 0>,
-			<&pm660l_gpios 3 0>;
+		mclk-gpios = <&tlmm 33 0>;
+		cam-reset-gpios = <&tlmm 47 0>;
+		vdig-gpios = <&pm660l_gpios 3 0>;
 		qcom,gpio-reset = <1>;
 		qcom,gpio-vdig = <2>;
 		qcom,gpio-req-tbl-num = <0 1 2>;
@@ -397,9 +397,9 @@
 			     &fih_cam_sensor_rear_active>;
 		pinctrl-1 = <&cam_sensor_mclk0_suspend
 			     &fih_cam_sensor_rear_suspend>;
-		gpios = <&tlmm 32 0>,
-			<&tlmm 46 0>,
-			<&pm660l_gpios 4 0>;
+		mclk-gpios = <&tlmm 32 0>;
+		cam-reset-gpios = <&tlmm 46 0>;
+		vdig-gpios = <&pm660l_gpios 4 0>;
 		qcom,gpio-reset = <1>;
 		qcom,gpio-vdig = <2>;
 		qcom,gpio-req-tbl-num = <0 1 2>;
@@ -440,9 +440,9 @@
 			     &fih_cam_sensor_front_active>;
 		pinctrl-1 = <&cam_sensor_mclk1_suspend
 			     &fih_cam_sensor_front_suspend>;
-		gpios = <&tlmm 33 0>,
-			<&tlmm 47 0>,
-			<&pm660l_gpios 3 0>;
+		mclk-gpios = <&tlmm 33 0>;
+		cam-reset-gpios = <&tlmm 47 0>;
+		vdig-gpios = <&pm660l_gpios 3 0>;
 		qcom,gpio-reset = <1>;
 		qcom,gpio-vdig = <2>;
 		qcom,gpio-req-tbl-num = <0 1 2>;
