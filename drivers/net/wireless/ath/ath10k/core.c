@@ -2242,6 +2242,9 @@ static int ath10k_core_fetch_firmware_files(struct ath10k *ar)
 		__set_bit(ATH10K_FW_FEATURE_WOWLAN_SUPPORT, fw_file->fw_features);
 		__set_bit(ATH10K_FW_FEATURE_MGMT_TX_BY_REF, fw_file->fw_features);
 		__set_bit(ATH10K_FW_FEATURE_NON_BMI, fw_file->fw_features);
+		__set_bit(ATH10K_FW_FEATURE_NO_CHAN_STAT_EVENT, fw_file->fw_features);
+		__set_bit(ATH10K_FW_FEATURE_NO_QUIET_MODE, fw_file->fw_features);
+		__set_bit(ATH10K_FW_FEATURE_PASSIVE_SCAN_5GHZ, fw_file->fw_features);
 		fw_file->wmi_op_version = ATH10K_FW_WMI_OP_VERSION_TLV;
 		fw_file->htt_op_version = ATH10K_FW_HTT_OP_VERSION_TLV;
 		ath10k_info(ar, "using built-in WCN3990 SNOC firmware metadata (api %d)\n",
