@@ -1,4 +1,4 @@
-subdir-ccflags-y += -include $(srctree)/drivers/media/platform/msm/camera_v2-legacy/cam_k618_compat.h -Wno-error
+subdir-ccflags-y += -include $(srctree)/drivers/media/platform/msm/camera_v2-legacy/camera_compat.h -Wno-error
 subdir-ccflags-y += -I$(srctree)/drivers/misc
 subdir-ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2-legacy/pproc/cpp
 subdir-ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2-legacy/msm_buf_mgr

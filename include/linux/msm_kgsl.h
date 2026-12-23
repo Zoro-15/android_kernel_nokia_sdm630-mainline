@@ -5,6 +5,8 @@
 #ifndef _MSM_KGSL_H
 #define _MSM_KGSL_H
 
+#include <linux/types.h>
+
 #define KGSL_DEVICE_3D0 0
 
 /* Limits mitigations APIs */
