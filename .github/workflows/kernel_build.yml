@@ -10,6 +10,7 @@ on:
       - qcom-sdm660-6.18.y-android
       - staging/main
       - And-17
+      - mirror-And17
 
 permissions:
   contents: write
@@ -132,7 +133,7 @@ jobs:
           (cd AnyKernel3 && zip -r9 ../artifacts/Nokia_PL2_Mainline-Kernel.zip . -x '.git*' README.md)
 
       - name: Build Diagnostic Pre-Exec /init (Android Only)
-        if: (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17')
+        if: (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17')
         run: |
           set -e -o pipefail
           aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror \
@@ -160,7 +161,7 @@ jobs:
             echo "ERROR: ramdisk.cpio not found or empty!" && exit 1
           fi
 
-          if [ "${{ github.ref_name }}" = "And-17" ]; then
+          if [ "${{ github.ref_name }}" = "And-17" ] || [ "${{ github.ref_name }}" = "mirror-And17" ]; then
             echo "Injecting pl2_diag_init only (preserving prebuilt boot.img props, selinux, and security patch)..."
             lz4 -dc ramdisk.cpio > ramdisk_raw.cpio
             python3 scripts/pl2_diag_init/patch_ramdisk.py \
@@ -181,9 +182,9 @@ jobs:
             rm -f ramdisk_raw.cpio ramdisk_patched.cpio
           fi
 
-          BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'android' || 'recovery' }}.img"
+          BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'android' || 'recovery' }}.img"
 
-          if [ "${{ github.ref_name }}" = "And-17" ] && [ -f "prebuilts/boot.img" ]; then
+          if ( [ "${{ github.ref_name }}" = "And-17" ] || [ "${{ github.ref_name }}" = "mirror-And17" ] ) && [ -f "prebuilts/boot.img" ]; then
             echo "Repacking prebuilts/boot.img preserving exact header, cmdline, os_version, and os_patch_level..."
             python3 - artifacts/Image.gz-dtb ramdisk.cpio "$BOOT_IMG" << 'PYEOF'
           import struct, subprocess, sys
@@ -274,7 +275,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Nokia-PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }}-Artifacts
+          name: Nokia-PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }}-Artifacts
           path: |
             artifacts/bootrun*.img
             artifacts/Image.gz-dtb
@@ -290,18 +291,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'android' || 'recovery' }}-v${{ github.run_number }}
-          name: Nokia 6.1 (PL2) 6.18 [${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }}] Kernel & Boot Image #${{ github.run_number }}
+          tag_name: PL2-6.18-${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'android' || 'recovery' }}-v${{ github.run_number }}
+          name: Nokia 6.1 (PL2) 6.18 [${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }}] Kernel & Boot Image #${{ github.run_number }}
           body: |
-            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }} (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }})
+            ## Nokia 6.1 (PL2) 6.18 Kernel CI Build #${{ github.run_number }} (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }})
 
             Target: Qualcomm Snapdragon 630 (`sdm630`) - Nokia 6.1 (`PL2`).
             Repo: `${{ github.repository }}`
             Branch: `${{ github.ref_name }}` (commit `${{ github.sha }}`).
-            Boot Mode: **${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }}** (`${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
+            Boot Mode: **${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }}** (`${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'androidboot.force_normal_boot=1' || 'recovery (no force_normal_boot)' }}`).
 
             ### Artifacts Included:
-            - **`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'android' || 'recovery' }}.img`**: Flashable ${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
+            - **`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'android' || 'recovery' }}.img`**: Flashable ${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }} Boot Image (Header v0, CloverOS 4.1 ramdisk).
             - **`Image.gz-dtb`**: Kernel binary with appended `sdm630-nokia-pl2.dtb`.
             - **`Image.gz`**: Standalone compressed ARM64 kernel binary.
             - **`sdm630-nokia-pl2.dtb`**: Standalone compiled Device Tree Blob.
@@ -324,6 +325,6 @@ jobs:
           {
             echo "### GitHub Release"
             echo "- **Release Page:** [${{ steps.release.outputs.url }}](${{ steps.release.outputs.url }})"
-            echo "- **Branch / Mode:** \`${{ github.ref_name }}\` (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'Android' || 'Recovery' }})"
-            echo "- **Boot Image:** \`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'android' || 'recovery' }}.img\`"
+            echo "- **Branch / Mode:** \`${{ github.ref_name }}\` (${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'Android' || 'Recovery' }})"
+            echo "- **Boot Image:** \`bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17' || github.ref_name == 'mirror-And17') && 'android' || 'recovery' }}.img\`"
           } >> "$GITHUB_STEP_SUMMARY"
