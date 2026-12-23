@@ -4,7 +4,6 @@
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
-#include "msm-bus.h"
 #include <linux/of_platform.h>
 #include <linux/msm_kgsl.h>
 #include <linux/of_device.h>
@@ -241,14 +240,25 @@ static int kgsl_bus_scale_request(struct kgsl_device *device,
 				pwr->bus_bw_kbps[buslevel] : 0;
 
 		ret = icc_set_bw(pwr->icc_path, 0, peak);
-	} else if (pwr->pcl)
-		/* Linux bus driver scales BW */
-		ret = msm_bus_scale_client_update_request(pwr->pcl, buslevel);
+	}
 
 	if (ret)
 		dev_err(device->dev, "GPU BW scaling failure: %d\n", ret);
 
 	return ret;
+}
+
+void kgsl_pwrctrl_set_gpu_cfg_bw(struct kgsl_device *device,
+				 unsigned int level)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+
+	if (!pwr->gpu_cfg_icc)
+		return;
+
+	icc_set_bw(pwr->gpu_cfg_icc, 0,
+		   level < ARRAY_SIZE(pwr->gpu_cfg_bw_kbps) ?
+			pwr->gpu_cfg_bw_kbps[level] : 0);
 }
 
 static unsigned int kgsl_pwrctrl_get_mx_level(struct kgsl_device *device,
@@ -2430,22 +2440,6 @@ static int kgsl_pwrctrl_clk_set_rate(struct clk *grp_clk, unsigned int freq,
 	return ret;
 }
 
-static inline void _close_pcl(struct kgsl_pwrctrl *pwr)
-{
-	if (pwr->pcl)
-		msm_bus_scale_unregister_client(pwr->pcl);
-
-	pwr->pcl = 0;
-}
-
-static void _close_gpu_cfg(struct kgsl_pwrctrl *pwr)
-{
-	if (pwr->gpu_cfg)
-		msm_bus_scale_unregister_client(pwr->gpu_cfg);
-
-	pwr->gpu_cfg = 0;
-}
-
 static inline void _close_regulators(struct kgsl_pwrctrl *pwr)
 {
 	int i;
@@ -2503,59 +2497,43 @@ void kgsl_pwrctrl_disable_unused_opp(struct kgsl_device *device,
 	}
 }
 
-static bool pwrlevel_uses_ib(struct msm_bus_scale_pdata *bus_scale_table,
-				struct msm_bus_vectors *vector,
-				struct kgsl_pwrctrl *pwr, int m)
-{
-	if (bus_scale_table->usecase[pwr->pwrlevels[m].bus_freq].vectors[0].ib
-		 == vector->ib)
-		return true;
-	else
-		return false;
-}
-
 int kgsl_pwrctrl_init(struct kgsl_device *device)
 {
 	int i, k, m, n = 0, result, freq, num_icc_levels;
 	struct platform_device *pdev = device->pdev;
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
-	struct device_node *gpu_cfg_node;
-	struct msm_bus_scale_pdata *bus_scale_table = NULL;
-	struct msm_bus_scale_pdata *gpu_cfg_table;
 	struct device_node *gpubw_dev_node = NULL;
 	struct platform_device *p2dev;
+	struct icc_path *path;
 
 	num_icc_levels = of_property_count_u32_elems(pdev->dev.of_node,
 						     "qcom,bus-ib-kbps");
-	if (num_icc_levels > 0) {
-		struct icc_path *path;
-
-		path = devm_of_icc_get(&pdev->dev, "gfx-mem");
-		if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
-			path = devm_of_icc_get(&pdev->dev, "gpu-ddr");
-		if (IS_ERR(path))
-			return PTR_ERR(path);
-
-		pwr->bus_bw_kbps = devm_kcalloc(&pdev->dev, num_icc_levels,
-						sizeof(*pwr->bus_bw_kbps),
-						GFP_KERNEL);
-		if (!pwr->bus_bw_kbps)
-			return -ENOMEM;
-
-		result = of_property_read_u32_array(pdev->dev.of_node,
-						    "qcom,bus-ib-kbps",
-						    pwr->bus_bw_kbps,
-						    num_icc_levels);
-		if (result)
-			return result;
-
-		pwr->icc_path = path;
-		pwr->num_bus_levels = num_icc_levels;
-	} else {
-		bus_scale_table = kgsl_get_bus_scale_table(device);
-		if (bus_scale_table == NULL)
-			return -EINVAL;
+	if (num_icc_levels <= 0) {
+		dev_err(device->dev, "dt: missing qcom,bus-ib-kbps table\n");
+		return -EINVAL;
 	}
+
+	path = devm_of_icc_get(&pdev->dev, "gfx-mem");
+	if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+		path = devm_of_icc_get(&pdev->dev, "gpu-ddr");
+	if (IS_ERR(path))
+		return PTR_ERR(path);
+
+	pwr->bus_bw_kbps = devm_kcalloc(&pdev->dev, num_icc_levels,
+					sizeof(*pwr->bus_bw_kbps),
+					GFP_KERNEL);
+	if (!pwr->bus_bw_kbps)
+		return -ENOMEM;
+
+	result = of_property_read_u32_array(pdev->dev.of_node,
+					    "qcom,bus-ib-kbps",
+					    pwr->bus_bw_kbps,
+					    num_icc_levels);
+	if (result)
+		return result;
+
+	pwr->icc_path = path;
+	pwr->num_bus_levels = num_icc_levels;
 
 	result = _get_clocks(device);
 	if (result)
@@ -2642,21 +2620,13 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	pm_runtime_enable(&pdev->dev);
 
-	gpu_cfg_node =
-		of_get_child_by_name(device->pdev->dev.of_node,
-			"qcom,cpu-to-gpu-cfg-path");
-	if (gpu_cfg_node) {
-		gpu_cfg_table =
-			msm_bus_pdata_from_node(device->pdev, gpu_cfg_node);
-		of_node_put(gpu_cfg_node);
-		if (gpu_cfg_table)
-			pwr->gpu_cfg =
-				msm_bus_scale_register_client(gpu_cfg_table);
-
-		if (!pwr->gpu_cfg) {
-			result = -EINVAL;
-			goto error_disable_pm;
-		}
+	path = devm_of_icc_get(&pdev->dev, "gpu-cfg");
+	if (!IS_ERR_OR_NULL(path)) {
+		pwr->gpu_cfg_icc = path;
+		of_property_read_u32_array(pdev->dev.of_node,
+					   "qcom,gpu-cfg-bw-kbps",
+					   pwr->gpu_cfg_bw_kbps,
+					   ARRAY_SIZE(pwr->gpu_cfg_bw_kbps));
 	}
 
 	/* Check if gpu bandwidth vote device is defined in dts */
@@ -2665,111 +2635,46 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		gpubw_dev_node = of_parse_phandle(pdev->dev.of_node,
 					"qcom,gpubw-dev", 0);
 
-	/*
-	 * Governor support enables the gpu bus scaling via governor
-	 * and hence no need to register for bus scaling client
-	 * if gpubw-dev is defined.
-	 */
 	if (gpubw_dev_node) {
 		p2dev = of_find_device_by_node(gpubw_dev_node);
 		if (p2dev)
 			pwr->devbw = &p2dev->dev;
-	} else if (!pwr->icc_path) {
-		/*
-		 * Register for gpu bus scaling if governor support
-		 * is not enabled and gpu bus voting is to be done
-		 * from the driver.
-		 */
-		pwr->pcl = msm_bus_scale_register_client(bus_scale_table);
-		if (pwr->pcl == 0) {
-			result = -EINVAL;
-			goto error_cleanup_gpu_cfg;
-		}
 	}
 
-	if (pwr->icc_path) {
-		pwr->bus_ib = kcalloc(pwr->num_bus_levels,
-				      sizeof(*pwr->bus_ib), GFP_KERNEL);
-		if (pwr->bus_ib == NULL) {
-			result = -ENOMEM;
-			goto error_cleanup_pcl;
+	pwr->bus_ib = kcalloc(pwr->num_bus_levels,
+			      sizeof(*pwr->bus_ib), GFP_KERNEL);
+	if (pwr->bus_ib == NULL) {
+		result = -ENOMEM;
+		goto error_disable_pm;
+	}
+
+	for (i = 0; i < pwr->num_bus_levels; i++) {
+		u64 ib_bps = (u64)pwr->bus_bw_kbps[i] * 1000ULL;
+
+		if (!ib_bps)
+			continue;
+
+		if (i < KGSL_MAX_BUSLEVELS) {
+			ib_votes[i] =
+				DIV_ROUND_UP_ULL(ib_bps, 1048576) - 1;
+			if (ib_votes[i] > ib_votes[max_vote_buslevel])
+				max_vote_buslevel = i;
 		}
 
-		for (i = 0; i < pwr->num_bus_levels; i++) {
-			u64 ib_bps = (u64)pwr->bus_bw_kbps[i] * 1000ULL;
+		for (k = 0; k < n; k++)
+			if (ib_bps == pwr->bus_ib[k])
+				break;
 
-			if (!ib_bps)
-				continue;
+		if (k == n) {
+			pwr->bus_ib[k] = ib_bps;
+			n++;
+			for (m = 0; m < pwr->num_pwrlevels - 1; m++) {
+				unsigned int bf =
+					pwr->pwrlevels[m].bus_freq;
 
-			if (i < KGSL_MAX_BUSLEVELS) {
-				ib_votes[i] =
-					DIV_ROUND_UP_ULL(ib_bps, 1048576) - 1;
-				if (ib_votes[i] > ib_votes[max_vote_buslevel])
-					max_vote_buslevel = i;
-			}
-
-			for (k = 0; k < n; k++)
-				if (ib_bps == pwr->bus_ib[k])
-					break;
-
-			if (k == n) {
-				pwr->bus_ib[k] = ib_bps;
-				n++;
-				for (m = 0; m < pwr->num_pwrlevels - 1; m++) {
-					unsigned int bf =
-						pwr->pwrlevels[m].bus_freq;
-
-					if (bf < pwr->num_bus_levels &&
-					    (u64)pwr->bus_bw_kbps[bf] * 1000ULL == ib_bps)
-						pwr->bus_index[m] = k;
-				}
-			}
-		}
-	} else {
-		pwr->bus_ib = kzalloc(bus_scale_table->num_usecases *
-			sizeof(*pwr->bus_ib), GFP_KERNEL);
-		if (pwr->bus_ib == NULL) {
-			result = -ENOMEM;
-			goto error_cleanup_pcl;
-		}
-
-		/*
-		 * Pull the BW vote out of the bus table.  They will be used to
-		 * calculate the ratio between the votes.
-		 */
-		for (i = 0; i < bus_scale_table->num_usecases; i++) {
-			struct msm_bus_paths *usecase =
-					&bus_scale_table->usecase[i];
-			struct msm_bus_vectors *vector = &usecase->vectors[0];
-
-			if (vector->dst == MSM_BUS_SLAVE_EBI_CH0 &&
-					vector->ib != 0) {
-
-				if (i < KGSL_MAX_BUSLEVELS) {
-					/* Convert bytes to Mbytes. */
-					ib_votes[i] =
-						DIV_ROUND_UP_ULL(vector->ib, 1048576)
-						- 1;
-					if (ib_votes[i] > ib_votes[max_vote_buslevel])
-						max_vote_buslevel = i;
-				}
-
-				/* check for duplicate values */
-				for (k = 0; k < n; k++)
-					if (vector->ib == pwr->bus_ib[k])
-						break;
-
-				/* if this is a new ib value, save it */
-				if (k == n) {
-					pwr->bus_ib[k] = vector->ib;
-					n++;
-					/* find which pwrlevels use this ib */
-					for (m = 0; m < pwr->num_pwrlevels - 1; m++) {
-						if (pwrlevel_uses_ib(bus_scale_table,
-							vector, pwr, m))
-							pwr->bus_index[m] = k;
-					}
-				}
+				if (bf < pwr->num_bus_levels &&
+				    (u64)pwr->bus_bw_kbps[bf] * 1000ULL == ib_bps)
+					pwr->bus_index[m] = k;
 			}
 		}
 	}
@@ -2800,10 +2705,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 error_cleanup_bus_ib:
 	kfree(pwr->bus_ib);
-error_cleanup_pcl:
-	_close_pcl(pwr);
-error_cleanup_gpu_cfg:
-	_close_gpu_cfg(pwr);
 error_disable_pm:
 	pm_runtime_disable(&pdev->dev);
 error_cleanup_regulators:
@@ -2844,9 +2745,14 @@ void kgsl_pwrctrl_close(struct kgsl_device *device)
 
 	kfree(pwr->bus_ib);
 
-	_close_pcl(pwr);
-
-	_close_gpu_cfg(pwr);
+	if (pwr->icc_path) {
+		icc_set_bw(pwr->icc_path, 0, 0);
+		pwr->icc_path = NULL;
+	}
+	if (pwr->gpu_cfg_icc) {
+		icc_set_bw(pwr->gpu_cfg_icc, 0, 0);
+		pwr->gpu_cfg_icc = NULL;
+	}
 
 	if (pwr->mx_pd_dev && pwr->mx_level) {
 		dev_pm_genpd_set_performance_state(pwr->mx_pd_dev, 0);

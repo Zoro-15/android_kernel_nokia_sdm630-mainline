@@ -166,8 +166,10 @@ struct kgsl_mailbox {
  * @load_mode: GMU FW load/boot mode
  * @wakeup_pwrlevel: GPU wake up power/DCVS level in case different
  *		than default power level
- * @pcl: GPU BW scaling client
- * @ccl: CNOC BW scaling client
+ * @icc_path: GPU DDR interconnect path
+ * @bus_bw_kbps: DT-supplied GPU DDR peak bandwidth levels (kB/s)
+ * @cnoc_icc_path: GMU CNOC interconnect path
+ * @cnoc_bw_kbps: DT-supplied CNOC peak bandwidth levels (kB/s)
  * @idle_level: Minimal GPU idle power level
  * @fault_count: GMU fault count
  * @mailbox: Messages to AOP for ACD enable/disable go through this
@@ -200,8 +202,10 @@ struct gmu_device {
 	struct clk *clks[MAX_GMU_CLKS];
 	enum gmu_load_mode load_mode;
 	unsigned int wakeup_pwrlevel;
-	unsigned int pcl;
-	unsigned int ccl;
+	struct icc_path *icc_path;
+	u32 *bus_bw_kbps;
+	struct icc_path *cnoc_icc_path;
+	u32 *cnoc_bw_kbps;
 	unsigned int idle_level;
 	unsigned int fault_count;
 	struct kgsl_mailbox mailbox;

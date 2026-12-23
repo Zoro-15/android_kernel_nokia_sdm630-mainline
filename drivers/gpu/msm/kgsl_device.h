@@ -985,21 +985,6 @@ int kgsl_of_property_read_ddrtype(struct device_node *node, const char *base,
 int kgsl_query_property_list(struct kgsl_device *device, u32 *list, u32 count);
 
 /**
- * kgsl_get_bus_scale_table() - Get the bus scaling table from devicetree
- * @device: kgsl device handle
- *
- * This function will try to find the correct bus table data from the device
- * tree based on the the underlying ddr type. If no matching child is found,
- * it will fallback to the first child node containing the bus scaling data.
- * If no child is found, it will pass the current device node, hoping that
- * bus scaling data is provided as properties of the current device node.
- *
- * Return: Pointer to the structure containing the parsed bus scaling data
- */
-struct msm_bus_scale_pdata *kgsl_get_bus_scale_table(
-	struct kgsl_device *device);
-
-/**
  * struct kgsl_pwr_limit - limit structure for each client
  * @node: Local list node for the limits list
  * @level: requested power level

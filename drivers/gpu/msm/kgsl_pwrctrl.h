@@ -225,9 +225,9 @@ struct kgsl_pwrctrl {
 	unsigned long interval_timeout;
 	u64 clock_times[KGSL_MAX_PWRLEVELS];
 	struct kgsl_regulator regulators[KGSL_MAX_REGULATORS];
-	uint32_t pcl;
-	uint32_t gpu_cfg;
 	struct icc_path *icc_path;
+	struct icc_path *gpu_cfg_icc;
+	u32 gpu_cfg_bw_kbps[3];
 	u32 *bus_bw_kbps;
 	unsigned int num_bus_levels;
 	const char *irq_name;
@@ -274,6 +274,8 @@ struct kgsl_pwrctrl {
 	unsigned int mx_level;
 };
 
+void kgsl_pwrctrl_set_gpu_cfg_bw(struct kgsl_device *device,
+				 unsigned int level);
 int kgsl_pwrctrl_init(struct kgsl_device *device);
 void kgsl_pwrctrl_close(struct kgsl_device *device);
 void kgsl_timer(struct timer_list *t);
