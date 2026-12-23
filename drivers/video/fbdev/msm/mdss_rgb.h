@@ -57,7 +57,6 @@ struct mdss_rgb_data {
 	void *mdp_clk_handle;
 
 	/* Data bus(AXI) scale settings */
-	struct msm_bus_scale_pdata *bus_scale_table;
 	u32 bus_handle;
 	u32 bus_refcount;
 

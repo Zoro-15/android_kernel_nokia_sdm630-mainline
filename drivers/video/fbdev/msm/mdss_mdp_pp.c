@@ -9,8 +9,6 @@
 #include <linux/uaccess.h>
 #include <linux/spinlock.h>
 #include <linux/delay.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
 #include "mdss_mdp_pp_cache_config.h"
 
 struct mdp_csc_cfg mdp_csc_8bit_convert[MDSS_MDP_MAX_CSC] = {
