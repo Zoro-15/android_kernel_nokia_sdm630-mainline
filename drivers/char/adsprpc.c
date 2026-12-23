@@ -40,6 +40,7 @@
 #include <linux/pm_qos.h>
 #include <linux/stat.h>
 #include <linux/cpumask.h>
+#include <linux/remoteproc/qcom_rproc.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/fastrpc.h>
@@ -5062,6 +5063,15 @@ static long fastrpc_device_compat_ioctl(struct file *file, unsigned int cmd,
 }
 #endif
 
+static const char *fastrpc_ssr_name(const char *subsys)
+{
+	if (!strcmp(subsys, "adsp"))
+		return "lpass";
+	if (!strcmp(subsys, "modem"))
+		return "mpss";
+	return subsys;
+}
+
 static int fastrpc_restart_notifier_cb(struct notifier_block *nb,
 					unsigned long code,
 					void *data)
@@ -5070,19 +5080,18 @@ static int fastrpc_restart_notifier_cb(struct notifier_block *nb,
 	struct fastrpc_channel_ctx *ctx;
 	struct fastrpc_file *fl;
 	struct hlist_node *n;
-	struct notif_data *notifdata = (struct notif_data *)data;
 	int cid = -1;
 
 	ctx = container_of(nb, struct fastrpc_channel_ctx, nb);
 	cid = ctx - &me->channel[0];
-	if (code == SUBSYS_BEFORE_SHUTDOWN) {
+	if (code == QCOM_SSR_BEFORE_SHUTDOWN) {
 		pr_info("adsprpc: %s: %s subsystem is restarting\n",
 			__func__, gcinfo[cid].subsys);
 		mutex_lock(&me->channel[cid].smd_mutex);
 		ctx->ssrcount++;
 		ctx->subsystemstate = SUBSYSTEM_RESTARTING;
 		mutex_unlock(&me->channel[cid].smd_mutex);
-	} else if (code == SUBSYS_AFTER_SHUTDOWN) {
+	} else if (code == QCOM_SSR_AFTER_SHUTDOWN) {
 		pr_info("adsprpc: %s: %s subsystem is down\n",
 			__func__, gcinfo[cid].subsys);
 		spin_lock(&me->hlock);
@@ -5093,22 +5102,7 @@ static int fastrpc_restart_notifier_cb(struct notifier_block *nb,
 		}
 		spin_unlock(&me->hlock);
 		ctx->subsystemstate = SUBSYSTEM_DOWN;
-	} else if (code == SUBSYS_RAMDUMP_NOTIFICATION) {
-		if (cid == RH_CID) {
-			if (me->ramdump_handle)
-				me->channel[RH_CID].ramdumpenabled = 1;
-		}
-		pr_info("adsprpc: %s: received RAMDUMP notification for %s\n",
-			__func__, gcinfo[cid].subsys);
-	} else if (code == SUBSYS_BEFORE_POWERUP) {
-		if (cid == RH_CID && notifdata->enable_ramdump) {
-			if (me->ramdump_handle && me->channel[RH_CID]
-					.ramdumpenabled) {
-				me->enable_ramdump = true;
-			me->channel[RH_CID].ramdumpenabled = 0;
-			}
-		}
-	} else if (code == SUBSYS_AFTER_POWERUP) {
+	} else if (code == QCOM_SSR_AFTER_POWERUP) {
 		pr_info("adsprpc: %s: %s subsystem is up\n",
 			__func__, gcinfo[cid].subsys);
 		ctx->subsystemstate = SUBSYSTEM_UP;
@@ -5794,11 +5788,11 @@ static int __init fastrpc_device_init(void)
 		me->channel[i].ramdumpenabled = 0;
 		me->channel[i].rh_dump_dev = NULL;
 		me->channel[i].nb.notifier_call = fastrpc_restart_notifier_cb;
-		me->channel[i].handle = subsys_notif_register_notifier(
-							gcinfo[i].subsys,
-							&me->channel[i].nb);
+		me->channel[i].handle = qcom_register_ssr_notifier(
+					fastrpc_ssr_name(gcinfo[i].subsys),
+					&me->channel[i].nb);
 		if (IS_ERR_OR_NULL(me->channel[i].handle))
-			pr_warn("adsprpc: %s: SSR notifier register failed for %s with err %d\n",
+			pr_warn("adsprpc: %s: SSR notifier register failed for %s with err %ld\n",
 				__func__, gcinfo[i].subsys,
 				PTR_ERR(me->channel[i].handle));
 		else
@@ -5824,9 +5818,9 @@ static int __init fastrpc_device_init(void)
 	return 0;
 device_create_bail:
 	for (i = 0; i < NUM_CHANNELS; i++) {
-		if (me->channel[i].handle)
-			subsys_notif_unregister_notifier(me->channel[i].handle,
-							&me->channel[i].nb);
+		if (!IS_ERR_OR_NULL(me->channel[i].handle))
+			qcom_unregister_ssr_notifier(me->channel[i].handle,
+						     &me->channel[i].nb);
 	}
 	if (!IS_ERR_OR_NULL(dev))
 		device_destroy(me->class, MKDEV(MAJOR(me->dev_no),
@@ -5857,8 +5851,9 @@ static void __exit fastrpc_device_exit(void)
 			continue;
 		if (me->channel[i].ipc_log_ctx)
 			ipc_log_context_destroy(me->channel[i].ipc_log_ctx);
-		subsys_notif_unregister_notifier(me->channel[i].handle,
-						&me->channel[i].nb);
+		if (!IS_ERR_OR_NULL(me->channel[i].handle))
+			qcom_unregister_ssr_notifier(me->channel[i].handle,
+						     &me->channel[i].nb);
 	}
 
 	/* Destroy the secure and non secure devices */
