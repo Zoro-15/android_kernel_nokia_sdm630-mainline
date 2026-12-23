@@ -339,7 +339,7 @@
 		compatible = "goodix,gt1152", "goodix,gt1151";
 		reg = <0x5d>;
 		interrupt-parent = <&tlmm>;
-		interrupts = <67 IRQ_TYPE_EDGE_RISING>;
+		interrupts = <67 IRQ_TYPE_NONE>;
 		irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
 		reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
 		AVDD28-supply = <&vreg_l6b_3p3>;
