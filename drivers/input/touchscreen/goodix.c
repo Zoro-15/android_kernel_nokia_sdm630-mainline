@@ -1534,7 +1534,7 @@ static int goodix_gt1x_send_cmd(struct goodix_ts_data *ts, u8 cmd, u8 data)
 static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
 {
 	u8 rb[5];
-	int error;
+	int retry, error = -EIO;
 
 	if (!ts->client->irq)
 		return -ENODEV;
@@ -1545,17 +1545,23 @@ static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
 	 * GT1x/GT1152 requires a 2's-complement checksum at 0x8041..0x8042
 	 * before writing the command to 0x8040 (sum(0x8040..0x8042) == 0).
 	 * GT9x writes the command check byte to 0x8046 instead.
+	 * Retry briefly for shared-reset incell panels still settling.
 	 */
-	if (ts->chip->gesture_reg == GOODIX_GT1X_REG_GESTURE) {
-		error = goodix_gt1x_send_cmd(ts, GOODIX_CMD_GESTURE, 0);
-	} else {
-		error = goodix_i2c_write_u8(ts->client,
-					    GOODIX_REG_COMMAND_CHECK,
-					    GOODIX_CMD_GESTURE);
-		if (!error)
+	for (retry = 0; retry < 3; retry++) {
+		if (ts->chip->gesture_reg == GOODIX_GT1X_REG_GESTURE) {
+			error = goodix_gt1x_send_cmd(ts, GOODIX_CMD_GESTURE, 0);
+		} else {
 			error = goodix_i2c_write_u8(ts->client,
-						    GOODIX_REG_COMMAND,
+						    GOODIX_REG_COMMAND_CHECK,
 						    GOODIX_CMD_GESTURE);
+			if (!error)
+				error = goodix_i2c_write_u8(ts->client,
+							    GOODIX_REG_COMMAND,
+							    GOODIX_CMD_GESTURE);
+		}
+		if (!error)
+			break;
+		msleep(20);
 	}
 	if (error)
 		goto err_enable_irq;

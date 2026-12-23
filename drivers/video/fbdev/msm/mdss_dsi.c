@@ -483,6 +483,7 @@ static int mdss_dsi_panel_power_on(struct mdss_panel_data *pdata)
                 gpio_set_value(ctrl_pdata->rst_gpio, 0);
                 udelay(5 * 1000);
                 gpio_set_value(ctrl_pdata->rst_gpio, 1);
+                msleep(100);
             }
             hlt_tp_lcm_resume();
         } else if (panel_id == FIH_FT8716U_1080P_CTC_VIDEO_PANEL && gdouble_tap_enable) {
