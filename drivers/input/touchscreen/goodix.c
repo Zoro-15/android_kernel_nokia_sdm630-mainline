@@ -1518,8 +1518,22 @@ static void goodix_disable_regulators(void *arg)
 	regulator_disable(ts->avdd28);
 }
 
+static int goodix_gt1x_send_cmd(struct goodix_ts_data *ts, u8 cmd, u8 data)
+{
+	u8 buf[2] = { data, (u8)(0 - cmd - data) };
+	int error;
+
+	error = goodix_i2c_write(ts->client, GOODIX_REG_COMMAND + 1,
+				 buf, sizeof(buf));
+	if (error)
+		return error;
+
+	return goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND, cmd);
+}
+
 static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
 {
+	u8 rb[5];
 	int error;
 
 	if (!ts->client->irq)
@@ -1527,13 +1541,22 @@ static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
 
 	goodix_disable_irq(ts);
 
-	error = goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND_CHECK,
-				    GOODIX_CMD_GESTURE);
-	if (error)
-		goto err_enable_irq;
-
-	error = goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND,
-				    GOODIX_CMD_GESTURE);
+	/*
+	 * GT1x/GT1152 requires a 2's-complement checksum at 0x8041..0x8042
+	 * before writing the command to 0x8040 (sum(0x8040..0x8042) == 0).
+	 * GT9x writes the command check byte to 0x8046 instead.
+	 */
+	if (ts->chip->gesture_reg == GOODIX_GT1X_REG_GESTURE) {
+		error = goodix_gt1x_send_cmd(ts, GOODIX_CMD_GESTURE, 0);
+	} else {
+		error = goodix_i2c_write_u8(ts->client,
+					    GOODIX_REG_COMMAND_CHECK,
+					    GOODIX_CMD_GESTURE);
+		if (!error)
+			error = goodix_i2c_write_u8(ts->client,
+						    GOODIX_REG_COMMAND,
+						    GOODIX_CMD_GESTURE);
+	}
 	if (error)
 		goto err_enable_irq;
 
@@ -1550,6 +1573,12 @@ static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
 	}
 
 	msleep(58);
+	if (!goodix_i2c_read(ts->client, GOODIX_REG_COMMAND, rb, sizeof(rb)))
+		dev_info(&ts->client->dev,
+			 "entered gesture mode (0x8040=%*ph)\n",
+			 (int)sizeof(rb), rb);
+	else
+		dev_info(&ts->client->dev, "entered gesture mode\n");
 	return 0;
 
 err_enable_irq:
