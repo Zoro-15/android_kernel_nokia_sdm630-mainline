@@ -121,9 +121,11 @@ struct mdss_rot_file_private {
 	struct file *file;
 };
 
+struct icc_path;
+
 struct mdss_rot_bus_data_type {
-	struct msm_bus_scale_pdata *bus_scale_pdata;
-	u32 bus_hdl;
+	struct icc_path *icc_path;
+	u32 reg_bus_kbps;
 	u32 curr_bw_uc_idx;
 	u64 curr_quota_val;
 };

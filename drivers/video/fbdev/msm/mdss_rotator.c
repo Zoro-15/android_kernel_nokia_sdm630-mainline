@@ -10,8 +10,7 @@
 #include <linux/uaccess.h>
 #include <linux/of.h>
 #include <linux/clk.h>
-#include <linux/msm-bus.h>
-#include <linux/msm-bus-board.h>
+#include <linux/interconnect.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sync_file.h>
 #include <linux/pm_runtime.h>
@@ -39,41 +38,18 @@
 #define CLASS_NAME "rotator"
 #define DRIVER_NAME "mdss_rotator"
 
-#define MDP_REG_BUS_VECTOR_ENTRY(ab_val, ib_val)	\
-	{						\
-		.src = MSM_BUS_MASTER_AMPSS_M0,		\
-		.dst = MSM_BUS_SLAVE_DISPLAY_CFG,	\
-		.ab = (ab_val),				\
-		.ib = (ib_val),				\
-	}
-
-#define BUS_VOTE_19_MHZ 153600000
-
-static struct msm_bus_vectors rot_reg_bus_vectors[] = {
-	MDP_REG_BUS_VECTOR_ENTRY(0, 0),
-	MDP_REG_BUS_VECTOR_ENTRY(0, BUS_VOTE_19_MHZ),
-};
-static struct msm_bus_paths rot_reg_bus_usecases[ARRAY_SIZE(
-		rot_reg_bus_vectors)];
-static struct msm_bus_scale_pdata rot_reg_bus_scale_table = {
-	.usecase = rot_reg_bus_usecases,
-	.num_usecases = ARRAY_SIZE(rot_reg_bus_usecases),
-	.name = "mdss_rot_reg",
-	.active_only = 1,
-};
-
 static struct mdss_rot_mgr *rot_mgr;
 static void mdss_rotator_wq_handler(struct work_struct *work);
 
 static int mdss_rotator_bus_scale_set_quota(struct mdss_rot_bus_data_type *bus,
 		u64 quota)
 {
-	int new_uc_idx;
 	int ret;
+	u32 avg_kbps;
 
-	if (bus->bus_hdl < 1) {
-		pr_err("invalid bus handle %d\n", bus->bus_hdl);
-		return -EINVAL;
+	if (!bus->icc_path) {
+		pr_debug("bus scaling not enabled\n");
+		return 0;
 	}
 
 	if (bus->curr_quota_val == quota) {
@@ -81,42 +57,15 @@ static int mdss_rotator_bus_scale_set_quota(struct mdss_rot_bus_data_type *bus,
 		return 0;
 	}
 
-	if (!quota) {
-		new_uc_idx = 0;
-	} else {
-		struct msm_bus_vectors *vect = NULL;
-		struct msm_bus_scale_pdata *bw_table =
-			bus->bus_scale_pdata;
-		u64 port_quota = quota;
-		u32 total_axi_port_cnt;
-		int i;
-
-		new_uc_idx = (bus->curr_bw_uc_idx %
-			(bw_table->num_usecases - 1)) + 1;
-
-		total_axi_port_cnt = bw_table->usecase[new_uc_idx].num_paths;
-		if (total_axi_port_cnt == 0) {
-			pr_err("Number of bw paths is 0\n");
-			return -ENODEV;
-		}
-		do_div(port_quota, total_axi_port_cnt);
-
-		for (i = 0; i < total_axi_port_cnt; i++) {
-			vect = &bw_table->usecase[new_uc_idx].vectors[i];
-			vect->ab = port_quota;
-			vect->ib = 0;
-		}
-	}
-	bus->curr_bw_uc_idx = new_uc_idx;
+	avg_kbps = quota ? (u32)div_u64(quota, 1000) : 0;
 	bus->curr_quota_val = quota;
 
-	pr_debug("uc_idx=%d quota=%llu\n", new_uc_idx, quota);
-	MDSS_XLOG(new_uc_idx, ((quota >> 32) & 0xFFFFFFFF),
+	pr_debug("quota=%llu avg_kbps=%u\n", quota, avg_kbps);
+	MDSS_XLOG(avg_kbps, ((quota >> 32) & 0xFFFFFFFF),
 		(quota & 0xFFFFFFFF));
-	ATRACE_BEGIN("msm_bus_scale_req_rot");
-	ret = msm_bus_scale_client_update_request(bus->bus_hdl,
-		new_uc_idx);
-	ATRACE_END("msm_bus_scale_req_rot");
+	ATRACE_BEGIN("icc_set_bw_rot");
+	ret = icc_set_bw(bus->icc_path, avg_kbps, 0);
+	ATRACE_END("icc_set_bw_rot");
 	return ret;
 }
 
@@ -125,7 +74,7 @@ static int mdss_rotator_enable_reg_bus(struct mdss_rot_mgr *mgr, u64 quota)
 	int ret = 0, changed = 0;
 	u32 usecase_ndx = 0;
 
-	if (!mgr || !mgr->reg_bus.bus_hdl)
+	if (!mgr || !mgr->reg_bus.icc_path)
 		return 0;
 
 	if (quota)
@@ -137,13 +86,14 @@ static int mdss_rotator_enable_reg_bus(struct mdss_rot_mgr *mgr, u64 quota)
 	}
 
 	pr_debug("%s, changed=%d register bus %s\n", __func__, changed,
-		quota ? "Enable":"Disable");
+		quota ? "Enable" : "Disable");
 
 	if (changed) {
-		ATRACE_BEGIN("msm_bus_scale_req_rot_reg");
-		ret = msm_bus_scale_client_update_request(mgr->reg_bus.bus_hdl,
-			usecase_ndx);
-		ATRACE_END("msm_bus_scale_req_rot_reg");
+		u32 peak_kbps = usecase_ndx ? mgr->reg_bus.reg_bus_kbps : 0;
+
+		ATRACE_BEGIN("icc_set_bw_rot_reg");
+		ret = icc_set_bw(mgr->reg_bus.icc_path, 0, peak_kbps);
+		ATRACE_END("icc_set_bw_rot_reg");
 	}
 
 	return ret;
@@ -319,19 +269,7 @@ static int mdss_rotator_clk_ctrl(struct mdss_rot_mgr *mgr, int enable)
 		if (!enable)
 			clk_set_min_rate(mgr->rot_clk[MDSS_CLK_ROTATOR_CORE], 0);
 		mutex_lock(&mgr->bus_lock);
-		if (enable) {
-			/* Active+Sleep */
-			msm_bus_scale_client_update_context(
-				mgr->data_bus.bus_hdl, false,
-				mgr->data_bus.curr_bw_uc_idx);
-			trace_rotator_bw_ao_as_context(0);
-		} else {
-			/* Active Only */
-			msm_bus_scale_client_update_context(
-				mgr->data_bus.bus_hdl, true,
-				mgr->data_bus.curr_bw_uc_idx);
-			trace_rotator_bw_ao_as_context(1);
-		}
+		trace_rotator_bw_ao_as_context(enable ? 0 : 1);
 		mutex_unlock(&mgr->bus_lock);
 	}
 	mutex_unlock(&mgr->clk_lock);
@@ -2665,47 +2603,42 @@ static const struct file_operations mdss_rotator_fops = {
 static int mdss_rotator_parse_dt_bus(struct mdss_rot_mgr *mgr,
 	struct platform_device *dev)
 {
-	struct device_node *node;
-	int ret = 0, i;
+	struct icc_path *path;
 	bool register_bus_needed;
-	int usecases;
+	u32 reg_bw_kbps = 0;
 
-	mgr->data_bus.bus_scale_pdata = msm_bus_cl_get_pdata(dev);
-	if (IS_ERR_OR_NULL(mgr->data_bus.bus_scale_pdata)) {
-		ret = PTR_ERR(mgr->data_bus.bus_scale_pdata);
-		if (!ret) {
-			ret = -EINVAL;
-			pr_err("msm_bus_cl_get_pdata failed. ret=%d\n", ret);
-			mgr->data_bus.bus_scale_pdata = NULL;
-		}
+	path = devm_of_icc_get(&dev->dev, "rotator-mem");
+	if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+		path = devm_of_icc_get(&dev->dev, NULL);
+	if (IS_ERR(path)) {
+		if (PTR_ERR(path) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		pr_debug("rotator data interconnect not available: %ld\n",
+			 PTR_ERR(path));
+		mgr->data_bus.icc_path = NULL;
+	} else {
+		mgr->data_bus.icc_path = path;
 	}
 
 	register_bus_needed = of_property_read_bool(dev->dev.of_node,
 		"qcom,mdss-has-reg-bus");
 	if (register_bus_needed) {
-		node = of_get_child_by_name(
-			    dev->dev.of_node, "qcom,mdss-rot-reg-bus");
-		if (!node) {
-			mgr->reg_bus.bus_scale_pdata = &rot_reg_bus_scale_table;
-			usecases = mgr->reg_bus.bus_scale_pdata->num_usecases;
-			for (i = 0; i < usecases; i++) {
-				rot_reg_bus_usecases[i].num_paths = 1;
-				rot_reg_bus_usecases[i].vectors =
-					&rot_reg_bus_vectors[i];
-			}
+		path = devm_of_icc_get(&dev->dev, "display-cfg");
+		if (IS_ERR(path)) {
+			if (PTR_ERR(path) == -EPROBE_DEFER)
+				return -EPROBE_DEFER;
+			pr_debug("rotator reg interconnect not available: %ld\n",
+				 PTR_ERR(path));
+			mgr->reg_bus.icc_path = NULL;
 		} else {
-			mgr->reg_bus.bus_scale_pdata =
-				msm_bus_pdata_from_node(dev, node);
-			if (IS_ERR_OR_NULL(mgr->reg_bus.bus_scale_pdata)) {
-				ret = PTR_ERR(mgr->reg_bus.bus_scale_pdata);
-				if (!ret)
-					ret = -EINVAL;
-				pr_err("reg_rot_bus failed rc=%d\n", ret);
-				mgr->reg_bus.bus_scale_pdata = NULL;
-			}
+			mgr->reg_bus.icc_path = path;
+			of_property_read_u32(dev->dev.of_node,
+					     "qcom,reg-bus-bw-kbps",
+					     &reg_bw_kbps);
+			mgr->reg_bus.reg_bus_kbps = reg_bw_kbps;
 		}
 	}
-	return ret;
+	return 0;
 }
 
 static int mdss_rotator_parse_dt(struct mdss_rot_mgr *mgr,
@@ -2812,46 +2745,15 @@ error:
 
 static void mdss_rotator_bus_scale_unregister(struct mdss_rot_mgr *mgr)
 {
-	pr_debug("unregister bus_hdl=%x, reg_bus_hdl=%x\n",
-		mgr->data_bus.bus_hdl, mgr->reg_bus.bus_hdl);
-
-	if (mgr->data_bus.bus_hdl)
-		msm_bus_scale_unregister_client(mgr->data_bus.bus_hdl);
-
-	if (mgr->reg_bus.bus_hdl)
-		msm_bus_scale_unregister_client(mgr->reg_bus.bus_hdl);
-}
-
-static int mdss_rotator_bus_scale_register(struct mdss_rot_mgr *mgr)
-{
-	if (!mgr->data_bus.bus_scale_pdata) {
-		pr_err("Scale table is NULL\n");
-		return -EINVAL;
+	if (mgr->data_bus.icc_path) {
+		icc_set_bw(mgr->data_bus.icc_path, 0, 0);
+		mgr->data_bus.icc_path = NULL;
 	}
 
-	mgr->data_bus.bus_hdl =
-		msm_bus_scale_register_client(
-		mgr->data_bus.bus_scale_pdata);
-	if (!mgr->data_bus.bus_hdl) {
-		pr_err("bus_client register failed\n");
-		return -EINVAL;
+	if (mgr->reg_bus.icc_path) {
+		icc_set_bw(mgr->reg_bus.icc_path, 0, 0);
+		mgr->reg_bus.icc_path = NULL;
 	}
-	pr_debug("registered bus_hdl=%x\n", mgr->data_bus.bus_hdl);
-
-	if (mgr->reg_bus.bus_scale_pdata) {
-		mgr->reg_bus.bus_hdl =
-			msm_bus_scale_register_client(
-			mgr->reg_bus.bus_scale_pdata);
-		if (!mgr->reg_bus.bus_hdl) {
-			pr_err("register bus_client register failed\n");
-			mdss_rotator_bus_scale_unregister(mgr);
-			return -EINVAL;
-		}
-		pr_debug("registered register bus_hdl=%x\n",
-			mgr->reg_bus.bus_hdl);
-	}
-
-	return 0;
 }
 
 static int mdss_rotator_clk_register(struct platform_device *pdev,
@@ -2896,10 +2798,6 @@ static int mdss_rotator_res_init(struct platform_device *pdev,
 
 	ret = mdss_rotator_clk_register(pdev, mgr,
 		"rot_core_clk", MDSS_CLK_ROTATOR_CORE);
-	if (ret)
-		goto error;
-
-	ret = mdss_rotator_bus_scale_register(mgr);
 	if (ret)
 		goto error;
 
