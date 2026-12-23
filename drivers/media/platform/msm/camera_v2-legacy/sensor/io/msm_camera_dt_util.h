@@ -15,7 +15,6 @@
 
 #include <soc/qcom/camera2.h>
 #include <linux/gpio.h>
-#include <linux/of_gpio.h>
 #include <linux/of.h>
 #include "msm_camera_i2c.h"
 #include "cam_soc_api.h"

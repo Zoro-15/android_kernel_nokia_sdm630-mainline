@@ -25,7 +25,6 @@
 #include <linux/uaccess.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
-#include <linux/of_gpio.h>
 #include <linux/gpio.h>
 #include <soc/qcom/camera2.h>
 #include <media/msm_cam_sensor.h>

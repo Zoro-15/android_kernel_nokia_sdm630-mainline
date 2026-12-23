@@ -2997,7 +2997,8 @@ static int mdss_mdp_probe(struct platform_device *pdev)
 	mdss_mdp_hw.ptr = mdata;
 
 	/* export misc. interrupts to external driver */
-	mdata->irq_domain = irq_domain_add_linear(pdev->dev.of_node, 64,
+	mdata->irq_domain = irq_domain_create_linear(
+			of_fwnode_handle(pdev->dev.of_node), 64,
 			&mdss_irq_domain_ops, mdata);
 	if (!mdata->irq_domain) {
 		pr_err("unable to add linear domain\n");

@@ -5,7 +5,7 @@
 
 #include <linux/kthread.h>
 #include <linux/notifier.h>
-#include <linux/pagevec.h>
+#include <linux/folio_batch.h>
 #include <linux/shmem_fs.h>
 #include <linux/swap.h>
 
@@ -312,7 +312,7 @@ static int kgsl_reclaim_callback(struct notifier_block *nb,
 					page_folio(memdesc->pages[i]));
 				memdesc->pages[i] = NULL;
 				spin_unlock(&memdesc->lock);
-				if (folio_batch_count(&pvec) == PAGEVEC_SIZE)
+				if (folio_batch_count(&pvec) == FOLIO_BATCH_SIZE)
 					kgsl_release_page_vec(&pvec);
 			}
 			if (folio_batch_count(&pvec))

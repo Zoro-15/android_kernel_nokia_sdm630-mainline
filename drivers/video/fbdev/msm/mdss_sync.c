@@ -44,7 +44,7 @@ static struct mdss_fence *to_mdss_fence(struct dma_fence *fence)
  */
 static struct mdss_timeline *to_mdss_timeline(struct dma_fence *fence)
 {
-	return container_of(fence->lock, struct mdss_timeline, lock);
+	return container_of(dma_fence_spinlock(fence), struct mdss_timeline, lock);
 }
 
 /*

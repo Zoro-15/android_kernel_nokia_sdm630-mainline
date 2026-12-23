@@ -7,7 +7,7 @@
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of_device.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/gpio.h>
 #include <linux/err.h>
 #include <linux/regulator/consumer.h>
@@ -4563,6 +4563,21 @@ static int mdss_dsi_parse_ctrl_params(struct platform_device *ctrl_pdev,
 
 }
 
+static int mdss_dsi_of_get_gpio(struct device_node *np, const char *con_id)
+{
+	struct gpio_desc *desc;
+	int gpio;
+
+	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), con_id, 0,
+				      GPIOD_ASIS, NULL);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+
+	gpio = desc_to_gpio(desc);
+	gpiod_put(desc);
+	return gpio;
+}
+
 static int mdss_dsi_parse_gpio_params(struct platform_device *ctrl_pdev,
 	struct mdss_dsi_ctrl_pdata *ctrl_pdata)
 {
@@ -4573,25 +4588,25 @@ static int mdss_dsi_parse_gpio_params(struct platform_device *ctrl_pdev,
 	struct mdss_panel_data *pdata = &ctrl_pdata->panel_data;
 
 	if (ctrl_pdata->disp_en_gpio <= 0) {
-		ctrl_pdata->disp_en_gpio = of_get_named_gpio(
+		ctrl_pdata->disp_en_gpio = mdss_dsi_of_get_gpio(
 			ctrl_pdev->dev.of_node,
-			"qcom,platform-enable-gpio", 0);
+			"qcom,platform-enable");
 
 		if (!gpio_is_valid(ctrl_pdata->disp_en_gpio))
 			pr_debug("%s:%d, Disp_en gpio not specified\n",
 					__func__, __LINE__);
 	}
 
-	ctrl_pdata->disp_te_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
-		"qcom,platform-te-gpio", 0);
+	ctrl_pdata->disp_te_gpio = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+		"qcom,platform-te");
 
 	if (!gpio_is_valid(ctrl_pdata->disp_te_gpio))
 		pr_err("%s:%d, TE gpio not specified\n",
 						__func__, __LINE__);
 	pdata->panel_te_gpio = ctrl_pdata->disp_te_gpio;
 
-	ctrl_pdata->bklt_en_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
-		"qcom,platform-bklight-en-gpio", 0);
+	ctrl_pdata->bklt_en_gpio = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+		"qcom,platform-bklight-en");
 	if (!gpio_is_valid(ctrl_pdata->bklt_en_gpio))
 		pr_info("%s: bklt_en gpio not specified\n", __func__);
 
@@ -4599,8 +4614,8 @@ static int mdss_dsi_parse_gpio_params(struct platform_device *ctrl_pdev,
 			of_property_read_bool(ctrl_pdev->dev.of_node,
 				"qcom,platform-bklight-en-gpio-invert");
 
-	ctrl_pdata->avdd_en_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
-			"qcom,platform-avdd-en-gpio", 0);
+	ctrl_pdata->avdd_en_gpio = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+			"qcom,platform-avdd-en");
 	if (!gpio_is_valid(ctrl_pdata->avdd_en_gpio))
 		pr_info("%s: avdd_en gpio not specified\n", __func__);
 
@@ -4608,27 +4623,27 @@ static int mdss_dsi_parse_gpio_params(struct platform_device *ctrl_pdev,
 			of_property_read_bool(ctrl_pdev->dev.of_node,
 				"qcom,platform-avdd-en-gpio-invert");
 
-	ctrl_pdata->rst_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
-			 "qcom,platform-reset-gpio", 0);
+	ctrl_pdata->rst_gpio = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+			 "qcom,platform-reset");
 	if (!gpio_is_valid(ctrl_pdata->rst_gpio))
 		pr_err("%s:%d, reset gpio not specified\n",
 						__func__, __LINE__);
 
-	ctrl_pdata->lcd_mode_sel_gpio = of_get_named_gpio(
-			ctrl_pdev->dev.of_node, "qcom,panel-mode-gpio", 0);
+	ctrl_pdata->lcd_mode_sel_gpio = mdss_dsi_of_get_gpio(
+			ctrl_pdev->dev.of_node, "qcom,panel-mode");
 	if (!gpio_is_valid(ctrl_pdata->lcd_mode_sel_gpio)) {
 		pr_debug("%s:%d mode gpio not specified\n", __func__, __LINE__);
 		ctrl_pdata->lcd_mode_sel_gpio = -EINVAL;
 	}
 
-	ctrl_pdata->tp_rst_gpio = of_get_named_gpio(ctrl_pdev->dev.of_node,
-			"fih,tp-reset-gpio", 0);
+	ctrl_pdata->tp_rst_gpio = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+			"fih,tp-reset");
 	if (!gpio_is_valid(ctrl_pdata->tp_rst_gpio))
 		pr_debug("%s:%d tp reset gpio not specified\n",
 			__func__, __LINE__);
 
-	ctrl_pdata->iovdd_enable = of_get_named_gpio(ctrl_pdev->dev.of_node,
-			"fih,LCM-IOVDD-ENABLE-gpio", 0);
+	ctrl_pdata->iovdd_enable = mdss_dsi_of_get_gpio(ctrl_pdev->dev.of_node,
+			"fih,LCM-IOVDD-ENABLE");
 	if (gpio_is_valid(ctrl_pdata->iovdd_enable)) {
 		if (devm_gpio_request_one(&ctrl_pdev->dev,
 				ctrl_pdata->iovdd_enable,

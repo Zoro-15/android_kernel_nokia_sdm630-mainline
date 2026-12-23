@@ -5970,12 +5970,8 @@ ctl_stop:
 			atomic_dec(&mdp5_data->mdata->active_intf_cnt);
 
 			if (!mdp5_data->mdata->idle_pc_enabled ||
-				(mfd->panel_info->type != MIPI_CMD_PANEL)) {
-				rc = pm_runtime_put(&mfd->pdev->dev);
-				if (rc)
-					pr_err("unable to suspend w/pm_runtime_put (%d)\n",
-						rc);
-			}
+				(mfd->panel_info->type != MIPI_CMD_PANEL))
+				pm_runtime_put(&mfd->pdev->dev);
 		}
 	}
 	mutex_unlock(&mdp5_data->ov_lock);
@@ -5987,9 +5983,7 @@ ctl_stop:
 
 end:
 	/* Release the last reference to the runtime device */
-	rc = pm_runtime_put(&mfd->pdev->dev);
-	if (rc)
-		pr_err("unable to suspend w/pm_runtime_put (%d)\n", rc);
+	pm_runtime_put(&mfd->pdev->dev);
 
 	return rc;
 }

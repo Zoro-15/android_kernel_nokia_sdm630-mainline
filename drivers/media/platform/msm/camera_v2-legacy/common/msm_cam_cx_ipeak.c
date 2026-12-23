@@ -14,7 +14,6 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/gpio.h>
-#include <linux/of_gpio.h>
 #include <soc/qcom/cx_ipeak.h>
 #include "msm_cam_cx_ipeak.h"
 

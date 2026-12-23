@@ -561,8 +561,6 @@ static const struct vb2_ops sde_rotator_vb2_q_ops = {
 	.buf_queue       = sde_rotator_buf_queue,
 	.start_streaming = sde_rotator_start_streaming,
 	.stop_streaming  = sde_rotator_stop_streaming,
-	.wait_prepare	 = vb2_ops_wait_prepare,
-	.wait_finish	 = vb2_ops_wait_finish,
 	.buf_finish      = sde_rotator_buf_finish,
 };
 

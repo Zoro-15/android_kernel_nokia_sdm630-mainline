@@ -4,7 +4,7 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/gpio.h>
 #include <linux/delay.h>
 #include <linux/slab.h>
@@ -2265,9 +2265,18 @@ static int mdss_dsi_parse_panel_features(struct device_node *np,
 	}
 
 	if (ctrl->disp_en_gpio <= 0) {
-		ctrl->disp_en_gpio = of_get_named_gpio(
-			np,
-			"qcom,5v-boost-gpio", 0);
+		{
+			struct gpio_desc *desc = fwnode_gpiod_get_index(
+				of_fwnode_handle(np), "qcom,5v-boost", 0,
+				GPIOD_ASIS, NULL);
+
+			if (IS_ERR(desc)) {
+				ctrl->disp_en_gpio = PTR_ERR(desc);
+			} else {
+				ctrl->disp_en_gpio = desc_to_gpio(desc);
+				gpiod_put(desc);
+			}
+		}
 
 		if (!gpio_is_valid(ctrl->disp_en_gpio))
 			pr_debug("%s:%d, Disp_en gpio not specified\n",
@@ -2488,8 +2497,19 @@ int mdss_panel_parse_bl_settings(struct device_node *np,
 					return -EINVAL;
 				}
 				ctrl_pdata->pwm_lpg_chan = tmp;
-				tmp = of_get_named_gpio(np,
-					"qcom,mdss-dsi-pwm-gpio", 0);
+				{
+					struct gpio_desc *desc = fwnode_gpiod_get_index(
+						of_fwnode_handle(np),
+						"qcom,mdss-dsi-pwm", 0,
+						GPIOD_ASIS, NULL);
+
+					if (IS_ERR(desc)) {
+						tmp = PTR_ERR(desc);
+					} else {
+						tmp = desc_to_gpio(desc);
+						gpiod_put(desc);
+					}
+				}
 				ctrl_pdata->pwm_pmic_gpio = tmp;
 				pr_debug("%s: Configured PWM bklt ctrl\n",
 								 __func__);

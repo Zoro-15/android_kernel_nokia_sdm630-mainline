@@ -105,19 +105,7 @@ static inline void *adreno_zap_subsystem_get(struct device *dev,
 		goto out_fw;
 	}
 
-	/*
-	 * qcom_mdt_load() split in two so each SCM step gets its own stage
-	 * record. The pair is exactly qcom_mdt_load(); the .bNN segment names
-	 * are derived from fwname.
-	 */
-	ret = qcom_mdt_pas_init(dev, fw, fwname, ADRENO_ZAP_PAS_ID, r.start,
-			NULL);
-	if (ret) {
-		dev_err(dev, "zap: pas_init %s failed: %d\n", fwname, ret);
-		goto out_mem;
-	}
-
-	ret = qcom_mdt_load_no_init(dev, fw, fwname,
+	ret = qcom_mdt_load(dev, fw, fwname, ADRENO_ZAP_PAS_ID,
 			mem, r.start, size, NULL);
 	if (ret) {
 		dev_err(dev, "zap: mdt load %s failed: %d\n", fwname, ret);

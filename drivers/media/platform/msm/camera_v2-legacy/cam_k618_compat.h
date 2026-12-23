@@ -14,7 +14,6 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/of_device.h>
-#include <linux/of_gpio.h>
 #include <linux/compat.h>
 #include <linux/uaccess.h>
 #include <linux/platform_device.h>
@@ -151,13 +150,34 @@ static inline int of_gpio_count(const struct device_node *np)
 }
 
 /*
- * msm-4.19 of_get_gpio() only returns the number of the GPIO.
- * Use of_get_named_gpio() rather than requesting the line here so shared
- * sensor/actuator/eeprom/ir_cut lookups do not fail with -EBUSY.
+ * msm-4.19 of_get_gpio() only returns the number of the GPIO without
+ * requesting the line so shared sensor/actuator/eeprom/ir_cut lookups
+ * do not fail with -EBUSY.
  */
 static inline int of_get_gpio(const struct device_node *np, int index)
 {
-	return of_get_named_gpio(np, "gpios", index);
+	struct of_phandle_args args;
+	struct gpio_device *gdev;
+	struct gpio_chip *gc;
+	int ret, offset;
+
+	ret = of_parse_phandle_with_args(np, "gpios", "#gpio-cells",
+					 index, &args);
+	if (ret)
+		return ret;
+
+	gdev = gpio_device_find_by_fwnode(of_fwnode_handle(args.np));
+	if (!gdev) {
+		of_node_put(args.np);
+		return -EPROBE_DEFER;
+	}
+
+	gc = gpio_device_get_chip(gdev);
+	offset = gc->of_xlate ? gc->of_xlate(gc, &args, NULL) : args.args[0];
+	ret = offset < 0 ? offset : gc->base + offset;
+	gpio_device_put(gdev);
+	of_node_put(args.np);
+	return ret;
 }
 
 /* msm camera: KGSL frequency limits API (provided by kgsl_pwrctrl.c when CONFIG_QCOM_KGSL=y, else cam_stubs.c) */
