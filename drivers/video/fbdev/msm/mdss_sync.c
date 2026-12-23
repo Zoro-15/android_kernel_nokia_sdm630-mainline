@@ -123,8 +123,7 @@ static void mdss_fence_release(struct dma_fence *fence)
 
 	pr_debug("%s for fence %s\n", __func__, f->name);
 
-	if (!fence || (fence->ops->get_driver_name !=
-			&mdss_fence_get_driver_name)) {
+	if (!fence) {
 		pr_debug("invalid parameters\n");
 		return;
 	}
@@ -382,13 +381,14 @@ int mdss_wait_sync_fence(struct mdss_fence *fence,
 	} else if (rc == 0) {
 		struct dma_fence *input_fence = (struct dma_fence *) fence;
 
+		rcu_read_lock();
 		pr_err(
 			"drv:%s timeline:%s seqno:%u status:0x%x\n",
-			input_fence->ops->get_driver_name(input_fence),
-			input_fence->ops->get_timeline_name(input_fence),
+			dma_fence_driver_name(input_fence),
+			dma_fence_timeline_name(input_fence),
 			(u32)input_fence->seqno,
-			input_fence->ops->signaled ?
-			input_fence->ops->signaled(input_fence) : 0xffffffff);
+			dma_fence_is_signaled(input_fence));
+		rcu_read_unlock();
 		rc = -ETIMEDOUT;
 	}
 
@@ -449,6 +449,8 @@ const char *mdss_get_sync_fence_name(struct mdss_fence *fence)
 {
 	struct dma_fence *input_fence = NULL;
 
+	const struct dma_fence_ops *ops;
+
 	if (!fence) {
 		pr_err("invalid parameters\n");
 		return NULL;
@@ -456,8 +458,13 @@ const char *mdss_get_sync_fence_name(struct mdss_fence *fence)
 
 	input_fence = (struct dma_fence *) &fence->base;
 
-	if (input_fence->ops->get_driver_name != &mdss_fence_get_driver_name)
-		return input_fence->ops->get_driver_name(input_fence);
+	rcu_read_lock();
+	ops = rcu_dereference(input_fence->ops);
+	if (!ops || ops->get_driver_name != &mdss_fence_get_driver_name) {
+		rcu_read_unlock();
+		return "external";
+	}
+	rcu_read_unlock();
 
 	return fence->name;
 }
