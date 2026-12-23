@@ -23,8 +23,12 @@
 #include <linux/acpi.h>
 #include <linux/fb.h>
 #include <linux/of.h>
+#include <linux/pm_wakeup.h>
 #include <linux/unaligned.h>
 #include "goodix.h"
+#if IS_REACHABLE(CONFIG_FIH_TOUCH)
+#include "../../platform/fih/fih_touch.h"
+#endif
 
 #define GOODIX_GPIO_INT_NAME		"irq"
 #define GOODIX_GPIO_RST_NAME		"reset"
@@ -69,8 +73,37 @@ static int goodix_check_cfg_16(struct goodix_ts_data *ts,
 static void goodix_calc_cfg_checksum_8(struct goodix_ts_data *ts);
 static void goodix_calc_cfg_checksum_16(struct goodix_ts_data *ts);
 
+static struct goodix_ts_data *g_goodix_data;
+
+#if IS_REACHABLE(CONFIG_TOUCHSCREEN_FTS_FIH)
+extern int gdouble_tap_enable;
+#else
+static int goodix_dt2w_enable;
+#endif
+
+static int goodix_get_dt2w(void)
+{
+#if IS_REACHABLE(CONFIG_TOUCHSCREEN_FTS_FIH)
+	return gdouble_tap_enable;
+#else
+	return goodix_dt2w_enable;
+#endif
+}
+
+static void goodix_set_dt2w(int enable)
+{
+	int val = enable ? 1 : 0;
+
+#if IS_REACHABLE(CONFIG_TOUCHSCREEN_FTS_FIH)
+	gdouble_tap_enable = val;
+#else
+	goodix_dt2w_enable = val;
+#endif
+}
+
 static const struct goodix_chip_data gt1x_chip_data = {
 	.config_addr		= GOODIX_GT1X_REG_CONFIG_DATA,
+	.gesture_reg		= GOODIX_GT1X_REG_GESTURE,
 	.config_len		= GOODIX_CONFIG_GT9X_LENGTH,
 	.check_config		= goodix_check_cfg_16,
 	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
@@ -78,6 +111,7 @@ static const struct goodix_chip_data gt1x_chip_data = {
 
 static const struct goodix_chip_data gt1152_chip_data = {
 	.config_addr		= GOODIX_GT1X_REG_CONFIG_DATA,
+	.gesture_reg		= GOODIX_GT1X_REG_GESTURE,
 	.config_len		= GOODIX_CONFIG_GT1152_LENGTH,
 	.check_config		= goodix_check_cfg_16,
 	.calc_config_checksum	= goodix_calc_cfg_checksum_16,
@@ -85,6 +119,7 @@ static const struct goodix_chip_data gt1152_chip_data = {
 
 static const struct goodix_chip_data gt911_chip_data = {
 	.config_addr		= GOODIX_GT9X_REG_CONFIG_DATA,
+	.gesture_reg		= GOODIX_GT9X_REG_GESTURE,
 	.config_len		= GOODIX_CONFIG_911_LENGTH,
 	.check_config		= goodix_check_cfg_8,
 	.calc_config_checksum	= goodix_calc_cfg_checksum_8,
@@ -92,6 +127,7 @@ static const struct goodix_chip_data gt911_chip_data = {
 
 static const struct goodix_chip_data gt967_chip_data = {
 	.config_addr		= GOODIX_GT9X_REG_CONFIG_DATA,
+	.gesture_reg		= GOODIX_GT9X_REG_GESTURE,
 	.config_len		= GOODIX_CONFIG_967_LENGTH,
 	.check_config		= goodix_check_cfg_8,
 	.calc_config_checksum	= goodix_calc_cfg_checksum_8,
@@ -99,6 +135,7 @@ static const struct goodix_chip_data gt967_chip_data = {
 
 static const struct goodix_chip_data gt9x_chip_data = {
 	.config_addr		= GOODIX_GT9X_REG_CONFIG_DATA,
+	.gesture_reg		= GOODIX_GT9X_REG_GESTURE,
 	.config_len		= GOODIX_CONFIG_GT9X_LENGTH,
 	.check_config		= goodix_check_cfg_8,
 	.calc_config_checksum	= goodix_calc_cfg_checksum_8,
@@ -519,6 +556,45 @@ static void goodix_ts_work_i2c_poll(struct input_dev *input)
 	goodix_i2c_write_u8(ts->client, GOODIX_READ_COOR_ADDR, 0);
 }
 
+static void goodix_handle_gesture(struct goodix_ts_data *ts)
+{
+	u8 buf[2] = { 0 };
+	u16 reg = ts->chip->gesture_reg;
+	u8 gesture;
+	int error;
+
+	error = goodix_i2c_read(ts->client, GOODIX_GT9X_REG_GESTURE,
+				buf, sizeof(buf));
+	if (error) {
+		if (error == -EIO || error == -ENXIO)
+			msleep(50);
+		return;
+	}
+
+	gesture = (reg == GOODIX_GT1X_REG_GESTURE) ? buf[1] : buf[0];
+	if (gesture == GOODIX_GESTURE_DOUBLE_TAP) {
+		char *envp[] = { "GESTURE=DOUBLE_CLICK", NULL };
+
+		dev_info(&ts->client->dev,
+			 "double-tap gesture detected (reg 0x%04x)\n", reg);
+		goodix_i2c_write_u8(ts->client, reg, 0);
+		pm_wakeup_event(&ts->client->dev, 200);
+		input_report_key(ts->input_dev, KEY_WAKEUP, 1);
+		input_sync(ts->input_dev);
+		input_report_key(ts->input_dev, KEY_WAKEUP, 0);
+		input_sync(ts->input_dev);
+		kobject_uevent_env(&ts->client->dev.kobj, KOBJ_CHANGE, envp);
+		return;
+	}
+
+	if (buf[0] || buf[1]) {
+		dev_info(&ts->client->dev,
+			 "gesture irq: 0x814b=0x%02x 0x814c=0x%02x\n",
+			 buf[0], buf[1]);
+		goodix_i2c_write_u8(ts->client, reg, 0);
+	}
+}
+
 /**
  * goodix_ts_irq_handler - The IRQ handler
  *
@@ -529,6 +605,11 @@ static irqreturn_t goodix_ts_irq_handler(int irq, void *dev_id)
 {
 	struct goodix_ts_data *ts = dev_id;
 	int error;
+
+	if (ts->gesture_mode) {
+		goodix_handle_gesture(ts);
+		return IRQ_HANDLED;
+	}
 
 	error = goodix_process_events(ts);
 	if (error == -EIO || error == -ENXIO) {
@@ -1293,6 +1374,7 @@ static int goodix_configure_dev(struct goodix_ts_data *ts)
 		input_set_capability(ts->input_dev, EV_KEY, ts->keymap[i]);
 	}
 
+	input_set_capability(ts->input_dev, EV_KEY, KEY_WAKEUP);
 	input_set_capability(ts->input_dev, EV_ABS, ABS_MT_POSITION_X);
 	input_set_capability(ts->input_dev, EV_ABS, ABS_MT_POSITION_Y);
 	input_set_abs_params(ts->input_dev, ABS_MT_WIDTH_MAJOR, 0, 255, 0, 0);
@@ -1386,6 +1468,8 @@ retry_read_config:
 		return error;
 	}
 
+	device_init_wakeup(&ts->client->dev, true);
+
 	return 0;
 }
 
@@ -1434,6 +1518,159 @@ static void goodix_disable_regulators(void *arg)
 	regulator_disable(ts->avdd28);
 }
 
+static int goodix_gt1x_send_cmd(struct goodix_ts_data *ts, u8 cmd, u8 data)
+{
+	u8 buf[2] = { data, (u8)(0 - cmd - data) };
+	int error;
+
+	error = goodix_i2c_write(ts->client, GOODIX_REG_COMMAND + 1,
+				 buf, sizeof(buf));
+	if (error)
+		return error;
+
+	return goodix_i2c_write_u8(ts->client, GOODIX_REG_COMMAND, cmd);
+}
+
+static int goodix_enter_gesture_mode(struct goodix_ts_data *ts)
+{
+	u8 rb[5];
+	int retry, error = -EIO;
+
+	if (!ts->client->irq)
+		return -ENODEV;
+
+	goodix_disable_irq(ts);
+
+	/*
+	 * GT1x/GT1152 requires a 2's-complement checksum at 0x8041..0x8042
+	 * before writing the command to 0x8040 (sum(0x8040..0x8042) == 0).
+	 * GT9x writes the command check byte to 0x8046 instead.
+	 * Retry briefly for shared-reset incell panels still settling.
+	 */
+	for (retry = 0; retry < 3; retry++) {
+		if (ts->chip->gesture_reg == GOODIX_GT1X_REG_GESTURE) {
+			error = goodix_gt1x_send_cmd(ts, GOODIX_CMD_GESTURE, 0);
+		} else {
+			error = goodix_i2c_write_u8(ts->client,
+						    GOODIX_REG_COMMAND_CHECK,
+						    GOODIX_CMD_GESTURE);
+			if (!error)
+				error = goodix_i2c_write_u8(ts->client,
+							    GOODIX_REG_COMMAND,
+							    GOODIX_CMD_GESTURE);
+		}
+		if (!error)
+			break;
+		msleep(20);
+	}
+	if (error)
+		goto err_enable_irq;
+
+	ts->gesture_mode = true;
+	goodix_enable_irq(ts);
+
+	if (!ts->irq_wake_enabled) {
+		error = enable_irq_wake(ts->client->irq);
+		if (error)
+			dev_warn(&ts->client->dev,
+				 "enable_irq_wake failed: %d\n", error);
+		else
+			ts->irq_wake_enabled = true;
+	}
+
+	msleep(58);
+	if (!goodix_i2c_read(ts->client, GOODIX_REG_COMMAND, rb, sizeof(rb)))
+		dev_info(&ts->client->dev,
+			 "entered gesture mode (0x8040=%*ph)\n",
+			 (int)sizeof(rb), rb);
+	else
+		dev_info(&ts->client->dev, "entered gesture mode\n");
+	return 0;
+
+err_enable_irq:
+	goodix_enable_irq(ts);
+	return error;
+}
+
+#if IS_REACHABLE(CONFIG_FIH_TOUCH)
+static void goodix_fih_tpfwver_read(char *buf)
+{
+	if (!g_goodix_data) {
+		scnprintf(buf, 30, "unknown\n");
+		return;
+	}
+
+	scnprintf(buf, 30, "0x%04x\n", g_goodix_data->version);
+}
+
+static void goodix_fih_vendor_read(char *buf)
+{
+	scnprintf(buf, 30, "Goodix\n");
+}
+
+static int goodix_fih_double_tap_read(void)
+{
+	return goodix_get_dt2w();
+}
+
+static int goodix_fih_double_tap_write(int enable)
+{
+	goodix_set_dt2w(enable);
+	return 0;
+}
+
+static void goodix_register_fih_touch(struct goodix_ts_data *ts)
+{
+	char touch_info[32];
+
+	touch_cb.touch_tpfwver_read = goodix_fih_tpfwver_read;
+	touch_cb.touch_vendor_read = goodix_fih_vendor_read;
+	touch_cb.touch_double_tap_read = goodix_fih_double_tap_read;
+	touch_cb.touch_double_tap_write = goodix_fih_double_tap_write;
+	scnprintf(touch_info, sizeof(touch_info), "Goodix-GT%s-0x%04x",
+		  ts->id, ts->version);
+	fih_info_set_touch(touch_info);
+	fih_touch_register();
+}
+#else
+static inline void goodix_register_fih_touch(struct goodix_ts_data *ts)
+{
+}
+#endif
+
+static ssize_t goodix_gesture_mode_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct goodix_ts_data *ts = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "Gesture Mode: %s\nActive: %u\n",
+			  goodix_get_dt2w() ? "On" : "Off",
+			  ts->gesture_mode ? 1 : 0);
+}
+
+static ssize_t goodix_gesture_mode_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	bool enable;
+	int error;
+
+	error = kstrtobool(buf, &enable);
+	if (error)
+		return error;
+
+	goodix_set_dt2w(enable);
+	return count;
+}
+static DEVICE_ATTR_RW(goodix_gesture_mode);
+
+static struct attribute *goodix_ts_attrs[] = {
+	&dev_attr_goodix_gesture_mode.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(goodix_ts);
+
 static int goodix_resume(struct device *dev);
 
 #ifdef CONFIG_FB
@@ -1477,6 +1714,22 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 		}
 	} else {
 		if (!fb->suspended) {
+			if (goodix_get_dt2w()) {
+				int error;
+
+				mutex_lock(&fb->ts->pm_lock);
+				error = goodix_enter_gesture_mode(fb->ts);
+				mutex_unlock(&fb->ts->pm_lock);
+				if (!error) {
+					fb->suspended = true;
+					fb->ts->fb_suspended = true;
+					fb->initial_unblank_synced = true;
+					return NOTIFY_OK;
+				}
+				dev_warn(&fb->ts->client->dev,
+					 "failed to enter gesture mode: %d\n",
+					 error);
+			}
 			/*
 			 * Shared-IOVDD panels (e.g. PL2 R69338/GT1152) drop
 			 * panel/touch IOVDD before FB_EVENT_BLANK fires, so
@@ -1544,6 +1797,7 @@ static int goodix_ts_probe(struct i2c_client *client)
 
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
+	mutex_init(&ts->pm_lock);
 	init_completion(&ts->firmware_loading_complete);
 	ts->contact_size = GOODIX_CONTACT_SIZE;
 
@@ -1637,6 +1891,9 @@ reset:
 	if (error)
 		return error;
 
+	g_goodix_data = ts;
+	goodix_register_fih_touch(ts);
+
 	return 0;
 }
 
@@ -1646,6 +1903,14 @@ static void goodix_ts_remove(struct i2c_client *client)
 
 	if (ts->load_cfg_from_disk)
 		wait_for_completion(&ts->firmware_loading_complete);
+
+	if (ts->irq_wake_enabled) {
+		disable_irq_wake(ts->client->irq);
+		ts->irq_wake_enabled = false;
+	}
+
+	if (g_goodix_data == ts)
+		g_goodix_data = NULL;
 }
 
 static int goodix_suspend(struct device *dev)
@@ -1657,9 +1922,25 @@ static int goodix_suspend(struct device *dev)
 	if (ts->load_cfg_from_disk)
 		wait_for_completion(&ts->firmware_loading_complete);
 
+	mutex_lock(&ts->pm_lock);
+
+	if (goodix_get_dt2w()) {
+		if (ts->gesture_mode) {
+			mutex_unlock(&ts->pm_lock);
+			return 0;
+		}
+		error = goodix_enter_gesture_mode(ts);
+		if (!error) {
+			mutex_unlock(&ts->pm_lock);
+			return 0;
+		}
+		dev_warn(dev, "failed to enter gesture mode: %d\n", error);
+	}
+
 	/* We need gpio pins to suspend/resume */
 	if (ts->irq_pin_access_method == IRQ_PIN_ACCESS_NONE) {
 		goodix_disable_irq(ts);
+		mutex_unlock(&ts->pm_lock);
 		return 0;
 	}
 
@@ -1673,6 +1954,7 @@ static int goodix_suspend(struct device *dev)
 	error = goodix_irq_direction_output(ts, 0);
 	if (error) {
 		goodix_request_irq(ts);
+		mutex_unlock(&ts->pm_lock);
 		return error;
 	}
 
@@ -1683,9 +1965,12 @@ static int goodix_suspend(struct device *dev)
 	if (error) {
 		goodix_irq_direction_input(ts);
 		if (of_device_is_compatible(ts->client->dev.of_node,
-					    "goodix,gt1152"))
+					    "goodix,gt1152")) {
+			mutex_unlock(&ts->pm_lock);
 			return 0;
+		}
 		goodix_request_irq(ts);
+		mutex_unlock(&ts->pm_lock);
 		return -EAGAIN;
 	}
 
@@ -1695,6 +1980,7 @@ static int goodix_suspend(struct device *dev)
 	 * sooner, delay 58ms here.
 	 */
 	msleep(58);
+	mutex_unlock(&ts->pm_lock);
 	return 0;
 }
 
@@ -1705,8 +1991,21 @@ static int goodix_resume(struct device *dev)
 	u8 config_ver;
 	int error;
 
+	mutex_lock(&ts->pm_lock);
+
+	if (ts->irq_wake_enabled) {
+		disable_irq_wake(ts->client->irq);
+		ts->irq_wake_enabled = false;
+	}
+
+	if (ts->gesture_mode) {
+		goodix_free_irq(ts);
+		ts->gesture_mode = false;
+	}
+
 	if (ts->irq_pin_access_method == IRQ_PIN_ACCESS_NONE) {
 		goodix_enable_irq(ts);
+		mutex_unlock(&ts->pm_lock);
 		return 0;
 	}
 
@@ -1715,14 +2014,18 @@ static int goodix_resume(struct device *dev)
 	 * for 2ms~5ms.
 	 */
 	error = goodix_irq_direction_output(ts, 1);
-	if (error)
+	if (error) {
+		mutex_unlock(&ts->pm_lock);
 		return error;
+	}
 
 	usleep_range(2000, 5000);
 
 	error = goodix_int_sync(ts);
-	if (error)
+	if (error) {
+		mutex_unlock(&ts->pm_lock);
 		return error;
+	}
 
 	error = goodix_i2c_read(ts->client, ts->chip->config_addr,
 				&config_ver, 1);
@@ -1732,19 +2035,21 @@ static int goodix_resume(struct device *dev)
 
 	if (error != 0 || config_ver != ts->config[0]) {
 		error = goodix_reset(ts);
-		if (error)
+		if (error) {
+			mutex_unlock(&ts->pm_lock);
 			return error;
+		}
 
 		error = goodix_send_cfg(ts, ts->config, ts->chip->config_len);
-		if (error)
+		if (error) {
+			mutex_unlock(&ts->pm_lock);
 			return error;
+		}
 	}
 
 	error = goodix_request_irq(ts);
-	if (error)
-		return error;
-
-	return 0;
+	mutex_unlock(&ts->pm_lock);
+	return error;
 }
 
 static int goodix_pm_suspend(struct device *dev)
@@ -1824,6 +2129,7 @@ static struct i2c_driver goodix_ts_driver = {
 		.name = "Goodix-TS",
 		.acpi_match_table = ACPI_PTR(goodix_acpi_match),
 		.of_match_table = of_match_ptr(goodix_of_match),
+		.dev_groups = goodix_ts_groups,
 		.pm = pm_sleep_ptr(&goodix_pm_ops),
 	},
 };
