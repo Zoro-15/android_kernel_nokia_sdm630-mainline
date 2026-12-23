@@ -1951,6 +1951,19 @@ static void kgsl_pwrctrl_clk(struct kgsl_device *device, int state,
 				pwr->gpu_bimc_interface_enabled = false;
 			}
 
+			/*
+			 * Park gfx3d_clk_src at XO while core_clk is still
+			 * enabled: Linux 6.18 clk_gfx3d_src_set_rate_and_parent
+			 * polls CMD_UPDATE and warns if the RCG is gated off.
+			 */
+			if ((pwr->pwrlevels[0].gpu_freq > 0) &&
+				(requested_state != KGSL_STATE_NAP)) {
+				kgsl_clk_set_rate(device,
+						pwr->num_pwrlevels - 1);
+				_isense_clk_set_rate(pwr,
+					pwr->num_pwrlevels - 1);
+			}
+
 			for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
 				clk_disable(pwr->grp_clks[i]);
 			/* High latency clock maintenance. */
@@ -1958,31 +1971,36 @@ static void kgsl_pwrctrl_clk(struct kgsl_device *device, int state,
 				(requested_state != KGSL_STATE_NAP)) {
 				for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
 					clk_unprepare(pwr->grp_clks[i]);
-				kgsl_clk_set_rate(device,
-						pwr->num_pwrlevels - 1);
-				_isense_clk_set_rate(pwr,
-					pwr->num_pwrlevels - 1);
 			}
 
 			/* Turn off the IOMMU clocks */
 			kgsl_mmu_disable_clk(&device->mmu);
 		} else if (requested_state == KGSL_STATE_SLUMBER) {
-			/* High latency clock maintenance. */
-			for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
-				clk_unprepare(pwr->grp_clks[i]);
-			if ((pwr->pwrlevels[0].gpu_freq > 0)) {
+			/* High latency clock maintenance (from NAP). */
+			if (pwr->pwrlevels[0].gpu_freq > 0) {
+				if (pwr->grp_clks[1])
+					clk_enable(pwr->grp_clks[1]);
 				kgsl_clk_set_rate(device,
 						pwr->num_pwrlevels - 1);
 				_isense_clk_set_rate(pwr,
 					pwr->num_pwrlevels - 1);
+				if (pwr->grp_clks[1])
+					clk_disable(pwr->grp_clks[1]);
 			}
+			for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
+				clk_unprepare(pwr->grp_clks[i]);
 		}
 	} else if (state == KGSL_PWRFLAGS_ON) {
 		if (!test_and_set_bit(KGSL_PWRFLAGS_CLK_ON,
 			&pwr->power_flags)) {
 			trace_kgsl_clk(device, state,
 					kgsl_pwrctrl_active_freq(pwr));
-			/* High latency clock maintenance. */
+
+			for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
+				_gpu_clk_prepare_enable(device,
+						pwr->grp_clks[i], clocks[i]);
+
+			/* High latency clock maintenance (while clocked). */
 			if (device->state != KGSL_STATE_NAP) {
 				if (pwr->pwrlevels[0].gpu_freq > 0) {
 					kgsl_clk_set_rate(device,
@@ -1991,10 +2009,6 @@ static void kgsl_pwrctrl_clk(struct kgsl_device *device, int state,
 						pwr->active_pwrlevel);
 				}
 			}
-
-			for (i = KGSL_MAX_CLKS - 1; i > 0; i--)
-				_gpu_clk_prepare_enable(device,
-						pwr->grp_clks[i], clocks[i]);
 
 			/* Enable the gpu-bimc-interface clocks */
 			if (pwr->gpu_bimc_int_clk) {
