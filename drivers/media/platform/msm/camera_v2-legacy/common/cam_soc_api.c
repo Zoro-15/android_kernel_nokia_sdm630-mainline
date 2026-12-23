@@ -991,8 +991,7 @@ uint32_t msm_camera_register_bus_client(struct platform_device *pdev,
 		return -EINVAL;
 
 	of_node = pdev->dev.of_node;
-	g_cv[id].dyn_vote = of_property_read_bool(of_node,
-			"qcom,msm-bus-vector-dyn-vote");
+	g_cv[id].dyn_vote = !of_property_present(of_node, "qcom,bus-bw-kbps");
 
 	/*
 	 * Look up the primary memory interconnect path ("mem", or the first
@@ -1055,15 +1054,12 @@ uint32_t msm_camera_update_bus_vector(enum cam_bus_client id,
 
 	CDBG("Register client ID : %d vector idx: %d,\n", id, vector_index);
 	if (g_cv[id].icc) {
-		/* <master slave ab ib> per case, already in kB/s */
 		u32 ab, ib;
 
 		if (of_property_read_u32_index(g_cv[id].icc_node,
-				"qcom,msm-bus,vectors-KBps",
-				vector_index * 4 + 2, &ab) ||
+				"qcom,bus-bw-kbps", vector_index * 2, &ab) ||
 		    of_property_read_u32_index(g_cv[id].icc_node,
-				"qcom,msm-bus,vectors-KBps",
-				vector_index * 4 + 3, &ib))
+				"qcom,bus-bw-kbps", vector_index * 2 + 1, &ib))
 			return -EINVAL;
 		return icc_set_bw(g_cv[id].icc, ab, ib);
 	}
