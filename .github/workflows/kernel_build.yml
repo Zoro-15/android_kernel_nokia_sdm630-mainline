@@ -198,8 +198,10 @@ jobs:
           pl = os_ver & 0x7ff
           os_patch_level = f"{(pl >> 4) + 2000}-{pl & 0xf:02d}"
           cmdline = hdr[64:576].split(b"\x00")[0].decode("ascii")
+          if "androidboot.force_normal_boot=" not in cmdline:
+              cmdline = f"{cmdline} androidboot.force_normal_boot=1".strip()
           print(f"Preserving header: ver={hdr_ver} page={page_sz} os={os_version} patch={os_patch_level}")
-          print(f"Preserving cmdline: {cmdline}")
+          print(f"Final cmdline: {cmdline}")
           subprocess.check_call([
               sys.executable, "mkbootimg.py",
               "--kernel", kernel,
