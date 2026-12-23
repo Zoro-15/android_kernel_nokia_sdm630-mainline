@@ -11,7 +11,6 @@
 #include <linux/of_fdt.h>
 #include <linux/module.h>
 #include <linux/msm_kgsl.h>
-#include "msm-bus.h"
 #include <linux/regulator/consumer.h>
 #include <linux/nvmem-consumer.h>
 #include <soc/qcom/scm.h>
@@ -2193,9 +2192,7 @@ static int _adreno_start(struct adreno_device *adreno_dev)
 	 * Keep high bus vote to reduce AHB latency
 	 * during FW loading and wakeup.
 	 */
-	if (device->pwrctrl.gpu_cfg)
-		msm_bus_scale_client_update_request(device->pwrctrl.gpu_cfg,
-			KGSL_GPU_CFG_PATH_HIGH);
+	kgsl_pwrctrl_set_gpu_cfg_bw(device, KGSL_GPU_CFG_PATH_HIGH);
 
 	/* Put the GPU in a responsive state */
 	status = kgsl_pwrctrl_change_state(device, KGSL_STATE_AWARE);
@@ -2436,9 +2433,7 @@ static int _adreno_start(struct adreno_device *adreno_dev)
 	 * sure CPU to GPU AHB infrastructure clocks are running at-least
 	 * at minimum frequency.
 	 */
-	if (device->pwrctrl.gpu_cfg)
-		msm_bus_scale_client_update_request(device->pwrctrl.gpu_cfg,
-			KGSL_GPU_CFG_PATH_LOW);
+	kgsl_pwrctrl_set_gpu_cfg_bw(device, KGSL_GPU_CFG_PATH_LOW);
 
 	return 0;
 
@@ -2459,9 +2454,7 @@ error_pwr_off:
 	if (pmqos_active_vote != pmqos_wakeup_vote)
 		kgsl_pwrctrl_cpu_latency_set(device, pmqos_active_vote);
 
-	if (device->pwrctrl.gpu_cfg)
-		msm_bus_scale_client_update_request(device->pwrctrl.gpu_cfg,
-			KGSL_GPU_CFG_PATH_OFF);
+	kgsl_pwrctrl_set_gpu_cfg_bw(device, KGSL_GPU_CFG_PATH_OFF);
 	return status;
 }
 
@@ -2569,9 +2562,7 @@ no_gx_power:
 	 */
 	adreno_set_active_ctxs_null(adreno_dev);
 
-	if (device->pwrctrl.gpu_cfg)
-		msm_bus_scale_client_update_request(device->pwrctrl.gpu_cfg,
-			KGSL_GPU_CFG_PATH_OFF);
+	kgsl_pwrctrl_set_gpu_cfg_bw(device, KGSL_GPU_CFG_PATH_OFF);
 
 	clear_bit(ADRENO_DEVICE_STARTED, &adreno_dev->priv);
 
