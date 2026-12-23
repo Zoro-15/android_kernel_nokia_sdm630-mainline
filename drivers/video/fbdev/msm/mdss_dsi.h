@@ -300,7 +300,6 @@ struct dsi_shared_data {
 	/* Data bus(AXI) scale settings */
 	struct icc_path *icc_path;
 	u32 bus_bw_kbps[2];
-	struct msm_bus_scale_pdata *bus_scale_table;
 	u32 bus_handle;
 	u32 bus_refcount;
 

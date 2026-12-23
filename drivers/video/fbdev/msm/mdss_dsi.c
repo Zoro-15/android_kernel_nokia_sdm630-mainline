@@ -13,7 +13,6 @@
 #include <linux/regulator/consumer.h>
 #include <linux/clk.h>
 #include <linux/uaccess.h>
-#include <linux/msm-bus.h>
 #include <linux/pm_qos.h>
 #include <linux/pm_runtime.h>
 #include <linux/dma-buf.h>

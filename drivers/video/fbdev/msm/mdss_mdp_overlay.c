@@ -21,7 +21,6 @@
 #include <linux/sched/clock.h>
 
 #include <soc/qcom/event_timer.h>
-#include <linux/msm-bus.h>
 #include "mdss.h"
 #include "mdss_debug.h"
 #include "mdss_fb.h"

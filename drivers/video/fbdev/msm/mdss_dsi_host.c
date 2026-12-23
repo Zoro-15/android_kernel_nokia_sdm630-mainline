@@ -12,7 +12,6 @@
 #include <linux/kthread.h>
 #include <linux/sched.h>
 #include <uapi/linux/sched/types.h>
-#include <linux/msm-bus.h>
 
 #ifdef CONFIG_FIH_LCM
 #include "../../../platform/fih/fih_lcm.h"

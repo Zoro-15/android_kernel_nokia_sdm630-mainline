@@ -17,7 +17,7 @@
 #include <linux/mdss_io_util.h>
 #include <linux/mdss_smmu_ext.h>
 
-#include <linux/msm-bus.h>
+#include <linux/interconnect.h>
 #include <linux/file.h>
 #include <linux/dma-direction.h>
 #include <soc/qcom/cx_ipeak.h>
@@ -386,10 +386,6 @@ struct mdss_data_type {
 
 	u32 rot_block_size;
 
-	/* HW RT  bus (AXI) */
-	u32 hw_rt_bus_hdl;
-	u32 hw_rt_bus_ref_cnt;
-
 	/* data bus (AXI) */
 	u32 bus_hdl;
 	u32 bus_ref_cnt;
@@ -414,9 +410,6 @@ struct mdss_data_type {
 	u64 icc_ib[MAX_AXI_PORT_COUNT];
 	u32 *reg_bus_bw_kbps;
 	u32 num_reg_bus_levels;
-	struct msm_bus_scale_pdata *bus_scale_table;
-	struct msm_bus_scale_pdata *reg_bus_scale_table;
-	struct msm_bus_scale_pdata *hw_rt_bus_scale_table;
 	u32 max_bw_low;
 	u32 max_bw_high;
 	u32 max_bw_per_pipe;
