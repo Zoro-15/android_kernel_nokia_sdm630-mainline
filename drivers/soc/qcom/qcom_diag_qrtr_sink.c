@@ -259,12 +259,8 @@ static void diag_sink_log_data(const u8 *buf, int len)
 		pos--;
 	txt[pos] = '\0';
 
-	if (data_cnt < 256)
-		pr_info("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
-			data_cnt, len, txt, min(len, 128), buf);
-	else
-		pr_info_ratelimited("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
-				    data_cnt, len, txt, min(len, 128), buf);
+	pr_debug("diag_qrtr_sink: DATA[%u] len=%d txt=\"%s\" data=%*ph\n",
+		 data_cnt, len, txt, min(len, 128), buf);
 	data_cnt++;
 }
 
@@ -292,16 +288,16 @@ static void diag_sink_drain(struct work_struct *work)
 				      le32_to_cpup((__le32 *)diag_sink_buf) : 0;
 
 			if ((sink->instance % 64) == INST_ID_CNTL && ctrl_id != 1)
-				pr_info("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
-					sq.sq_node, sq.sq_port, sink->instance,
-					ret, min(ret, 48), diag_sink_buf);
+				pr_debug("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+					 sq.sq_node, sq.sq_port, sink->instance,
+					 ret, min(ret, 48), diag_sink_buf);
 			else if (sink->instance == MODEM_INST_BASE + INST_ID_DATA)
 				diag_sink_log_data(diag_sink_buf, ret);
 			else
-				pr_info_ratelimited("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
-						    sq.sq_node, sq.sq_port,
-						    sink->instance, ret,
-						    min(ret, 48), diag_sink_buf);
+				pr_debug("diag_qrtr_sink: %u:%u inst=%u len=%d data=%*ph\n",
+					 sq.sq_node, sq.sq_port,
+					 sink->instance, ret,
+					 min(ret, 48), diag_sink_buf);
 			if (ret >= sizeof(__le32) &&
 			    (sink->instance % 64) == INST_ID_CNTL &&
 			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
