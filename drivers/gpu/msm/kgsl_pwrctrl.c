@@ -9,6 +9,7 @@
 #include <linux/msm_kgsl.h>
 #include <linux/of_device.h>
 #include <linux/cpu.h>
+#include <linux/interconnect.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/of.h>
@@ -235,7 +236,12 @@ static int kgsl_bus_scale_request(struct kgsl_device *device,
 	/* GMU scales BW */
 	if (gmu_core_scales_bandwidth(device))
 		ret = gmu_core_dcvs_set(device, INVALID_DCVS_IDX, buslevel);
-	else if (pwr->pcl)
+	else if (pwr->icc_path) {
+		u32 peak = (buslevel < pwr->num_bus_levels) ?
+				pwr->bus_bw_kbps[buslevel] : 0;
+
+		ret = icc_set_bw(pwr->icc_path, 0, peak);
+	} else if (pwr->pcl)
 		/* Linux bus driver scales BW */
 		ret = msm_bus_scale_client_update_request(pwr->pcl, buslevel);
 
@@ -2510,18 +2516,46 @@ static bool pwrlevel_uses_ib(struct msm_bus_scale_pdata *bus_scale_table,
 
 int kgsl_pwrctrl_init(struct kgsl_device *device)
 {
-	int i, k, m, n = 0, result, freq;
+	int i, k, m, n = 0, result, freq, num_icc_levels;
 	struct platform_device *pdev = device->pdev;
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct device_node *gpu_cfg_node;
-	struct msm_bus_scale_pdata *bus_scale_table;
+	struct msm_bus_scale_pdata *bus_scale_table = NULL;
 	struct msm_bus_scale_pdata *gpu_cfg_table;
 	struct device_node *gpubw_dev_node = NULL;
 	struct platform_device *p2dev;
 
-	bus_scale_table = kgsl_get_bus_scale_table(device);
-	if (bus_scale_table == NULL)
-		return -EINVAL;
+	num_icc_levels = of_property_count_u32_elems(pdev->dev.of_node,
+						     "qcom,bus-ib-kbps");
+	if (num_icc_levels > 0) {
+		struct icc_path *path;
+
+		path = devm_of_icc_get(&pdev->dev, "gfx-mem");
+		if (IS_ERR(path) && PTR_ERR(path) != -EPROBE_DEFER)
+			path = devm_of_icc_get(&pdev->dev, "gpu-ddr");
+		if (IS_ERR(path))
+			return PTR_ERR(path);
+
+		pwr->bus_bw_kbps = devm_kcalloc(&pdev->dev, num_icc_levels,
+						sizeof(*pwr->bus_bw_kbps),
+						GFP_KERNEL);
+		if (!pwr->bus_bw_kbps)
+			return -ENOMEM;
+
+		result = of_property_read_u32_array(pdev->dev.of_node,
+						    "qcom,bus-ib-kbps",
+						    pwr->bus_bw_kbps,
+						    num_icc_levels);
+		if (result)
+			return result;
+
+		pwr->icc_path = path;
+		pwr->num_bus_levels = num_icc_levels;
+	} else {
+		bus_scale_table = kgsl_get_bus_scale_table(device);
+		if (bus_scale_table == NULL)
+			return -EINVAL;
+	}
 
 	result = _get_clocks(device);
 	if (result)
@@ -2640,7 +2674,7 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		p2dev = of_find_device_by_node(gpubw_dev_node);
 		if (p2dev)
 			pwr->devbw = &p2dev->dev;
-	} else {
+	} else if (!pwr->icc_path) {
 		/*
 		 * Register for gpu bus scaling if governor support
 		 * is not enabled and gpu bus voting is to be done
@@ -2653,48 +2687,88 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		}
 	}
 
-	pwr->bus_ib = kzalloc(bus_scale_table->num_usecases *
-		sizeof(*pwr->bus_ib), GFP_KERNEL);
-	if (pwr->bus_ib == NULL) {
-		result = -ENOMEM;
-		goto error_cleanup_pcl;
-	}
+	if (pwr->icc_path) {
+		pwr->bus_ib = kcalloc(pwr->num_bus_levels,
+				      sizeof(*pwr->bus_ib), GFP_KERNEL);
+		if (pwr->bus_ib == NULL) {
+			result = -ENOMEM;
+			goto error_cleanup_pcl;
+		}
 
-	/*
-	 * Pull the BW vote out of the bus table.  They will be used to
-	 * calculate the ratio between the votes.
-	 */
-	for (i = 0; i < bus_scale_table->num_usecases; i++) {
-		struct msm_bus_paths *usecase =
-				&bus_scale_table->usecase[i];
-		struct msm_bus_vectors *vector = &usecase->vectors[0];
+		for (i = 0; i < pwr->num_bus_levels; i++) {
+			u64 ib_bps = (u64)pwr->bus_bw_kbps[i] * 1000ULL;
 
-		if (vector->dst == MSM_BUS_SLAVE_EBI_CH0 &&
-				vector->ib != 0) {
+			if (!ib_bps)
+				continue;
 
 			if (i < KGSL_MAX_BUSLEVELS) {
-				/* Convert bytes to Mbytes. */
 				ib_votes[i] =
-					DIV_ROUND_UP_ULL(vector->ib, 1048576)
-					- 1;
+					DIV_ROUND_UP_ULL(ib_bps, 1048576) - 1;
 				if (ib_votes[i] > ib_votes[max_vote_buslevel])
 					max_vote_buslevel = i;
 			}
 
-			/* check for duplicate values */
 			for (k = 0; k < n; k++)
-				if (vector->ib == pwr->bus_ib[k])
+				if (ib_bps == pwr->bus_ib[k])
 					break;
 
-			/* if this is a new ib value, save it */
 			if (k == n) {
-				pwr->bus_ib[k] = vector->ib;
+				pwr->bus_ib[k] = ib_bps;
 				n++;
-				/* find which pwrlevels use this ib */
 				for (m = 0; m < pwr->num_pwrlevels - 1; m++) {
-					if (pwrlevel_uses_ib(bus_scale_table,
-						vector, pwr, m))
+					unsigned int bf =
+						pwr->pwrlevels[m].bus_freq;
+
+					if (bf < pwr->num_bus_levels &&
+					    (u64)pwr->bus_bw_kbps[bf] * 1000ULL == ib_bps)
 						pwr->bus_index[m] = k;
+				}
+			}
+		}
+	} else {
+		pwr->bus_ib = kzalloc(bus_scale_table->num_usecases *
+			sizeof(*pwr->bus_ib), GFP_KERNEL);
+		if (pwr->bus_ib == NULL) {
+			result = -ENOMEM;
+			goto error_cleanup_pcl;
+		}
+
+		/*
+		 * Pull the BW vote out of the bus table.  They will be used to
+		 * calculate the ratio between the votes.
+		 */
+		for (i = 0; i < bus_scale_table->num_usecases; i++) {
+			struct msm_bus_paths *usecase =
+					&bus_scale_table->usecase[i];
+			struct msm_bus_vectors *vector = &usecase->vectors[0];
+
+			if (vector->dst == MSM_BUS_SLAVE_EBI_CH0 &&
+					vector->ib != 0) {
+
+				if (i < KGSL_MAX_BUSLEVELS) {
+					/* Convert bytes to Mbytes. */
+					ib_votes[i] =
+						DIV_ROUND_UP_ULL(vector->ib, 1048576)
+						- 1;
+					if (ib_votes[i] > ib_votes[max_vote_buslevel])
+						max_vote_buslevel = i;
+				}
+
+				/* check for duplicate values */
+				for (k = 0; k < n; k++)
+					if (vector->ib == pwr->bus_ib[k])
+						break;
+
+				/* if this is a new ib value, save it */
+				if (k == n) {
+					pwr->bus_ib[k] = vector->ib;
+					n++;
+					/* find which pwrlevels use this ib */
+					for (m = 0; m < pwr->num_pwrlevels - 1; m++) {
+						if (pwrlevel_uses_ib(bus_scale_table,
+							vector, pwr, m))
+							pwr->bus_index[m] = k;
+					}
 				}
 			}
 		}

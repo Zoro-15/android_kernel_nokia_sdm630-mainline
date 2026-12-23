@@ -200,6 +200,7 @@ struct gpu_cx_ipeak_client {
  */
 
 struct dev_pm_domain_list;
+struct icc_path;
 
 struct kgsl_pwrctrl {
 	int interrupt_num;
@@ -226,6 +227,9 @@ struct kgsl_pwrctrl {
 	struct kgsl_regulator regulators[KGSL_MAX_REGULATORS];
 	uint32_t pcl;
 	uint32_t gpu_cfg;
+	struct icc_path *icc_path;
+	u32 *bus_bw_kbps;
+	unsigned int num_bus_levels;
 	const char *irq_name;
 	struct kgsl_clk_stats clk_stats;
 	unsigned int l2pc_cpus_mask;
