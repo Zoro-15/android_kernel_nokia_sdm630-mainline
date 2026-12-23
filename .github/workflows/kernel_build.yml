@@ -160,7 +160,17 @@ jobs:
             echo "ERROR: ramdisk.cpio not found or empty!" && exit 1
           fi
 
-          if [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ] || [ "${{ github.ref_name }}" = "staging/main" ] || [ "${{ github.ref_name }}" = "And-17" ]; then
+          if [ "${{ github.ref_name }}" = "And-17" ]; then
+            echo "Injecting pl2_diag_init only (preserving prebuilt boot.img props, selinux, and security patch)..."
+            lz4 -dc ramdisk.cpio > ramdisk_raw.cpio
+            python3 scripts/pl2_diag_init/patch_ramdisk.py \
+              --input ramdisk_raw.cpio \
+              --output ramdisk_patched.cpio \
+              --init artifacts/pl2_diag_init \
+              --init-only
+            lz4 -l -9 -f ramdisk_patched.cpio ramdisk.cpio
+            rm -f ramdisk_raw.cpio ramdisk_patched.cpio
+          elif [ "${{ github.ref_name }}" = "qcom-sdm660-6.18.y-android" ] || [ "${{ github.ref_name }}" = "staging/main" ]; then
             echo "Injecting pl2_diag_init and diagnostic ADB overrides into Android ramdisk..."
             lz4 -dc ramdisk.cpio > ramdisk_raw.cpio
             python3 scripts/pl2_diag_init/patch_ramdisk.py \
@@ -171,23 +181,58 @@ jobs:
             rm -f ramdisk_raw.cpio ramdisk_patched.cpio
           fi
 
-          CMDLINE="androidboot.hardware=qcom androidboot.force_normal_boot=1 androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 loglevel=4 panic=10 qrtr.userspace_ns=1 firmware_class.path=/vendor/firmware/,/vendor/firmware_mnt/image,/vendor/bt_firmware/image"
-
           BOOT_IMG="artifacts/bootrun${{ github.run_number }}_${{ (github.ref_name == 'qcom-sdm660-6.18.y-android' || github.ref_name == 'staging/main' || github.ref_name == 'And-17') && 'android' || 'recovery' }}.img"
 
-          python3 mkbootimg.py \
-            --kernel artifacts/Image.gz-dtb \
-            --ramdisk ramdisk.cpio \
-            --base 0x00000000 \
-            --pagesize 4096 \
-            --kernel_offset 0x00008000 \
-            --ramdisk_offset 0x01000000 \
-            --tags_offset 0x00000100 \
-            --header_version 0 \
-            --cmdline "$CMDLINE" \
-            --os_version 17.0.0 \
-            --os_patch_level 2026-11 \
-            -o "$BOOT_IMG"
+          if [ "${{ github.ref_name }}" = "And-17" ] && [ -f "prebuilts/boot.img" ]; then
+            echo "Repacking prebuilts/boot.img preserving exact header, cmdline, os_version, and os_patch_level..."
+            python3 - artifacts/Image.gz-dtb ramdisk.cpio "$BOOT_IMG" << 'PYEOF'
+          import struct, subprocess, sys
+          kernel, ramdisk, out_img = sys.argv[1], sys.argv[2], sys.argv[3]
+          with open("prebuilts/boot.img", "rb") as f:
+              hdr = f.read(4096)
+          if hdr[:8] != b"ANDROID!":
+              raise SystemExit("ERROR: prebuilts/boot.img is not a valid Android boot image")
+          k_sz, k_addr, r_sz, r_addr, s_sz, s_addr, t_addr, page_sz, hdr_ver, os_ver = struct.unpack("<10I", hdr[8:48])
+          ver = os_ver >> 11
+          os_version = f"{(ver >> 14) & 0x7f}.{(ver >> 7) & 0x7f}.{ver & 0x7f}"
+          pl = os_ver & 0x7ff
+          os_patch_level = f"{(pl >> 4) + 2000}-{pl & 0xf:02d}"
+          cmdline = hdr[64:576].split(b"\x00")[0].decode("ascii")
+          print(f"Preserving header: ver={hdr_ver} page={page_sz} os={os_version} patch={os_patch_level}")
+          print(f"Preserving cmdline: {cmdline}")
+          subprocess.check_call([
+              sys.executable, "mkbootimg.py",
+              "--kernel", kernel,
+              "--ramdisk", ramdisk,
+              "--base", "0x00000000",
+              "--pagesize", str(page_sz),
+              "--kernel_offset", f"0x{k_addr:08x}",
+              "--ramdisk_offset", f"0x{r_addr:08x}",
+              "--tags_offset", f"0x{t_addr:08x}",
+              "--header_version", str(hdr_ver),
+              "--cmdline", cmdline,
+              "--os_version", os_version,
+              "--os_patch_level", os_patch_level,
+              "-o", out_img,
+          ])
+          PYEOF
+          else
+            CMDLINE="androidboot.hardware=qcom androidboot.force_normal_boot=1 androidboot.boot_devices=soc/c0c4000.sdhci androidboot.super_partition=system androidboot.usbcontroller=a800000.dwc3 androidboot.configfs=true androidboot.selinux=permissive console=tty0 loglevel=4 panic=10 qrtr.userspace_ns=1 firmware_class.path=/vendor/firmware/,/vendor/firmware_mnt/image,/vendor/bt_firmware/image"
+
+            python3 mkbootimg.py \
+              --kernel artifacts/Image.gz-dtb \
+              --ramdisk ramdisk.cpio \
+              --base 0x00000000 \
+              --pagesize 4096 \
+              --kernel_offset 0x00008000 \
+              --ramdisk_offset 0x01000000 \
+              --tags_offset 0x00000100 \
+              --header_version 0 \
+              --cmdline "$CMDLINE" \
+              --os_version 17.0.0 \
+              --os_patch_level 2026-11 \
+              -o "$BOOT_IMG"
+          fi
 
           if [ ! -s "$BOOT_IMG" ]; then
             echo "ERROR: Failed to produce $BOOT_IMG!" && exit 1
