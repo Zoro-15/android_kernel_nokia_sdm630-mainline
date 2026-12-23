@@ -30,6 +30,9 @@
 		clocks = <&rpmcc RPM_SMD_IPA_CLK>,
 			 <&rpmcc RPM_SMD_AGGR2_NOC_CLK>;
 		clock-names = "core_clk", "smmu_clk";
+		interconnects = <&a2noc MASTER_IPA &bimc SLAVE_EBI>,
+				<&a2noc MASTER_IPA &snoc SLAVE_IMEM>;
+		interconnect-names = "memory", "imem";
 		qcom,ee = <0>;
 		qcom,use-ipa-tethering-bridge;
 		qcom,modem-cfg-emb-pipe-flt;
