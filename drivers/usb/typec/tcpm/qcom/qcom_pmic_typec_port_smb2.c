@@ -68,6 +68,9 @@
 #define SMB2_TYPE_C_INTRPT_ENB				0x67
 #define SMB2_TYPEC_CCSTATE_CHANGE_INT_EN_BIT		BIT(2)
 
+#define SMB2_USBIN_INT_RT_STS				0x10
+#define SMB2_USBIN_PLUGIN_RT_STS			BIT(4)
+
 #define SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL		0x68
 #define SMB2_EXIT_SNK_BASED_ON_CC_BIT			BIT(7)
 #define SMB2_VCONN_EN_ORIENTATION_BIT			BIT(6)
@@ -94,6 +97,7 @@ struct pmic_typec_port_smb2 {
 	struct regulator	*vdd_vbus;
 	bool			vbus_enabled;
 	struct mutex		vbus_lock;
+	struct mutex		reg_lock;
 
 	bool			started;
 	bool			debouncing_cc;
@@ -129,14 +133,23 @@ static irqreturn_t smb2_typec_vbus_isr(int irq, void *dev_id)
 {
 	struct pmic_typec_port_smb2 *port = dev_id;
 	unsigned long flags;
-	bool started;
+	bool started, notify_cc;
 
 	spin_lock_irqsave(&port->lock, flags);
 	started = port->started;
+	notify_cc = started && !port->debouncing_cc;
 	spin_unlock_irqrestore(&port->lock, flags);
 
-	if (started && port->tcpm_port)
+	if (started && port->tcpm_port) {
 		tcpm_vbus_change(port->tcpm_port);
+		/*
+		 * Passive USB-A-to-C cables pull CC through VBUS, so unplug
+		 * drops VBUS and CC together; re-poll CC so TCPM detaches
+		 * even if the edge-rising type-c-change IRQ is missed.
+		 */
+		if (notify_cc)
+			tcpm_cc_change(port->tcpm_port);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -159,15 +172,15 @@ static irqreturn_t smb2_typec_cc_isr(int irq, void *dev_id)
 
 static int smb2_typec_vbus_detect(struct pmic_typec_port_smb2 *port)
 {
-	unsigned int stat4 = 0;
+	unsigned int rt_sts = 0;
 	int ret;
 
-	ret = regmap_read(port->regmap, port->base + SMB2_TYPE_C_STATUS_4,
-			  &stat4);
+	ret = regmap_read(port->regmap, port->base + SMB2_USBIN_INT_RT_STS,
+			  &rt_sts);
 	if (ret)
 		return 0;
 
-	return !!(stat4 & SMB2_TYPEC_VBUS_STATUS_BIT);
+	return !!(rt_sts & SMB2_USBIN_PLUGIN_RT_STS);
 }
 
 static int smb2_typec_get_vbus(struct tcpc_dev *tcpc)
@@ -330,15 +343,19 @@ static int smb2_typec_set_cc(struct tcpc_dev *tcpc, enum typec_cc_status cc)
 		return -EINVAL;
 	}
 
-	spin_lock_irqsave(&port->lock, flags);
+	mutex_lock(&port->reg_lock);
 	if (update_currsrc)
 		ret = regmap_update_bits(port->regmap,
 					 port->base + SMB2_TYPE_C_CFG_2,
 					 SMB2_EN_80UA_180UA_CUR_SOURCE_BIT,
 					 currsrc);
-	if (!ret)
+	mutex_unlock(&port->reg_lock);
+
+	if (!ret) {
+		spin_lock_irqsave(&port->lock, flags);
 		smb2_typec_set_cc_debounce(port);
-	spin_unlock_irqrestore(&port->lock, flags);
+		spin_unlock_irqrestore(&port->lock, flags);
+	}
 
 	return ret;
 }
@@ -349,7 +366,6 @@ static int smb2_typec_set_polarity(struct tcpc_dev *tcpc,
 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
 	struct pmic_typec_port_smb2 *port = tcpm_to_smb2_port(tcpm);
 	unsigned int orient;
-	unsigned long flags;
 	int ret;
 
 	/*
@@ -359,7 +375,7 @@ static int smb2_typec_set_polarity(struct tcpc_dev *tcpc,
 	 */
 	orient = (pol == TYPEC_POLARITY_CC2) ? 0 : SMB2_VCONN_EN_ORIENTATION_BIT;
 
-	spin_lock_irqsave(&port->lock, flags);
+	mutex_lock(&port->reg_lock);
 	ret = regmap_update_bits(port->regmap,
 				 port->base + SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
 				 SMB2_VCONN_EN_ORIENTATION_BIT, orient);
@@ -368,7 +384,7 @@ static int smb2_typec_set_polarity(struct tcpc_dev *tcpc,
 					 port->base + SMB2_TAPER_TIMER_SEL_CFG,
 					 SMB2_TYPEC_SPARE_CFG_BIT,
 					 SMB2_TYPEC_SPARE_CFG_BIT);
-	spin_unlock_irqrestore(&port->lock, flags);
+	mutex_unlock(&port->reg_lock);
 
 	dev_dbg(port->dev, "set_polarity: pol=%d ret=%d\n", pol, ret);
 	return ret;
@@ -379,10 +395,9 @@ static int smb2_typec_set_vconn(struct tcpc_dev *tcpc, bool on)
 	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
 	struct pmic_typec_port_smb2 *port = tcpm_to_smb2_port(tcpm);
 	unsigned int stat4, orient, mask, val;
-	unsigned long flags;
 	int ret;
 
-	spin_lock_irqsave(&port->lock, flags);
+	mutex_lock(&port->reg_lock);
 	ret = regmap_read(port->regmap, port->base + SMB2_TYPE_C_STATUS_4,
 			  &stat4);
 	if (ret)
@@ -404,7 +419,7 @@ static int smb2_typec_set_vconn(struct tcpc_dev *tcpc, bool on)
 				 port->base + SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
 				 mask, val);
 done:
-	spin_unlock_irqrestore(&port->lock, flags);
+	mutex_unlock(&port->reg_lock);
 
 	dev_dbg(port->dev, "set_vconn: %s ret=%d\n", str_on_off(on), ret);
 	return ret;
@@ -435,6 +450,9 @@ static int smb2_typec_start_toggling(struct tcpc_dev *tcpc,
 
 	spin_lock_irqsave(&port->lock, flags);
 	smb2_typec_set_cc_debounce(port);
+	spin_unlock_irqrestore(&port->lock, flags);
+
+	mutex_lock(&port->reg_lock);
 
 	/* Return CC_OUT to hardware control before restarting detection */
 	ret = regmap_update_bits(port->regmap,
@@ -443,19 +461,22 @@ static int smb2_typec_start_toggling(struct tcpc_dev *tcpc,
 	if (ret)
 		goto done;
 
-	/* Pulse disable bit so the Type-C FSM restarts cleanly */
+	/* Hold disable bit long enough for the 32 kHz Type-C FSM to idle */
 	ret = regmap_update_bits(port->regmap,
 				 port->base + SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				 SMB2_EXIT_SNK_BASED_ON_CC_BIT |
 				 SMB2_TYPEC_POWER_ROLE_CMD_MASK,
 				 SMB2_TYPEC_DISABLE_CMD_BIT);
 	if (ret)
 		goto done;
 
+	usleep_range(5000, 5100);
+
 	ret = regmap_update_bits(port->regmap,
 				 port->base + SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
 				 SMB2_TYPEC_POWER_ROLE_CMD_MASK, role_cmd);
 done:
-	spin_unlock_irqrestore(&port->lock, flags);
+	mutex_unlock(&port->reg_lock);
 
 	return ret;
 }
@@ -513,9 +534,10 @@ static int smb2_typec_port_start(struct pmic_typec *tcpm,
 	if (ret)
 		return ret;
 
-	/* Software VCONN control (off initially) and DRP mode */
+	/* Software VCONN control (off initially), clear EXIT_SNK, and DRP mode */
 	ret = regmap_update_bits(port->regmap,
 				 port->base + SMB2_TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				 SMB2_EXIT_SNK_BASED_ON_CC_BIT |
 				 SMB2_VCONN_EN_SRC_BIT |
 				 SMB2_VCONN_EN_VALUE_BIT |
 				 SMB2_TYPEC_POWER_ROLE_CMD_MASK,
@@ -565,6 +587,7 @@ int qcom_pmic_typec_port_smb2_probe(struct platform_device *pdev,
 		return -ENOMEM;
 
 	mutex_init(&port->vbus_lock);
+	mutex_init(&port->reg_lock);
 	spin_lock_init(&port->lock);
 	INIT_DELAYED_WORK(&port->cc_debounce_dwork, smb2_typec_cc_debounce);
 
