@@ -163,25 +163,22 @@ static const struct file_operations qcom_rmtfs_mem_fops = {
 };
 
 #if IS_REACHABLE(CONFIG_UIO)
-static int qcom_rmtfs_mem_uio_mmap(struct uio_info *info,
-				   struct vm_area_struct *vma)
+static int qcom_rmtfs_mem_uio_mmap_prepare(struct uio_info *info,
+					   struct vm_area_desc *desc)
 {
 	struct qcom_rmtfs_mem *rmtfs_mem = info->priv;
-	unsigned long size = vma->vm_end - vma->vm_start;
+	unsigned long size = vma_desc_size(desc);
 
-	if (vma->vm_pgoff != 0 || size > rmtfs_mem->size) {
+	if (desc->pgoff != 0 || size > rmtfs_mem->size) {
 		dev_dbg(&rmtfs_mem->dev,
 			"uio mmap invalid: pgoff[%lu] size[%lu] > mem->size[%pa]\n",
-			vma->vm_pgoff, size, &rmtfs_mem->size);
+			desc->pgoff, size, &rmtfs_mem->size);
 		return -EINVAL;
 	}
 
-	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
-	return remap_pfn_range(vma,
-			       vma->vm_start,
-			       rmtfs_mem->addr >> PAGE_SHIFT,
-			       size,
-			       vma->vm_page_prot);
+	desc->page_prot = pgprot_writecombine(desc->page_prot);
+	mmap_action_remap_full(desc, rmtfs_mem->addr >> PAGE_SHIFT);
+	return 0;
 }
 #endif
 
@@ -309,7 +306,7 @@ static int qcom_rmtfs_mem_probe(struct platform_device *pdev)
 		rmtfs_mem->uio.name = "rmtfs";
 		rmtfs_mem->uio.version = "1.0";
 		rmtfs_mem->uio.priv = rmtfs_mem;
-		rmtfs_mem->uio.mmap = qcom_rmtfs_mem_uio_mmap;
+		rmtfs_mem->uio.mmap_prepare = qcom_rmtfs_mem_uio_mmap_prepare;
 		rmtfs_mem->uio.mem[0].name = "rmtfs";
 		rmtfs_mem->uio.mem[0].addr = rmtfs_mem->addr;
 		rmtfs_mem->uio.mem[0].size = rmtfs_mem->size;

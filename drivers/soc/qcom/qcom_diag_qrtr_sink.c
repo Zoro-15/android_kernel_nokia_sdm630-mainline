@@ -345,7 +345,7 @@ static int diag_sink_open(struct diag_sink *sink)
 	if (ret < 0)
 		goto release;
 	sq.sq_port = 0;
-	ret = kernel_bind(sink->sock, (struct sockaddr *)&sq, sizeof(sq));
+	ret = kernel_bind(sink->sock, (struct sockaddr_unsized *)&sq, sizeof(sq));
 	if (ret)
 		goto release;
 
