@@ -16,11 +16,14 @@
 #include <linux/kernel.h>
 #include <linux/minmax.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/pm_wakeirq.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/string.h>
+#include <linux/sysfs.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
@@ -91,6 +94,13 @@
 #define JEITA_EN_COLD_SL_FCV_BIT			BIT(2)
 #define JEITA_EN_HOT_SL_CCC_BIT				BIT(1)
 #define JEITA_EN_COLD_SL_CCC_BIT			BIT(0)
+#define JEITA_EN_ALL_MASK				GENMASK(4, 0)
+
+#define JEITA_FVCOMP_CFG				0x91
+#define JEITA_FVCOMP_MASK				GENMASK(7, 0)
+
+#define JEITA_CCCOMP_CFG				0x92
+#define JEITA_CCCOMP_MASK				GENMASK(7, 0)
 
 #define INT_RT_STS					0x310
 #define TYPE_C_CHANGE_RT_STS_BIT			BIT(7)
@@ -192,6 +202,28 @@
 #define CMD_APSD					0x341
 #define ICL_OVERRIDE_BIT				BIT(1)
 #define APSD_RERUN_BIT					BIT(0)
+
+#define CMD_HVDCP_2					0x343
+#define RESTART_AICL_BIT				BIT(7)
+#define TRIGGER_AICL_BIT				BIT(6)
+#define FORCE_12V_BIT					BIT(5)
+#define FORCE_9V_BIT					BIT(4)
+#define FORCE_5V_BIT					BIT(3)
+#define IDLE_BIT					BIT(2)
+#define SINGLE_DECREMENT_BIT				BIT(1)
+#define SINGLE_INCREMENT_BIT				BIT(0)
+
+#define HVDCP_PULSE_COUNT_MAX				0x35B
+#define HVDCP_PULSE_COUNT_MAX_QC2_MASK			GENMASK(7, 6)
+#define HVDCP_PULSE_COUNT_MAX_QC2_5V			0
+#define HVDCP_PULSE_COUNT_MAX_QC2_9V			1
+#define HVDCP_PULSE_COUNT_MAX_QC3_MASK			GENMASK(5, 0)
+
+#define USBIN_ADAPTER_ALLOW_CFG				0x360
+#define USBIN_ADAPTER_ALLOW_MASK			GENMASK(3, 0)
+#define USBIN_ADAPTER_ALLOW_5V				0
+#define USBIN_ADAPTER_ALLOW_5V_OR_9V			3
+#define USBIN_ADAPTER_ALLOW_5V_TO_9V			8
 
 #define TYPE_C_CFG					0x358
 #define APSD_START_ON_CC_BIT				BIT(7)
@@ -349,13 +381,21 @@
 #define SDP_CURRENT_UA					500000
 #define CDP_CURRENT_UA					1500000
 #define DCP_CURRENT_UA					1500000
+#define HVDCP_CURRENT_UA				2000000
 #define CURRENT_MAX_UA					DCP_CURRENT_UA
+#define SMB2_ICL_MAX_UA					3000000
+#define SMB2_FCC_MAX_UA					4500000
 
 /* pmi8998 registers represent current in increments of 1/40th of an amp */
 #define CURRENT_SCALE_FACTOR				25000
 #define SMB2_FLOAT_VOLTAGE_MIN_UV			3487500
 #define SMB2_FLOAT_VOLTAGE_MAX_UV			4920000
 #define SMB2_FLOAT_VOLTAGE_STEP_UV			7500
+#define SMB2_JEITA_FV_COMP_DEFAULT_UV			200000
+#define SMB2_JEITA_FV_COMP_MAX_UV			472500
+#define SMB2_JEITA_CC_COMP_DEFAULT_UA			1000000
+#define SMB2_JEITA_CC_COMP_MAX_UA			1575000
+#define SMB2_HVDCP3_MAX_PULSES				20 /* 5V + 20*0.2V = 9V */
 /* clang-format on */
 
 enum charger_status {
@@ -397,9 +437,23 @@ struct smb_chip {
 	struct regmap *regmap;
 	struct power_supply_battery_info *batt_info;
 	u8 initial_charge_enable;
+	bool has_typec_driver;
+
+	struct mutex lock;
+	bool pd_active;
+	int pd_usb_type;
+	unsigned int pd_voltage_uv;
+	unsigned int pd_current_ua;
+	unsigned int typec_current_ua;
+	unsigned int float_voltage_max_uv;
+	int hvdcp_pulse_cnt;
 
 	struct delayed_work status_change_work;
+	struct work_struct tcpm_work;
+	struct notifier_block tcpm_nb;
+	struct power_supply *tcpm_psy;
 	int cable_irq;
+	int wdog_irq;
 	bool wakeup_enabled;
 
 	struct iio_channel *usb_in_i_chan;
@@ -419,6 +473,11 @@ static enum power_supply_property smb_properties[] = {
 	POWER_SUPPLY_PROP_MODEL_NAME,
 	POWER_SUPPLY_PROP_CURRENT_MAX,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
+	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_HEALTH,
@@ -446,6 +505,122 @@ static int smb_get_prop_usb_online(struct smb_chip *chip, int *val)
  * Qualcomm "automatic power source detection" aka APSD
  * tells us what type of charger we're connected to.
  */
+static int smb_get_fast_charge_current(struct smb_chip *chip, int *val)
+{
+	unsigned int raw;
+	int rc;
+
+	rc = regmap_read(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
+			 &raw);
+	if (rc < 0)
+		return rc;
+
+	*val = (raw & FAST_CHARGE_CURRENT_SETTING_MASK) * CURRENT_SCALE_FACTOR;
+	return 0;
+}
+
+static int smb_set_fast_charge_current(struct smb_chip *chip, unsigned int val)
+{
+	unsigned int max_ua = chip->batt_info->constant_charge_current_max_ua;
+	unsigned int raw;
+
+	if (max_ua > SMB2_FCC_MAX_UA)
+		max_ua = SMB2_FCC_MAX_UA;
+	if (val > max_ua)
+		val = max_ua;
+
+	raw = val / CURRENT_SCALE_FACTOR;
+	return regmap_write(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
+			    raw);
+}
+
+static int smb_get_float_voltage(struct smb_chip *chip, int *val)
+{
+	unsigned int raw;
+	int rc;
+
+	rc = regmap_read(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG, &raw);
+	if (rc < 0)
+		return rc;
+
+	*val = SMB2_FLOAT_VOLTAGE_MIN_UV +
+	       (raw & FLOAT_VOLTAGE_SETTING_MASK) * SMB2_FLOAT_VOLTAGE_STEP_UV;
+	return 0;
+}
+
+static int smb_set_float_voltage(struct smb_chip *chip, unsigned int val_uv)
+{
+	unsigned int max_uv = chip->float_voltage_max_uv;
+	unsigned int raw;
+
+	if (!max_uv)
+		max_uv = SMB2_FLOAT_VOLTAGE_MAX_UV;
+	if (val_uv < SMB2_FLOAT_VOLTAGE_MIN_UV || val_uv > max_uv)
+		return -EINVAL;
+
+	raw = (val_uv - SMB2_FLOAT_VOLTAGE_MIN_UV) / SMB2_FLOAT_VOLTAGE_STEP_UV;
+	return regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
+				  FLOAT_VOLTAGE_SETTING_MASK, raw);
+}
+
+static int smb_get_hvdcp_type(struct smb_chip *chip, unsigned int *qc_bits)
+{
+	unsigned int apsd_stat, result;
+	int usb_online = 0;
+	int rc;
+
+	*qc_bits = 0;
+	rc = smb_get_prop_usb_online(chip, &usb_online);
+	if (rc < 0 || !usb_online)
+		return rc;
+
+	rc = regmap_read(chip->regmap, chip->base + APSD_STATUS, &apsd_stat);
+	if (rc < 0)
+		return rc;
+	if (!(apsd_stat & APSD_DTC_STATUS_DONE_BIT))
+		return 0;
+
+	rc = regmap_read(chip->regmap, chip->base + APSD_RESULT_STATUS,
+			 &result);
+	if (rc < 0)
+		return rc;
+
+	*qc_bits = result & (QC_3P0_BIT | QC_2P0_BIT);
+	return 0;
+}
+
+static int smb_get_voltage_max(struct smb_chip *chip, int *val)
+{
+	unsigned int qc_bits = 0;
+	int usb_online = 0;
+	int rc;
+
+	rc = smb_get_prop_usb_online(chip, &usb_online);
+	if (rc < 0 || !usb_online) {
+		*val = 0;
+		return rc;
+	}
+
+	mutex_lock(&chip->lock);
+	if (chip->pd_active && chip->pd_voltage_uv) {
+		*val = chip->pd_voltage_uv;
+		mutex_unlock(&chip->lock);
+		return 0;
+	}
+	mutex_unlock(&chip->lock);
+
+	rc = smb_get_hvdcp_type(chip, &qc_bits);
+	if (rc < 0)
+		return rc;
+
+	if (qc_bits & (QC_3P0_BIT | QC_2P0_BIT))
+		*val = 9000000;
+	else
+		*val = 5000000;
+
+	return 0;
+}
+
 static int smb_apsd_get_charger_type(struct smb_chip *chip, int *val)
 {
 	unsigned int apsd_stat, stat;
@@ -457,6 +632,14 @@ static int smb_apsd_get_charger_type(struct smb_chip *chip, int *val)
 		*val = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 		return rc;
 	}
+
+	mutex_lock(&chip->lock);
+	if (chip->pd_active) {
+		*val = chip->pd_usb_type;
+		mutex_unlock(&chip->lock);
+		return 0;
+	}
+	mutex_unlock(&chip->lock);
 
 	rc = regmap_read(chip->regmap, chip->base + APSD_STATUS, &apsd_stat);
 	if (rc < 0) {
@@ -478,8 +661,11 @@ static int smb_apsd_get_charger_type(struct smb_chip *chip, int *val)
 
 	if (stat & CDP_CHARGER_BIT)
 		*val = POWER_SUPPLY_USB_TYPE_CDP;
-	else if (stat & (DCP_CHARGER_BIT | OCP_CHARGER_BIT | FLOAT_CHARGER_BIT))
+	else if (stat & (QC_3P0_BIT | QC_2P0_BIT | DCP_CHARGER_BIT |
+			 OCP_CHARGER_BIT | FLOAT_CHARGER_BIT))
 		*val = POWER_SUPPLY_USB_TYPE_DCP;
+	else if (chip->typec_current_ua > SDP_CURRENT_UA)
+		*val = POWER_SUPPLY_USB_TYPE_C;
 	else /* SDP_CHARGER_BIT (or others) */
 		*val = POWER_SUPPLY_USB_TYPE_SDP;
 
@@ -547,16 +733,68 @@ static inline int smb_get_current_limit(struct smb_chip *chip,
 static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 {
 	unsigned char val_raw;
+	bool pd_active;
+	int rc;
 
 	if (val > 4800000) {
 		dev_err(chip->dev,
 			"Can't set current limit higher than 4800000uA");
 		return -EINVAL;
 	}
-	val_raw = val / CURRENT_SCALE_FACTOR;
 
-	return regmap_write(chip->regmap, chip->base + USBIN_CURRENT_LIMIT_CFG,
-			    val_raw);
+	if (val <= 25000)
+		return regmap_update_bits(chip->regmap,
+					  chip->base + USBIN_CMD_IL,
+					  USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
+
+	mutex_lock(&chip->lock);
+	pd_active = chip->pd_active;
+	mutex_unlock(&chip->lock);
+
+	if (val > SDP_CURRENT_UA || pd_active) {
+		val_raw = val / CURRENT_SCALE_FACTOR;
+		rc = regmap_write(chip->regmap,
+				  chip->base + USBIN_CURRENT_LIMIT_CFG,
+				  val_raw);
+		if (rc < 0)
+			return rc;
+
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_ICL_OPTIONS,
+					USBIN_MODE_CHG_BIT,
+					USBIN_MODE_CHG_BIT);
+		if (rc < 0)
+			return rc;
+
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_LOAD_CFG,
+					ICL_OVERRIDE_AFTER_APSD_BIT,
+					ICL_OVERRIDE_AFTER_APSD_BIT);
+		if (rc < 0)
+			return rc;
+	} else {
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_ICL_OPTIONS,
+					CFG_USB3P0_SEL_BIT | USB51_MODE_BIT |
+					USBIN_MODE_CHG_BIT,
+					val >= SDP_CURRENT_UA ? USB51_MODE_BIT : 0);
+		if (rc < 0)
+			return rc;
+
+		rc = regmap_update_bits(chip->regmap,
+					chip->base + USBIN_LOAD_CFG,
+					ICL_OVERRIDE_AFTER_APSD_BIT, 0);
+		if (rc < 0)
+			return rc;
+	}
+
+	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
+				USBIN_SUSPEND_BIT, 0);
+	if (rc < 0)
+		return rc;
+
+	return regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
+				  RESTART_AICL_BIT, RESTART_AICL_BIT);
 }
 
 static void smb_update_extcon(struct smb_chip *chip)
@@ -572,9 +810,130 @@ static void smb_update_extcon(struct smb_chip *chip)
 	extcon_set_state_sync(chip->edev, EXTCON_USB, !!usb_online);
 }
 
+static void smb_apply_pd_or_typec_limits(struct smb_chip *chip)
+{
+	unsigned int allow_cfg = USBIN_ADAPTER_ALLOW_5V_TO_9V;
+	unsigned int icl_ua = 0;
+	bool pd_active;
+
+	mutex_lock(&chip->lock);
+	pd_active = chip->pd_active;
+	if (pd_active) {
+		allow_cfg = chip->pd_voltage_uv >= 9000000 ?
+			    USBIN_ADAPTER_ALLOW_5V_TO_9V :
+			    USBIN_ADAPTER_ALLOW_5V;
+		icl_ua = min(chip->pd_current_ua, (unsigned int)SMB2_ICL_MAX_UA);
+	}
+	mutex_unlock(&chip->lock);
+
+	/* Keep HVDCP disabled while USB-PD owns VBUS negotiation */
+	regmap_update_bits(chip->regmap, chip->base + USBIN_OPTIONS_1_CFG,
+			   HVDCP_EN_BIT, pd_active ? 0 : HVDCP_EN_BIT);
+	regmap_update_bits(chip->regmap, chip->base + USBIN_ADAPTER_ALLOW_CFG,
+			   USBIN_ADAPTER_ALLOW_MASK, allow_cfg);
+
+	if (pd_active && icl_ua) {
+		smb_set_current_limit(chip, icl_ua);
+		smb_set_fast_charge_current(chip,
+			chip->batt_info->constant_charge_current_max_ua);
+	}
+}
+
+static void smb_tcpm_work(struct work_struct *work)
+{
+	struct smb_chip *chip = container_of(work, struct smb_chip, tcpm_work);
+	struct power_supply *tcpm_psy;
+	union power_supply_propval online = { 0 };
+	union power_supply_propval usb_type = { 0 };
+	union power_supply_propval curr_max = { 0 };
+	union power_supply_propval volt_now = { 0 };
+	bool changed = false;
+	bool typec_changed = false;
+	bool pd_active;
+
+	mutex_lock(&chip->lock);
+	tcpm_psy = chip->tcpm_psy;
+	mutex_unlock(&chip->lock);
+
+	if (!tcpm_psy)
+		return;
+
+	if (power_supply_get_property(tcpm_psy, POWER_SUPPLY_PROP_ONLINE,
+				      &online) < 0)
+		return;
+
+	if (online.intval) {
+		power_supply_get_property(tcpm_psy, POWER_SUPPLY_PROP_USB_TYPE,
+					  &usb_type);
+		power_supply_get_property(tcpm_psy,
+					  POWER_SUPPLY_PROP_CURRENT_MAX,
+					  &curr_max);
+		if (power_supply_get_property(tcpm_psy,
+					      POWER_SUPPLY_PROP_VOLTAGE_NOW,
+					      &volt_now) < 0)
+			volt_now.intval = 5000000;
+	}
+
+	mutex_lock(&chip->lock);
+	if (online.intval &&
+	    (usb_type.intval == POWER_SUPPLY_USB_TYPE_PD ||
+	     usb_type.intval == POWER_SUPPLY_USB_TYPE_PD_PPS)) {
+		if (!chip->pd_active ||
+		    chip->pd_current_ua != curr_max.intval ||
+		    chip->pd_voltage_uv != volt_now.intval)
+			changed = true;
+		chip->pd_active = true;
+		chip->pd_usb_type = usb_type.intval;
+		chip->pd_current_ua = curr_max.intval;
+		chip->pd_voltage_uv = volt_now.intval;
+		chip->typec_current_ua = curr_max.intval;
+	} else {
+		if (chip->pd_active)
+			changed = true;
+		chip->pd_active = false;
+		chip->pd_usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+		chip->pd_current_ua = 0;
+		chip->pd_voltage_uv = 0;
+		if (chip->typec_current_ua != (online.intval ? curr_max.intval : 0))
+			typec_changed = true;
+		chip->typec_current_ua = online.intval ? curr_max.intval : 0;
+		if (!online.intval)
+			chip->hvdcp_pulse_cnt = 0;
+	}
+	pd_active = chip->pd_active;
+	mutex_unlock(&chip->lock);
+
+	smb_apply_pd_or_typec_limits(chip);
+	if (!pd_active && typec_changed)
+		schedule_delayed_work(&chip->status_change_work, 0);
+	if (changed)
+		power_supply_changed(chip->chg_psy);
+}
+
+static int smb_tcpm_notifier_call(struct notifier_block *nb,
+				  unsigned long event, void *data)
+{
+	struct smb_chip *chip = container_of(nb, struct smb_chip, tcpm_nb);
+	struct power_supply *psy = data;
+
+	if (event != PSY_EVENT_PROP_CHANGED || !psy || !psy->desc ||
+	    !psy->desc->name)
+		return NOTIFY_OK;
+
+	if (strncmp(psy->desc->name, "tcpm-source-psy-", 16) != 0)
+		return NOTIFY_OK;
+
+	mutex_lock(&chip->lock);
+	chip->tcpm_psy = psy;
+	mutex_unlock(&chip->lock);
+
+	schedule_work(&chip->tcpm_work);
+	return NOTIFY_OK;
+}
+
 static void smb_status_change_work(struct work_struct *work)
 {
-	unsigned int charger_type, current_ua;
+	unsigned int charger_type, current_ua, qc_bits = 0;
 	int usb_online = 0;
 	int count, rc;
 	struct smb_chip *chip;
@@ -584,8 +943,28 @@ static void smb_status_change_work(struct work_struct *work)
 	smb_update_extcon(chip);
 
 	smb_get_prop_usb_online(chip, &usb_online);
-	if (!usb_online)
+	if (!usb_online) {
+		mutex_lock(&chip->lock);
+		chip->hvdcp_pulse_cnt = 0;
+		mutex_unlock(&chip->lock);
+		regmap_update_bits(chip->regmap, chip->base + USBIN_LOAD_CFG,
+				   ICL_OVERRIDE_AFTER_APSD_BIT, 0);
+		regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
+				   CFG_USB3P0_SEL_BIT | USB51_MODE_BIT |
+				   USBIN_MODE_CHG_BIT, USB51_MODE_BIT);
+		regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
+				   USBIN_SUSPEND_BIT, 0);
 		return;
+	}
+
+	mutex_lock(&chip->lock);
+	if (chip->pd_active) {
+		mutex_unlock(&chip->lock);
+		smb_apply_pd_or_typec_limits(chip);
+		power_supply_changed(chip->chg_psy);
+		return;
+	}
+	mutex_unlock(&chip->lock);
 
 	for (count = 0; count < 3; count++) {
 		dev_dbg(chip->dev, "get charger type retry %d\n", count);
@@ -609,12 +988,19 @@ static void smb_status_change_work(struct work_struct *work)
 		return;
 	}
 
+	smb_get_hvdcp_type(chip, &qc_bits);
+
 	switch (charger_type) {
 	case POWER_SUPPLY_USB_TYPE_CDP:
 		current_ua = CDP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_DCP:
-		current_ua = chip->batt_info->constant_charge_current_max_ua;
+		current_ua = (qc_bits & (QC_3P0_BIT | QC_2P0_BIT)) ?
+			     HVDCP_CURRENT_UA :
+			     chip->batt_info->constant_charge_current_max_ua;
+		break;
+	case POWER_SUPPLY_USB_TYPE_C:
+		current_ua = chip->typec_current_ua ? : DCP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_SDP:
 	default:
@@ -622,6 +1008,11 @@ static void smb_status_change_work(struct work_struct *work)
 		break;
 	}
 
+	if (chip->typec_current_ua > current_ua &&
+	    charger_type != POWER_SUPPLY_USB_TYPE_SDP)
+		current_ua = chip->typec_current_ua;
+
+	current_ua = min(current_ua, (unsigned int)SMB2_ICL_MAX_UA);
 	smb_set_current_limit(chip, current_ua);
 	power_supply_changed(chip->chg_psy);
 }
@@ -629,12 +1020,11 @@ static void smb_status_change_work(struct work_struct *work)
 static int smb_get_iio_chan(struct smb_chip *chip, struct iio_channel *chan,
 			     int *val)
 {
+	int usb_online = 0;
 	int rc;
-	union power_supply_propval status;
 
-	rc = power_supply_get_property(chip->chg_psy, POWER_SUPPLY_PROP_STATUS,
-				       &status);
-	if (rc < 0 || status.intval != POWER_SUPPLY_STATUS_CHARGING) {
+	rc = smb_get_prop_usb_online(chip, &usb_online);
+	if (rc < 0 || !usb_online) {
 		*val = 0;
 		return 0;
 	}
@@ -650,7 +1040,13 @@ static int smb_get_iio_chan(struct smb_chip *chip, struct iio_channel *chan,
 static int smb_get_prop_health(struct smb_chip *chip, int *val)
 {
 	int rc;
-	unsigned int stat;
+	unsigned int stat, usbin_stat;
+
+	rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &usbin_stat);
+	if (rc == 0 && (usbin_stat & USBIN_OV_RT_STS_BIT)) {
+		*val = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+		return 0;
+	}
 
 	rc = regmap_read(chip->regmap, chip->base + BATTERY_CHARGER_STATUS_2,
 			 &stat);
@@ -693,6 +1089,18 @@ static int smb_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		return smb_get_iio_chan(chip, chip->usb_in_i_chan,
 					 &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+		return smb_get_fast_charge_current(chip, &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		val->intval = chip->batt_info->constant_charge_current_max_ua;
+		return 0;
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+		return smb_get_float_voltage(chip, &val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX:
+		val->intval = chip->float_voltage_max_uv;
+		return 0;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		return smb_get_voltage_max(chip, &val->intval);
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		return smb_get_iio_chan(chip, chip->usb_in_v_chan,
 					 &val->intval);
@@ -722,6 +1130,10 @@ static int smb_set_property(struct power_supply *psy,
 					  USBIN_SUSPEND_BIT, !val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		return smb_set_current_limit(chip, val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+		return smb_set_fast_charge_current(chip, val->intval);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+		return smb_set_float_voltage(chip, val->intval);
 	default:
 		dev_err(chip->dev, "No setter for property: %d\n", psp);
 		return -EINVAL;
@@ -734,11 +1146,134 @@ static int smb_property_is_writable(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
 		return 1;
 	default:
 		return 0;
 	}
 }
+
+static ssize_t hvdcp_type_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct smb_chip *chip = power_supply_get_drvdata(psy);
+	unsigned int qc_bits = 0;
+	int rc;
+
+	mutex_lock(&chip->lock);
+	if (chip->pd_active) {
+		mutex_unlock(&chip->lock);
+		return sysfs_emit(buf, "none\n");
+	}
+	mutex_unlock(&chip->lock);
+
+	rc = smb_get_hvdcp_type(chip, &qc_bits);
+	if (rc < 0)
+		return rc;
+
+	if (qc_bits & QC_3P0_BIT)
+		return sysfs_emit(buf, "qc3\n");
+	if (qc_bits & QC_2P0_BIT)
+		return sysfs_emit(buf, "qc2\n");
+	return sysfs_emit(buf, "none\n");
+}
+static DEVICE_ATTR_RO(hvdcp_type);
+
+static ssize_t hvdcp_pulse_count_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct smb_chip *chip = power_supply_get_drvdata(psy);
+	int cnt;
+
+	mutex_lock(&chip->lock);
+	cnt = chip->hvdcp_pulse_cnt;
+	mutex_unlock(&chip->lock);
+
+	return sysfs_emit(buf, "%d\n", cnt);
+}
+static DEVICE_ATTR_RO(hvdcp_pulse_count);
+
+static ssize_t hvdcp_cmd_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct power_supply *psy = dev_get_drvdata(dev);
+	struct smb_chip *chip = power_supply_get_drvdata(psy);
+	int usb_online = 0;
+	int rc = 0;
+
+	rc = smb_get_prop_usb_online(chip, &usb_online);
+	if (rc < 0)
+		return rc;
+	if (!usb_online)
+		return -ENODEV;
+
+	mutex_lock(&chip->lock);
+	if (chip->pd_active) {
+		mutex_unlock(&chip->lock);
+		return -EBUSY;
+	}
+
+	if (sysfs_streq(buf, "dp_pulse")) {
+		if (chip->hvdcp_pulse_cnt >= SMB2_HVDCP3_MAX_PULSES) {
+			rc = -ERANGE;
+		} else {
+			rc = regmap_update_bits(chip->regmap,
+						chip->base + CMD_HVDCP_2,
+						SINGLE_INCREMENT_BIT,
+						SINGLE_INCREMENT_BIT);
+			if (!rc)
+				chip->hvdcp_pulse_cnt++;
+		}
+	} else if (sysfs_streq(buf, "dm_pulse")) {
+		if (chip->hvdcp_pulse_cnt <= 0) {
+			rc = -ERANGE;
+		} else {
+			rc = regmap_update_bits(chip->regmap,
+						chip->base + CMD_HVDCP_2,
+						SINGLE_DECREMENT_BIT,
+						SINGLE_DECREMENT_BIT);
+			if (!rc)
+				chip->hvdcp_pulse_cnt--;
+		}
+	} else if (sysfs_streq(buf, "force_5v")) {
+		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
+					FORCE_5V_BIT, FORCE_5V_BIT);
+		if (!rc)
+			chip->hvdcp_pulse_cnt = 0;
+	} else if (sysfs_streq(buf, "force_9v")) {
+		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
+					FORCE_9V_BIT, FORCE_9V_BIT);
+	} else if (sysfs_streq(buf, "aicl_rerun")) {
+		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
+					RESTART_AICL_BIT, RESTART_AICL_BIT);
+	} else {
+		rc = -EINVAL;
+	}
+	mutex_unlock(&chip->lock);
+
+	return rc ? rc : count;
+}
+static DEVICE_ATTR_WO(hvdcp_cmd);
+
+static struct attribute *smb_hvdcp_attrs[] = {
+	&dev_attr_hvdcp_type.attr,
+	&dev_attr_hvdcp_pulse_count.attr,
+	&dev_attr_hvdcp_cmd.attr,
+	NULL,
+};
+
+static const struct attribute_group smb_hvdcp_group = {
+	.attrs = smb_hvdcp_attrs,
+};
+
+static const struct attribute_group *smb_psy_groups[] = {
+	&smb_hvdcp_group,
+	NULL,
+};
 
 static irqreturn_t smb_handle_batt_overvoltage(int irq, void *data)
 {
@@ -776,6 +1311,42 @@ static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static irqreturn_t smb_handle_usbin_ov(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+	unsigned int stat = 0;
+
+	if (regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat) == 0 &&
+	    (stat & USBIN_OV_RT_STS_BIT))
+		dev_err(chip->dev, "USBIN overvoltage detected\n");
+
+	power_supply_changed(chip->chg_psy);
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t smb_handle_usbin_uv(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+	unsigned int stat = 0;
+
+	if (regmap_read(chip->regmap, chip->base + INT_RT_STS, &stat) == 0 &&
+	    (stat & USBIN_UV_RT_STS_BIT))
+		dev_dbg(chip->dev, "USBIN undervoltage detected\n");
+
+	power_supply_changed(chip->chg_psy);
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t smb_handle_usb_src_change(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+
+	schedule_delayed_work(&chip->status_change_work, msecs_to_jiffies(100));
+	power_supply_changed(chip->chg_psy);
+
+	return IRQ_HANDLED;
+}
+
 static irqreturn_t smb_handle_usb_icl_change(int irq, void *data)
 {
 	struct smb_chip *chip = data;
@@ -806,6 +1377,9 @@ static const struct power_supply_desc smb_psy_desc = {
 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+		     BIT(POWER_SUPPLY_USB_TYPE_C) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD) |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS) |
 		     BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN),
 	.properties = smb_properties,
 	.num_properties = ARRAY_SIZE(smb_properties),
@@ -842,7 +1416,23 @@ static const struct smb_init_register smb_init_seq[] = {
 	  .mask = SOC_LT_CHG_RECHARGE_THRESH_SEL_BIT |
 		  VBT_LT_CHG_RECHARGE_THRESH_SEL_BIT,
 	  .val = VBT_LT_CHG_RECHARGE_THRESH_SEL_BIT },
-	{ .addr = USBIN_OPTIONS_1_CFG, .mask = HVDCP_EN_BIT, .val = 0 },
+	/*
+	 * Enable HVDCP2/3 detection with hardware-capped 9V maximum, while
+	 * leaving autonomous QC3 stepping disabled so userspace controls
+	 * voltage ramps.
+	 */
+	{ .addr = USBIN_ADAPTER_ALLOW_CFG,
+	  .mask = USBIN_ADAPTER_ALLOW_MASK,
+	  .val = USBIN_ADAPTER_ALLOW_5V_TO_9V },
+	{ .addr = HVDCP_PULSE_COUNT_MAX,
+	  .mask = HVDCP_PULSE_COUNT_MAX_QC2_MASK |
+		  HVDCP_PULSE_COUNT_MAX_QC3_MASK,
+	  .val = (HVDCP_PULSE_COUNT_MAX_QC2_9V << 6) |
+		 SMB2_HVDCP3_MAX_PULSES },
+	{ .addr = USBIN_OPTIONS_1_CFG,
+	  .mask = HVDCP_EN_BIT | HVDCP_AUTH_ALG_EN_CFG_BIT |
+		  HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT,
+	  .val = HVDCP_EN_BIT | HVDCP_AUTH_ALG_EN_CFG_BIT },
 	/*
 	 * Match downstream defaults
 	 * CHG_EN_SRC_BIT - charger enable is controlled by software
@@ -874,16 +1464,27 @@ static const struct smb_init_register smb_init_seq[] = {
 	{ .addr = STAT_CFG,
 	  .mask = STAT_SW_OVERRIDE_CFG_BIT,
 	  .val = STAT_SW_OVERRIDE_CFG_BIT },
-	/* Set the default SDP charger type to a 500ma USB 2.0 port */
+	/* Clear any stale ICL override and default SDP to 500mA USB 2.0 */
+	{ .addr = USBIN_LOAD_CFG,
+	  .mask = ICL_OVERRIDE_AFTER_APSD_BIT,
+	  .val = 0 },
 	{ .addr = USBIN_ICL_OPTIONS,
 	  .mask = USB51_MODE_BIT | USBIN_MODE_CHG_BIT,
 	  .val = USB51_MODE_BIT },
-	/* Disable watchdog */
-	{ .addr = SNARL_BARK_BITE_WD_CFG, .mask = 0xff, .val = 0 },
+	/*
+	 * Match PM660 SMB2 watchdog configuration: 64s bark + 8s bite enabled
+	 * only while plugged in, with AFP disabled and BITE_WDOG_DISABLE_CHARGING
+	 * cleared. wdog-bark is configured as a wake IRQ and petted in its ISR.
+	 */
+	{ .addr = SNARL_BARK_BITE_WD_CFG,
+	  .mask = BITE_WDOG_DISABLE_CHARGING_CFG_BIT |
+		  BARK_WDOG_TIMEOUT_MASK | BITE_WDOG_TIMEOUT_MASK,
+	  .val = (0x2 << 2) | 0x3 },
 	{ .addr = WD_CFG,
 	  .mask = WATCHDOG_TRIGGER_AFP_EN_BIT | WDOG_TIMER_EN_ON_PLUGIN_BIT |
-		  BARK_WDOG_INT_EN_BIT,
-	  .val = 0 },
+		  BARK_WDOG_INT_EN_BIT | BITE_WDOG_INT_EN_BIT |
+		  WDOG_TIMER_EN_BIT,
+	  .val = WDOG_TIMER_EN_ON_PLUGIN_BIT | BARK_WDOG_INT_EN_BIT },
 	/* These bits aren't documented anywhere */
 	{ .addr = USBIN_5V_AICL_THRESHOLD_CFG,
 	  .mask = USBIN_5V_AICL_THRESHOLD_CFG_MASK,
@@ -897,12 +1498,14 @@ static const struct smb_init_register smb_init_seq[] = {
 	 * the charger current limit (voltage drop?) or it reaches the programmed limit.
 	 */
 	{ .addr = USBIN_AICL_OPTIONS_CFG,
-	  .mask = USBIN_AICL_START_AT_MAX_BIT | USBIN_AICL_ADC_EN_BIT |
-		  USBIN_AICL_EN_BIT | SUSPEND_ON_COLLAPSE_USBIN_BIT |
+	  .mask = USBIN_AICL_START_AT_MAX_BIT | USBIN_AICL_RERUN_EN_BIT |
+		  USBIN_AICL_ADC_EN_BIT | USBIN_AICL_EN_BIT |
+		  SUSPEND_ON_COLLAPSE_USBIN_BIT |
 		  USBIN_HV_COLLAPSE_RESPONSE_BIT |
 		  USBIN_LV_COLLAPSE_RESPONSE_BIT,
 	  .val = USBIN_HV_COLLAPSE_RESPONSE_BIT |
-		 USBIN_LV_COLLAPSE_RESPONSE_BIT | USBIN_AICL_EN_BIT },
+		 USBIN_LV_COLLAPSE_RESPONSE_BIT | USBIN_AICL_RERUN_EN_BIT |
+		 USBIN_AICL_EN_BIT },
 	/*
 	 * Set pre charge current to default, the OnePlus 6 bootloader
 	 * sets this very conservatively.
@@ -917,6 +1520,17 @@ static int smb_init_hw(struct smb_chip *chip)
 	int rc, i;
 
 	for (i = 0; i < ARRAY_SIZE(smb_init_seq); i++) {
+		/*
+		 * When a dedicated PMIC Type-C / VBUS regulator driver owns
+		 * the Type-C and OTG peripherals, do not clobber their
+		 * role, VCONN, or OTG configuration registers.
+		 */
+		if (chip->has_typec_driver &&
+		    (smb_init_seq[i].addr == TYPE_C_INTRPT_ENB_SOFTWARE_CTRL ||
+		     smb_init_seq[i].addr == TYPE_C_CFG ||
+		     smb_init_seq[i].addr == OTG_CFG))
+			continue;
+
 		dev_dbg(chip->dev, "%d: Writing 0x%02x to 0x%02x\n", i,
 			smb_init_seq[i].val, smb_init_seq[i].addr);
 		rc = regmap_update_bits(chip->regmap,
@@ -930,6 +1544,44 @@ static int smb_init_hw(struct smb_chip *chip)
 	}
 
 	return 0;
+}
+
+static int smb_init_jeita(struct smb_chip *chip)
+{
+	u32 fv_comp_uv = SMB2_JEITA_FV_COMP_DEFAULT_UV;
+	u32 cc_comp_ua = SMB2_JEITA_CC_COMP_DEFAULT_UA;
+	int rc;
+
+	device_property_read_u32(chip->dev, "qcom,jeita-fv-comp-uv",
+				 &fv_comp_uv);
+	device_property_read_u32(chip->dev, "qcom,jeita-cc-comp-ua",
+				 &cc_comp_ua);
+
+	fv_comp_uv = min(fv_comp_uv, (u32)SMB2_JEITA_FV_COMP_MAX_UV);
+	cc_comp_ua = min(cc_comp_ua, (u32)SMB2_JEITA_CC_COMP_MAX_UA);
+
+	rc = regmap_update_bits(chip->regmap, chip->base + JEITA_FVCOMP_CFG,
+				JEITA_FVCOMP_MASK,
+				fv_comp_uv / SMB2_FLOAT_VOLTAGE_STEP_UV);
+	if (rc < 0)
+		return rc;
+
+	rc = regmap_update_bits(chip->regmap, chip->base + JEITA_CCCOMP_CFG,
+				JEITA_CCCOMP_MASK,
+				cc_comp_ua / CURRENT_SCALE_FACTOR);
+	if (rc < 0)
+		return rc;
+
+	return regmap_update_bits(chip->regmap, chip->base + JEITA_EN_CFG,
+				  JEITA_EN_ALL_MASK, JEITA_EN_ALL_MASK);
+}
+
+static void smb_unregister_tcpm_notifier(void *data)
+{
+	struct smb_chip *chip = data;
+
+	power_supply_unreg_notifier(&chip->tcpm_nb);
+	cancel_work_sync(&chip->tcpm_work);
 }
 
 static void smb_restore_charge_enable(void *data)
@@ -946,7 +1598,8 @@ static void smb_restore_charge_enable(void *data)
 }
 
 static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
-			 irqreturn_t (*handler)(int irq, void *data))
+			 irqreturn_t (*handler)(int irq, void *data),
+			 unsigned long flags)
 {
 	int irqnum;
 	int rc;
@@ -956,7 +1609,7 @@ static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
 		return irqnum;
 
 	rc = devm_request_threaded_irq(chip->dev, irqnum, NULL, handler,
-				       IRQF_ONESHOT, name, chip);
+				       IRQF_ONESHOT | flags, name, chip);
 	if (rc < 0)
 		return dev_err_probe(chip->dev, rc, "Couldn't request irq %s\n",
 				     name);
@@ -965,6 +1618,32 @@ static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
 		*irq = irqnum;
 
 	return 0;
+}
+
+static bool smb_has_sibling_typec(struct device *dev)
+{
+	struct device_node *parent = dev->parent ? dev->parent->of_node : NULL;
+	struct device_node *child;
+
+	if (!parent)
+		return false;
+
+	for_each_available_child_of_node(parent, child) {
+		if (of_device_is_compatible(child, "qcom,pm660-typec") ||
+		    of_device_is_compatible(child, "qcom,pmi8998-typec")) {
+			of_node_put(child);
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void smb_disable_wdog_wake(void *data)
+{
+	struct smb_chip *chip = data;
+
+	disable_irq_wake(chip->wdog_irq);
 }
 
 static int smb_probe(struct platform_device *pdev)
@@ -983,6 +1662,8 @@ static int smb_probe(struct platform_device *pdev)
 
 	chip->dev = &pdev->dev;
 	chip->name = pdev->name;
+	mutex_init(&chip->lock);
+	chip->has_typec_driver = smb_has_sibling_typec(chip->dev);
 
 	chip->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!chip->regmap)
@@ -1023,6 +1704,7 @@ static int smb_probe(struct platform_device *pdev)
 
 	supply_config.drv_data = chip;
 	supply_config.fwnode = dev_fwnode(&pdev->dev);
+	supply_config.attr_grp = smb_psy_groups;
 
 	desc = devm_kzalloc(chip->dev, sizeof(smb_psy_desc), GFP_KERNEL);
 	if (!desc)
@@ -1086,28 +1768,80 @@ static int smb_probe(struct platform_device *pdev)
 	float_voltage_sel =
 		(float_voltage_uv - SMB2_FLOAT_VOLTAGE_MIN_UV) /
 		SMB2_FLOAT_VOLTAGE_STEP_UV;
+	chip->float_voltage_max_uv = float_voltage_uv;
 	rc = regmap_update_bits(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG,
 				FLOAT_VOLTAGE_SETTING_MASK, float_voltage_sel);
 	if (rc < 0)
 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
 
 skip_float_voltage:
-	rc = smb_init_irq(chip, &irq, "bat-ov", smb_handle_batt_overvoltage);
+	rc = smb_init_jeita(chip);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't configure JEITA\n");
+
+	INIT_WORK(&chip->tcpm_work, smb_tcpm_work);
+	chip->tcpm_nb.notifier_call = smb_tcpm_notifier_call;
+	rc = power_supply_reg_notifier(&chip->tcpm_nb);
+	if (rc < 0)
+		return dev_err_probe(chip->dev, rc,
+				     "Couldn't register TCPM notifier\n");
+
+	rc = devm_add_action_or_reset(chip->dev, smb_unregister_tcpm_notifier,
+				      chip);
+	if (rc < 0)
+		return rc;
+
+	rc = smb_init_irq(chip, &irq, "bat-ov", smb_handle_batt_overvoltage, 0);
 	if (rc < 0)
 		return rc;
 
 	rc = smb_init_irq(chip, &chip->cable_irq, "usb-plugin",
-			   smb_handle_usb_plugin);
+			  smb_handle_usb_plugin, IRQF_SHARED);
 	if (rc < 0)
 		return rc;
 
 	rc = smb_init_irq(chip, &irq, "usbin-icl-change",
-			   smb_handle_usb_icl_change);
+			  smb_handle_usb_icl_change, 0);
 	if (rc < 0)
 		return rc;
-	rc = smb_init_irq(chip, &irq, "wdog-bark", smb_handle_wdog_bark);
+	rc = smb_init_irq(chip, &chip->wdog_irq, "wdog-bark",
+			  smb_handle_wdog_bark, 0);
 	if (rc < 0)
 		return rc;
+
+	if (enable_irq_wake(chip->wdog_irq) == 0) {
+		rc = devm_add_action_or_reset(chip->dev, smb_disable_wdog_wake,
+					      chip);
+		if (rc < 0)
+			return rc;
+	}
+
+	/* Pet watchdog once at probe to reset the bark timer cleanly */
+	regmap_write(chip->regmap, chip->base + BARK_BITE_WDOG_PET,
+		     BARK_BITE_WDOG_PET_BIT);
+
+	/* Optional: notify immediately when APSD/HVDCP source type changes */
+	if (platform_get_irq_byname_optional(pdev, "usbin-src-change") >= 0) {
+		rc = smb_init_irq(chip, &irq, "usbin-src-change",
+				  smb_handle_usb_src_change, 0);
+		if (rc < 0)
+			return rc;
+	}
+
+	/* Optional: report USBIN overvoltage/undervoltage faults immediately */
+	if (platform_get_irq_byname_optional(pdev, "usbin-ov") >= 0) {
+		rc = smb_init_irq(chip, &irq, "usbin-ov",
+				  smb_handle_usbin_ov, 0);
+		if (rc < 0)
+			return rc;
+	}
+	if (platform_get_irq_byname_optional(pdev, "usbin-uv") >= 0) {
+		rc = smb_init_irq(chip, &irq, "usbin-uv",
+				  smb_handle_usbin_uv, 0);
+		if (rc < 0)
+			return rc;
+	}
 
 	devm_device_init_wakeup(chip->dev);
 
@@ -1120,15 +1854,12 @@ skip_float_voltage:
 	platform_set_drvdata(pdev, chip);
 
 	/*
-	 * This overrides all of the other current limits and is expected
-	 * to be used for setting limits based on temperature. We set some
-	 * relatively safe default value while still allowing a comfortably
-	 * fast charging rate. Once temperature monitoring is hooked up we
-	 * would expect this to be changed dynamically based on temperature
-	 * reporting.
+	 * Program initial fast-charge current from the battery DT profile
+	 * (falling back to 1.95 A if the battery node specifies less or more
+	 * than the hardware limit).
 	 */
-	rc = regmap_write(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
-			  1950000 / CURRENT_SCALE_FACTOR);
+	rc = smb_set_fast_charge_current(chip,
+			chip->batt_info->constant_charge_current_max_ua);
 	if (rc < 0)
 		return dev_err_probe(chip->dev, rc,
 				     "Couldn't write fast charge current cfg");
