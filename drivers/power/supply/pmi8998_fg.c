@@ -26,6 +26,10 @@
 #define BATT_INFO_JEITA_HOT		0x165
 #define PARAM_ADDR_BATT_VOLTAGE		0x1a0
 #define PARAM_ADDR_BATT_CURRENT		0x1a2
+#define PARAM_ADDR_BATT_VOLTAGE_CP	0x1a6
+#define PARAM_ADDR_BATT_CURRENT_CP	0x1a8
+
+#define FG_MAX_READ_TRIES		3
 
 /* MEMIF */
 #define MEM_INTF_IMA_CFG		0x452
@@ -46,6 +50,7 @@ struct pmi8998_fg_chip {
 	unsigned int base;
 	struct regmap *regmap;
 	struct notifier_block nb;
+	struct power_supply_battery_info *batt_info;
 
 	struct power_supply *batt_psy;
 	struct power_supply *chg_psy;
@@ -146,12 +151,16 @@ static int pmi8998_fg_masked_write(struct pmi8998_fg_chip *chip, u16 addr, u8 ma
 static int pmi8998_fg_get_capacity(struct pmi8998_fg_chip *chip, int *val)
 {
 	u8 cap[2];
-	int ret;
+	int ret, tries;
 
-	ret = pmi8998_fg_read(chip, cap, BATT_MONOTONIC_SOC, 2);
-	if (ret) {
-		dev_err(chip->dev, "Failed to read capacity: %d", ret);
-		return ret;
+	for (tries = 0; tries < FG_MAX_READ_TRIES; tries++) {
+		ret = pmi8998_fg_read(chip, cap, BATT_MONOTONIC_SOC, 2);
+		if (ret) {
+			dev_err(chip->dev, "Failed to read capacity: %d", ret);
+			return ret;
+		}
+		if (cap[0] == cap[1])
+			break;
 	}
 
 	if (cap[0] != cap[1])
@@ -165,6 +174,28 @@ static int pmi8998_fg_get_capacity(struct pmi8998_fg_chip *chip, int *val)
 		*val = DIV_ROUND_CLOSEST((cap[0] - 1) * 98, 0xff - 2) + 1;
 
 	return 0;
+}
+
+static int pmi8998_fg_read_shadow_u16(struct pmi8998_fg_chip *chip,
+				      u16 addr, u16 addr_cp, u8 out[2])
+{
+	u8 cp[2];
+	int ret, tries;
+
+	for (tries = 0; tries < FG_MAX_READ_TRIES; tries++) {
+		ret = pmi8998_fg_read(chip, out, addr, 2);
+		if (ret)
+			return ret;
+
+		ret = pmi8998_fg_read(chip, cp, addr_cp, 2);
+		if (ret)
+			return ret;
+
+		if (out[0] == cp[0] && out[1] == cp[1])
+			return 0;
+	}
+
+	return -EAGAIN;
 }
 
 /*************************
@@ -211,7 +242,8 @@ static int pmi8998_fg_get_current(struct pmi8998_fg_chip *chip, int *val)
 	u8 readval[2];
 	int ret;
 
-	ret = pmi8998_fg_read(chip, readval, PARAM_ADDR_BATT_CURRENT, 2);
+	ret = pmi8998_fg_read_shadow_u16(chip, PARAM_ADDR_BATT_CURRENT,
+					 PARAM_ADDR_BATT_CURRENT_CP, readval);
 	if (ret) {
 		dev_err(chip->dev, "Failed to read current: %d\n", ret);
 		return ret;
@@ -243,7 +275,8 @@ static int pmi8998_fg_get_voltage(struct pmi8998_fg_chip *chip, int *val)
 	u8 readval[2];
 	int ret;
 
-	ret = pmi8998_fg_read(chip, readval, PARAM_ADDR_BATT_VOLTAGE, 2);
+	ret = pmi8998_fg_read_shadow_u16(chip, PARAM_ADDR_BATT_VOLTAGE,
+					 PARAM_ADDR_BATT_VOLTAGE_CP, readval);
 	if (ret) {
 		dev_err(chip->dev, "Failed to read voltage: %d\n", ret);
 		return ret;
@@ -298,16 +331,76 @@ static int pmi8998_fg_get_temp_threshold(struct pmi8998_fg_chip *chip,
 	return 0;
 }
 
+static int pmi8998_fg_set_temp_threshold(struct pmi8998_fg_chip *chip,
+					 u16 reg, int temp_c)
+{
+	u8 raw;
+
+	if (temp_c < -30 || temp_c > 97)
+		return -EINVAL;
+
+	raw = (temp_c + 30) * 2;
+	return pmi8998_fg_write(chip, &raw, reg, 1);
+}
+
+static int pmi8998_fg_get_health(struct pmi8998_fg_chip *chip, int *val)
+{
+	union power_supply_propval pval;
+	int temp, cold, cool, warm, hot;
+	int ret;
+
+	if (chip->chg_psy &&
+	    power_supply_get_property(chip->chg_psy, POWER_SUPPLY_PROP_HEALTH,
+				      &pval) == 0) {
+		*val = pval.intval;
+		return 0;
+	}
+
+	ret = pmi8998_fg_get_temperature(chip, &temp);
+	if (ret)
+		return ret;
+
+	if (pmi8998_fg_get_temp_threshold(chip, POWER_SUPPLY_PROP_TEMP_MIN, &cold) == 0 &&
+	    temp <= cold) {
+		*val = POWER_SUPPLY_HEALTH_COLD;
+		return 0;
+	}
+	if (pmi8998_fg_get_temp_threshold(chip, POWER_SUPPLY_PROP_TEMP_MAX, &hot) == 0 &&
+	    temp >= hot) {
+		*val = POWER_SUPPLY_HEALTH_OVERHEAT;
+		return 0;
+	}
+	if (pmi8998_fg_get_temp_threshold(chip, POWER_SUPPLY_PROP_TEMP_ALERT_MIN, &cool) == 0 &&
+	    temp <= cool) {
+		*val = POWER_SUPPLY_HEALTH_COOL;
+		return 0;
+	}
+	if (pmi8998_fg_get_temp_threshold(chip, POWER_SUPPLY_PROP_TEMP_ALERT_MAX, &warm) == 0 &&
+	    temp >= warm) {
+		*val = POWER_SUPPLY_HEALTH_WARM;
+		return 0;
+	}
+
+	*val = POWER_SUPPLY_HEALTH_GOOD;
+	return 0;
+}
+
 /************************
  * BATTERY POWER SUPPLY
  * **********************/
 
 static enum power_supply_property pmi8998_fg_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_HEALTH,
 	POWER_SUPPLY_PROP_TECHNOLOGY,
 	POWER_SUPPLY_PROP_CAPACITY,
+	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN,
+	POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_TEMP_MIN,
@@ -360,17 +453,51 @@ static int pmi8998_fg_get_property(struct power_supply *psy,
 		}
 
 		break;
+	case POWER_SUPPLY_PROP_HEALTH:
+		ret = pmi8998_fg_get_health(chip, &val->intval);
+		break;
 	case POWER_SUPPLY_PROP_TECHNOLOGY:
 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
 		ret = pmi8998_fg_get_capacity(chip, &val->intval);
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
+		if (chip->batt_info &&
+		    chip->batt_info->charge_full_design_uah > 0)
+			val->intval = chip->batt_info->charge_full_design_uah;
+		else
+			return -ENODATA;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
+		if (!chip->batt_info ||
+		    chip->batt_info->charge_full_design_uah <= 0)
+			return -ENODATA;
+		ret = pmi8998_fg_get_capacity(chip, &temp);
+		if (ret)
+			break;
+		val->intval = div_s64((s64)chip->batt_info->charge_full_design_uah * temp, 100);
+		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		ret = pmi8998_fg_get_current(chip, &val->intval);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		ret = pmi8998_fg_get_voltage(chip, &val->intval);
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN:
+		if (chip->batt_info &&
+		    chip->batt_info->voltage_min_design_uv > 0)
+			val->intval = chip->batt_info->voltage_min_design_uv;
+		else
+			return -ENODATA;
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN:
+		if (chip->batt_info &&
+		    chip->batt_info->voltage_max_design_uv > 0)
+			val->intval = chip->batt_info->voltage_max_design_uv;
+		else
+			return -ENODATA;
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = 1;
@@ -638,6 +765,7 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 	}
 
 	supply_config.drv_data = chip;
+	supply_config.fwnode = dev_fwnode(&pdev->dev);
 
 	chip->batt_psy = devm_power_supply_register(chip->dev,
 						    &batt_psy_desc, &supply_config);
@@ -645,6 +773,23 @@ static int pmi8998_fg_probe(struct platform_device *pdev)
 		if (PTR_ERR(chip->batt_psy) != -EPROBE_DEFER)
 			dev_err(&pdev->dev, "Failed to register battery\n");
 		return PTR_ERR(chip->batt_psy);
+	}
+
+	if (power_supply_get_battery_info(chip->batt_psy, &chip->batt_info) == 0) {
+		if (chip->batt_info->temp_min != INT_MIN)
+			pmi8998_fg_set_temp_threshold(chip, BATT_INFO_JEITA_COLD,
+						      chip->batt_info->temp_min);
+		if (chip->batt_info->temp_alert_min != INT_MIN)
+			pmi8998_fg_set_temp_threshold(chip, BATT_INFO_JEITA_COOL,
+						      chip->batt_info->temp_alert_min);
+		if (chip->batt_info->temp_alert_max != INT_MAX)
+			pmi8998_fg_set_temp_threshold(chip, BATT_INFO_JEITA_WARM,
+						      chip->batt_info->temp_alert_max);
+		if (chip->batt_info->temp_max != INT_MAX)
+			pmi8998_fg_set_temp_threshold(chip, BATT_INFO_JEITA_HOT,
+						      chip->batt_info->temp_max);
+	} else {
+		chip->batt_info = NULL;
 	}
 
 	platform_set_drvdata(pdev, chip);
