@@ -51,7 +51,6 @@
 #include <linux/firmware.h>
 #include <linux/regmap.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
 #include <linux/slab.h>
 #include <linux/syscalls.h>
 #include <linux/fcntl.h>
@@ -262,7 +261,7 @@ static int tas2557_power_ctrl_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -282,7 +281,7 @@ static int tas2557_power_ctrl_put(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -303,7 +302,7 @@ static int tas2557_fs_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -325,7 +324,7 @@ static int tas2557_fs_put(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -346,7 +345,7 @@ static int tas2557_Cali_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -369,7 +368,7 @@ static int tas2557_program_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -389,7 +388,7 @@ static int tas2557_program_put(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -411,7 +410,7 @@ static int tas2557_configuration_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -431,7 +430,7 @@ static int tas2557_configuration_put(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -452,7 +451,7 @@ static int tas2557_calibration_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -473,7 +472,7 @@ static int tas2557_calibration_put(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif
@@ -493,7 +492,7 @@ static int tas2557_SpeakerName_get(struct snd_kcontrol *pKcontrol,
 	struct snd_ctl_elem_value *pValue)
 {
 #ifdef KCONTROL_CODEC
-	struct snd_soc_component *component = snd_soc_kcontrol_component(pKcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #else
 	struct snd_soc_component *component = snd_kcontrol_chip(pKcontrol);
 #endif

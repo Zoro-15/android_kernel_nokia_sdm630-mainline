@@ -1726,7 +1726,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
 	.probe		= msm_transcode_loopback_probe,
 	.compress_ops	= &msm_transcode_loopback_ops,
-	.pcm_construct	= msm_transcode_loopback_new,
+	.pcm_new	= msm_transcode_loopback_new,
 	.remove		= msm_transcode_loopback_remove,
 };
 

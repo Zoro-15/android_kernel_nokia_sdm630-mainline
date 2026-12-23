@@ -24,7 +24,8 @@
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <soc/qcom/bootargs_compat.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -1026,7 +1027,7 @@ static struct snd_soc_codec *snd_soc_kcontrol_codec(struct snd_kcontrol *kcontro
 static int tfa98xx_get_vstep(struct snd_kcontrol *kcontrol,
 			     struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct tfa98xx *tfa98xx = snd_soc_component_get_drvdata(component);
 	int mixer_profile = kcontrol->private_value;
 	int ret = 0;
@@ -1054,7 +1055,7 @@ static int tfa98xx_get_vstep(struct snd_kcontrol *kcontrol,
 static int tfa98xx_set_vstep(struct snd_kcontrol *kcontrol,
 			     struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct tfa98xx *tfa98xx = snd_soc_component_get_drvdata(component);
 	int mixer_profile = kcontrol->private_value;
 	int profile;
@@ -1132,7 +1133,7 @@ static int tfa98xx_set_vstep(struct snd_kcontrol *kcontrol,
 static int tfa98xx_info_vstep(struct snd_kcontrol *kcontrol,
 		       struct snd_ctl_elem_info *uinfo)
 {
-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct tfa98xx *tfa98xx = snd_soc_component_get_drvdata(component);
 
 	int mixer_profile = tfa98xx_mixer_profile;
@@ -1166,7 +1167,7 @@ static int tfa98xx_get_profile(struct snd_kcontrol *kcontrol,
 static int tfa98xx_set_profile(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_component *component = snd_soc_kcontrol_component(kcontrol);
+	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 	struct tfa98xx *tfa98xx = snd_soc_component_get_drvdata(component);
 	int change = 0;
 	int new_profile;
@@ -1618,7 +1619,7 @@ static struct snd_soc_dapm_context *snd_soc_codec_get_dapm(struct snd_soc_codec 
 
 static void tfa98xx_add_widgets(struct tfa98xx *tfa98xx)
 {
-	struct snd_soc_dapm_context *dapm = snd_soc_component_get_dapm(tfa98xx->component);
+	struct snd_soc_dapm_context *dapm = snd_soc_component_to_dapm(tfa98xx->component);
 	struct snd_soc_dapm_widget *widgets;
 	unsigned int num_dapm_widgets = ARRAY_SIZE(tfa98xx_dapm_widgets_common);
 
@@ -2749,16 +2750,31 @@ static int tfa98xx_ext_reset(struct tfa98xx *tfa98xx)
 	return 0;
 }
 
+static int tfa98xx_of_get_gpio(struct device_node *np, const char *con_id)
+{
+	struct gpio_desc *desc;
+	int gpio;
+
+	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), con_id, 0,
+				      GPIOD_ASIS, NULL);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+
+	gpio = desc_to_gpio(desc);
+	gpiod_put(desc);
+	return gpio;
+}
+
 static int tfa98xx_parse_dt(struct device *dev, struct tfa98xx *tfa98xx,
 		struct device_node *np) {
 
 	int rc=0;
 
-	tfa98xx->reset_gpio = of_get_named_gpio(np, "reset-gpio", 0);
+	tfa98xx->reset_gpio = tfa98xx_of_get_gpio(np, "reset");
 	if (tfa98xx->reset_gpio < 0)
 		dev_err(dev, "tfa98xx: No reset GPIO provided, will not HW reset device\n");
 
-	tfa98xx->irq_gpio =  of_get_named_gpio(np, "irq-gpio", 0);
+	tfa98xx->irq_gpio = tfa98xx_of_get_gpio(np, "irq");
 	if (tfa98xx->irq_gpio < 0)
 		dev_err(dev, "tfa98xx: No IRQ GPIO provided.\n");
 

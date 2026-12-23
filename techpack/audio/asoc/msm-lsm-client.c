@@ -3360,7 +3360,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.hw_params      = msm_lsm_hw_params,
 	.copy      = msm_lsm_pcm_copy,
 	.pointer        = msm_lsm_pcm_pointer,
-	.pcm_construct	= msm_asoc_lsm_new,
+	.pcm_new	= msm_asoc_lsm_new,
 	.probe		= msm_asoc_lsm_probe,
 };
 

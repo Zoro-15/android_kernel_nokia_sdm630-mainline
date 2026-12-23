@@ -3,7 +3,8 @@
  * Copyright (c) 2015-2020, The Linux Foundation. All rights reserved.
  */
 
-#include <linux/of_gpio.h>
+#include <linux/gpio.h>
+#include <linux/gpio/driver.h>
 #include <linux/platform_device.h>
 #include <linux/module.h>
 #include <sound/pcm_params.h>
@@ -465,6 +466,31 @@ done:
 	return ret;
 }
 
+static int sdm660_of_get_gpio(const struct device_node *np, const char *propname)
+{
+	struct of_phandle_args args;
+	struct gpio_device *gdev;
+	struct gpio_chip *gc;
+	int ret, offset;
+
+	ret = of_parse_phandle_with_args(np, propname, "#gpio-cells", 0, &args);
+	if (ret)
+		return ret;
+
+	gdev = gpio_device_find_by_fwnode(of_fwnode_handle(args.np));
+	if (!gdev) {
+		of_node_put(args.np);
+		return -EPROBE_DEFER;
+	}
+
+	gc = gpio_device_get_chip(gdev);
+	offset = gc->of_xlate ? gc->of_xlate(gc, &args, NULL) : args.args[0];
+	ret = offset < 0 ? offset : gc->base + offset;
+	gpio_device_put(gdev);
+	of_node_put(args.np);
+	return ret;
+}
+
 static int is_ext_spk_gpio_support(struct platform_device *pdev,
 				   struct msm_asoc_mach_data *pdata)
 {
@@ -472,8 +498,8 @@ static int is_ext_spk_gpio_support(struct platform_device *pdev,
 
 	pr_debug("%s:Enter\n", __func__);
 
-	pdata->spk_ext_pa_gpio = of_get_named_gpio(pdev->dev.of_node,
-				spk_ext_pa, 0);
+	pdata->spk_ext_pa_gpio = sdm660_of_get_gpio(pdev->dev.of_node,
+				spk_ext_pa);
 
 	if (pdata->spk_ext_pa_gpio < 0) {
 		dev_dbg(&pdev->dev,
@@ -486,8 +512,8 @@ static int is_ext_spk_gpio_support(struct platform_device *pdev,
 		}
 	}
 #if defined(CONFIG_LONGCHEER_SDM660_PROJS)
-	pdata->spk_ext_pa_gpio_det = of_get_named_gpio(pdev->dev.of_node,
-					"qcom,spk_ext_pa_det", 0);
+	pdata->spk_ext_pa_gpio_det = sdm660_of_get_gpio(pdev->dev.of_node,
+					"qcom,spk_ext_pa_det");
 	if (pdata->spk_ext_pa_gpio_det < 0) {
 		pr_err("%s, spk_ext_pa_gpio_det not exist!\n", __func__);
 	} else {
@@ -834,7 +860,7 @@ static int loopback_mclk_put(struct snd_kcontrol *kcontrol,
 	int ret = -EINVAL;
 	struct msm_asoc_mach_data *pdata = NULL;
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 
 	pdata = snd_soc_card_get_drvdata(component->card);
 	pr_debug("%s: mclk_rsc_ref %d enable %ld\n",
@@ -1416,7 +1442,7 @@ static int msm_audrx_init(struct snd_soc_pcm_runtime *rtd)
 		return -EINVAL;
 	}
 
-	dapm = snd_soc_component_get_dapm(ana_cdc);
+	dapm = snd_soc_component_to_dapm(ana_cdc);
 	ret = snd_soc_add_component_controls(ana_cdc, msm_snd_controls,
 				   ARRAY_SIZE(msm_snd_controls));
 	if (ret < 0) {
@@ -1452,7 +1478,7 @@ static int msm_audrx_init(struct snd_soc_pcm_runtime *rtd)
 	snd_soc_dapm_ignore_suspend(dapm, "AMIC3");
 	snd_soc_dapm_sync(dapm);
 
-	dapm = snd_soc_component_get_dapm(dig_cdc);
+	dapm = snd_soc_component_to_dapm(dig_cdc);
 	snd_soc_dapm_ignore_suspend(dapm, "DMIC1");
 	snd_soc_dapm_ignore_suspend(dapm, "DMIC2");
 	snd_soc_dapm_ignore_suspend(dapm, "DMIC3");
@@ -1493,7 +1519,7 @@ static int msm_sdw_audrx_init(struct snd_soc_pcm_runtime *rtd)
 		pr_err("%s: component is NULL\n", __func__);
 		return -EINVAL;
 	}
-	dapm = snd_soc_component_get_dapm(component);
+	dapm = snd_soc_component_to_dapm(component);
 
 	snd_soc_add_component_controls(component, msm_sdw_controls,
 			ARRAY_SIZE(msm_sdw_controls));

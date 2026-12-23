@@ -63,7 +63,7 @@ static int msm_dai_stub_add_route(struct snd_soc_dai *dai)
 		pr_err("%s Invalid params\n", __func__);
 		return -EINVAL;
 	}
-	dapm = snd_soc_component_get_dapm(dai->component);
+	dapm = snd_soc_component_to_dapm(dai->component);
 	memset(&intercon, 0, sizeof(intercon));
 	const char *pb_aif = msm_dai_stub_get_aif(dai->driver->playback.stream_name);
 	const char *cap_aif = msm_dai_stub_get_aif(dai->driver->capture.stream_name);

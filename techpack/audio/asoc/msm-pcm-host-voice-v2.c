@@ -1469,7 +1469,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.pointer        = msm_pcm_pointer,
 	.copy      = msm_pcm_copy,
 	.close          = msm_pcm_close,
-	.pcm_construct	= msm_asoc_pcm_new,
+	.pcm_new	= msm_asoc_pcm_new,
 	.probe		= msm_pcm_hpcm_probe,
 };
 

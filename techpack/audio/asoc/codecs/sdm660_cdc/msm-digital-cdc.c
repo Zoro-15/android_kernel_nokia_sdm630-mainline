@@ -134,7 +134,7 @@ static void disable_digital_callback(void *flag)
 static int msm_dig_cdc_put_dec_enum(struct snd_kcontrol *kcontrol,
 				    struct snd_ctl_elem_value *ucontrol)
 {
-	struct snd_soc_dapm_widget *w = snd_soc_dapm_kcontrol_widget(kcontrol);
+	struct snd_soc_dapm_widget *w = snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(w->dapm);
 	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
@@ -186,7 +186,7 @@ static int msm_dig_cdc_put_dec_enum(struct snd_kcontrol *kcontrol,
 		goto out;
 	}
 
-	dev_dbg(w->dapm->dev, "%s(): widget = %s decimator = %u dec_mux = %u\n"
+	dev_dbg(component->dev, "%s(): widget = %s decimator = %u dec_mux = %u\n"
 		, __func__, w->name, decimator, dec_mux);
 
 	switch (decimator) {
@@ -405,7 +405,7 @@ static int msm_dig_cdc_get_iir_enable_audio_mixer(
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	int iir_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
 	int band_idx = ((struct soc_multi_mixer_control *)
@@ -427,7 +427,7 @@ static int msm_dig_cdc_put_iir_enable_audio_mixer(
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 	int iir_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
 	int band_idx = ((struct soc_multi_mixer_control *)
@@ -519,7 +519,7 @@ static int msm_dig_cdc_get_iir_band_audio_mixer(
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 	int iir_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
 	int band_idx = ((struct soc_multi_mixer_control *)
@@ -559,7 +559,7 @@ static int msm_dig_cdc_put_iir_band_audio_mixer(
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	int iir_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
 	int band_idx = ((struct soc_multi_mixer_control *)
@@ -659,7 +659,7 @@ static int msm_dig_cdc_compander_get(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 	struct msm_dig_priv *dig_cdc = snd_soc_component_get_drvdata(component);
 	int comp_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
@@ -682,7 +682,7 @@ static int msm_dig_cdc_compander_set(struct snd_kcontrol *kcontrol,
 				     struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 	struct msm_dig_priv *dig_cdc = snd_soc_component_get_drvdata(component);
 	int comp_idx = ((struct soc_multi_mixer_control *)
 					kcontrol->private_value)->reg;
@@ -1311,7 +1311,7 @@ static int msm_dig_cdc_soc_probe(struct snd_soc_component *component)
 {
 	struct msm_dig_priv *msm_dig_cdc = dev_get_drvdata(component->dev);
 	struct snd_soc_dapm_context *dapm =
-				snd_soc_component_get_dapm(component);
+				snd_soc_component_to_dapm(component);
 	int i, ret;
 
 	msm_dig_cdc->component = component;

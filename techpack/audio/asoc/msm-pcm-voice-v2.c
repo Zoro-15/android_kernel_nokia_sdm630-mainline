@@ -767,7 +767,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.prepare		= msm_pcm_prepare,
 	.trigger		= msm_pcm_trigger,
 	.ioctl			= msm_pcm_ioctl,
-	.pcm_construct	= msm_asoc_pcm_new,
+	.pcm_new	= msm_asoc_pcm_new,
 	.probe		= msm_pcm_voice_probe,
 };
 

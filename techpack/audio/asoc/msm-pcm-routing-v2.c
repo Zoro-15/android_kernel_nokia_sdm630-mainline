@@ -2314,7 +2314,7 @@ static int msm_routing_put_audio_mixer(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct soc_mixer_control *mc =
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct snd_soc_dapm_update *update = NULL;
@@ -2355,7 +2355,7 @@ static int msm_routing_put_listen_mixer(struct snd_kcontrol *kcontrol,
 			struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct soc_mixer_control *mc =
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct snd_soc_dapm_update *update = NULL;
@@ -2477,7 +2477,7 @@ static int msm_routing_put_voice_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct soc_mixer_control *mc =
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct snd_soc_dapm_update *update = NULL;
@@ -2520,7 +2520,7 @@ static int msm_routing_put_voice_stub_mixer(struct snd_kcontrol *kcontrol,
 		struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct soc_mixer_control *mc =
 		(struct soc_mixer_control *)kcontrol->private_value;
 	struct snd_soc_dapm_update *update = NULL;
@@ -2622,7 +2622,7 @@ static int msm_routing_put_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: FM Switch enable %ld\n", __func__,
@@ -2650,7 +2650,7 @@ static int msm_routing_put_hfp_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: HFP Switch enable %ld\n", __func__,
@@ -2678,7 +2678,7 @@ static int msm_routing_a2dp_switch_mixer_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: A2DP Switch enable %ld\n", __func__,
@@ -2706,7 +2706,7 @@ static int msm_routing_sco_switch_mixer_put(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: SCO Switch enable %ld\n", __func__,
@@ -2734,7 +2734,7 @@ static int msm_routing_put_int0_mi2s_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: INT0 MI2S Switch enable %ld\n", __func__,
@@ -2762,7 +2762,7 @@ static int msm_routing_put_int4_mi2s_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: INT4 MI2S Switch enable %ld\n", __func__,
@@ -2790,7 +2790,7 @@ static int msm_routing_put_pri_mi2s_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: PRI MI2S Switch enable %ld\n", __func__,
@@ -2818,7 +2818,7 @@ static int msm_routing_put_sec_mi2s_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: SEC MI2S Switch enable %ld\n", __func__,
@@ -2848,7 +2848,7 @@ static int msm_routing_put_tert_mi2s_switch_mixer(
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: TERT MI2S Switch enable %ld\n", __func__,
@@ -2878,7 +2878,7 @@ static int msm_routing_put_quat_mi2s_switch_mixer(
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: QUAT MI2S Switch enable %ld\n", __func__,
@@ -2908,7 +2908,7 @@ static int msm_routing_put_quin_mi2s_switch_mixer(
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: QUIN MI2S Switch enable %ld\n", __func__,
@@ -2938,7 +2938,7 @@ static int msm_routing_put_sen_mi2s_switch_mixer(
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: SEN MI2S Switch enable %ld\n", __func__,
@@ -2967,7 +2967,7 @@ static int msm_routing_put_usb_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: USB Switch enable %ld\n", __func__,
@@ -2995,7 +2995,7 @@ static int msm_routing_put_fm_pcmrx_switch_mixer(struct snd_kcontrol *kcontrol,
 				struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_dapm_update *update = NULL;
 
 	pr_debug("%s: FM Switch enable %ld\n", __func__,
@@ -5694,7 +5694,7 @@ static int msm_routing_ec_ref_rx_put(struct snd_kcontrol *kcontrol,
 {
 	int value = ucontrol->value.integer.value[0];
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
 	struct snd_soc_dapm_update *update = NULL;
 
@@ -5800,7 +5800,7 @@ static int msm_routing_ext_ec_put(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	int mux = ucontrol->value.enumerated.item[0];
 	struct soc_enum *e = (struct soc_enum *)kcontrol->private_value;
 	int ret = 1;
@@ -31461,13 +31461,13 @@ void msm_routing_add_doa_control(struct snd_soc_component *component)
 #ifndef CONFIG_TDM_DISABLE
 static void snd_soc_dapm_new_controls_tdm(struct snd_soc_component *component)
 {
-        snd_soc_dapm_new_controls(&component->dapm,
+        snd_soc_dapm_new_controls(snd_soc_component_to_dapm(component),
                                 msm_qdsp6_widgets_tdm,
                                 ARRAY_SIZE(msm_qdsp6_widgets_tdm));
 }
 static void snd_soc_dapm_add_routes_tdm(struct snd_soc_component *component)
 {
-        snd_soc_dapm_add_routes(&component->dapm, intercon_tdm,
+        snd_soc_dapm_add_routes(snd_soc_component_to_dapm(component), intercon_tdm,
                 ARRAY_SIZE(intercon_tdm));
 }
 #else
@@ -31486,13 +31486,13 @@ static void snd_soc_dapm_add_routes_tdm(struct snd_soc_component *component)
 #ifndef CONFIG_MI2S_DISABLE
 static void snd_soc_dapm_new_controls_mi2s(struct snd_soc_component *component)
 {
-        snd_soc_dapm_new_controls(&component->dapm,
+        snd_soc_dapm_new_controls(snd_soc_component_to_dapm(component),
                                 msm_qdsp6_widgets_mi2s,
                                 ARRAY_SIZE(msm_qdsp6_widgets_mi2s));
 }
 static void snd_soc_dapm_add_routes_mi2s(struct snd_soc_component *component)
 {
-        snd_soc_dapm_add_routes(&component->dapm, intercon_mi2s,
+        snd_soc_dapm_add_routes(snd_soc_component_to_dapm(component), intercon_mi2s,
                 ARRAY_SIZE(intercon_mi2s));
 }
 #else
@@ -31509,13 +31509,13 @@ static void snd_soc_dapm_add_routes_mi2s(struct snd_soc_component *component)
 #ifndef CONFIG_AUXPCM_DISABLE
 static void snd_soc_dapm_new_controls_aux_pcm(struct snd_soc_component *component)
 {
-        snd_soc_dapm_new_controls(&component->dapm,
+        snd_soc_dapm_new_controls(snd_soc_component_to_dapm(component),
                                 msm_qdsp6_widgets_aux_pcm,
                                 ARRAY_SIZE(msm_qdsp6_widgets_aux_pcm));
 }
 static void snd_soc_dapm_add_routes_aux_pcm(struct snd_soc_component *component)
 {
-        snd_soc_dapm_add_routes(&component->dapm, intercon_aux_pcm,
+        snd_soc_dapm_add_routes(snd_soc_component_to_dapm(component), intercon_aux_pcm,
                 ARRAY_SIZE(intercon_aux_pcm));
 }
 #else
@@ -31532,23 +31532,23 @@ static void snd_soc_dapm_add_routes_aux_pcm(struct snd_soc_component *component)
 /* Not used but frame seems to require it */
 static int msm_routing_probe(struct snd_soc_component *component)
 {
-	snd_soc_dapm_new_controls(&component->dapm, msm_qdsp6_widgets,
+	snd_soc_dapm_new_controls(snd_soc_component_to_dapm(component), msm_qdsp6_widgets,
 			   ARRAY_SIZE(msm_qdsp6_widgets));
 
 	snd_soc_dapm_new_controls_tdm(component);
 	snd_soc_dapm_new_controls_mi2s(component);
 	snd_soc_dapm_new_controls_aux_pcm(component);
 
-	snd_soc_dapm_ignore_suspend(&component->dapm, "BE_OUT");
-	snd_soc_dapm_ignore_suspend(&component->dapm, "BE_IN");
-	snd_soc_dapm_add_routes(&component->dapm, intercon,
+	snd_soc_dapm_ignore_suspend(snd_soc_component_to_dapm(component), "BE_OUT");
+	snd_soc_dapm_ignore_suspend(snd_soc_component_to_dapm(component), "BE_IN");
+	snd_soc_dapm_add_routes(snd_soc_component_to_dapm(component), intercon,
 		ARRAY_SIZE(intercon));
 
 	snd_soc_dapm_add_routes_tdm(component);
 	snd_soc_dapm_add_routes_mi2s(component);
 	snd_soc_dapm_add_routes_aux_pcm(component);
 
-	snd_soc_dapm_new_widgets(component->dapm.card);
+	snd_soc_dapm_new_widgets(component->card);
 
 	snd_soc_add_component_controls(component, lsm_controls,
 				      ARRAY_SIZE(lsm_controls));
@@ -31650,8 +31650,8 @@ static struct snd_soc_component_driver msm_soc_routing_component = {
 	.close          = msm_pcm_routing_close,
 	.prepare        = msm_pcm_routing_prepare,
 	.probe		= msm_routing_probe,
-	.pcm_construct	= msm_routing_pcm_new,
-	.pcm_destruct	= msm_routing_pcm_free,
+	.pcm_new	= msm_routing_pcm_new,
+	.pcm_free	= msm_routing_pcm_free,
 };
 
 static int msm_routing_pcm_probe(struct platform_device *pdev)

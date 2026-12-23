@@ -867,7 +867,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.prepare        = msm_afe_prepare,
 	.mmap		= msm_afe_mmap,
 	.pointer	= msm_afe_pointer,
-	.pcm_construct	= msm_asoc_pcm_new,
+	.pcm_new	= msm_asoc_pcm_new,
 	.probe		= msm_afe_afe_probe,
 };
 

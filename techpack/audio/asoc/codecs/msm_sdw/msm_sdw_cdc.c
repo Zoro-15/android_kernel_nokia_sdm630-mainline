@@ -921,7 +921,7 @@ static int msm_sdw_get_compander(struct snd_kcontrol *kcontrol,
 {
 
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	int comp = ((struct soc_multi_mixer_control *)
 		    kcontrol->private_value)->shift;
 	struct msm_sdw_priv *msm_sdw = snd_soc_component_get_drvdata(component);
@@ -934,7 +934,7 @@ static int msm_sdw_set_compander(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 	struct msm_sdw_priv *msm_sdw = snd_soc_component_get_drvdata(component);
 	int comp = ((struct soc_multi_mixer_control *)
 		    kcontrol->private_value)->shift;
@@ -951,7 +951,7 @@ static int msm_sdw_ear_spkr_pa_gain_get(struct snd_kcontrol *kcontrol,
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	struct msm_sdw_priv *msm_sdw =
 				snd_soc_component_get_drvdata(component);
 
@@ -967,7 +967,7 @@ static int msm_sdw_ear_spkr_pa_gain_put(struct snd_kcontrol *kcontrol,
 					struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	struct msm_sdw_priv *msm_sdw =
 				snd_soc_component_get_drvdata(component);
 
@@ -984,7 +984,7 @@ static int msm_sdw_spkr_left_boost_stage_get(struct snd_kcontrol *kcontrol,
 {
 	u8 bst_state_max = 0;
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 
 	bst_state_max = snd_soc_component_read(component,
 						MSM_SDW_BOOST0_BOOST_CTL);
@@ -1001,7 +1001,7 @@ static int msm_sdw_spkr_left_boost_stage_put(struct snd_kcontrol *kcontrol,
 {
 	u8 bst_state_max;
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 
 	dev_dbg(component->dev, "%s: ucontrol->value.integer.value[0]  = %ld\n",
 		__func__, ucontrol->value.integer.value[0]);
@@ -1017,7 +1017,7 @@ static int msm_sdw_spkr_right_boost_stage_get(struct snd_kcontrol *kcontrol,
 {
 	u8 bst_state_max = 0;
 	struct snd_soc_component *component =
-					snd_soc_kcontrol_component(kcontrol);
+					snd_kcontrol_chip(kcontrol);
 
 	bst_state_max = snd_soc_component_read(component,
 						MSM_SDW_BOOST1_BOOST_CTL);
@@ -1034,7 +1034,7 @@ static int msm_sdw_spkr_right_boost_stage_put(struct snd_kcontrol *kcontrol,
 {
 	u8 bst_state_max;
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 
 	dev_dbg(component->dev, "%s: ucontrol->value.integer.value[0]  = %ld\n",
 		__func__, ucontrol->value.integer.value[0]);
@@ -1049,7 +1049,7 @@ static int msm_sdw_vi_feed_mixer_get(struct snd_kcontrol *kcontrol,
 				   struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(widget->dapm);
 	struct msm_sdw_priv *msm_sdw_p =
@@ -1064,7 +1064,7 @@ static int msm_sdw_vi_feed_mixer_put(struct snd_kcontrol *kcontrol,
 				   struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_dapm_widget *widget =
-		snd_soc_dapm_kcontrol_widget(kcontrol);
+		snd_soc_dapm_kcontrol_to_widget(kcontrol);
 	struct snd_soc_component *component =
 				snd_soc_dapm_to_component(widget->dapm);
 	struct msm_sdw_priv *msm_sdw_p =

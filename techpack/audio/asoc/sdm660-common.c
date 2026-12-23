@@ -4,7 +4,8 @@
  */
 
 #include <linux/input.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/of_device.h>
@@ -2949,7 +2950,7 @@ static int msm_qos_ctl_put(struct snd_kcontrol *kcontrol,
 			   struct snd_ctl_elem_value *ucontrol)
 {
 	struct snd_soc_component *component =
-				snd_soc_kcontrol_component(kcontrol);
+				snd_kcontrol_chip(kcontrol);
 	struct snd_soc_card *card = component->card;
 	const char *fe_name = MSM_DAILINK_NAME(LowLatency);
 	struct snd_soc_pcm_runtime *rtd;
@@ -4964,8 +4965,18 @@ static bool msm_usbc_swap_gnd_mic(struct snd_soc_component *component,
 		}
 	}
 
-	pdata->usbc_en2_gpio = of_get_named_gpio(card->dev->of_node,
-				    "qcom,usbc-analog-en2-gpio", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(card->dev->of_node),
+			"qcom,usbc-analog-en2", 0, GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			pdata->usbc_en2_gpio = PTR_ERR(desc);
+		} else {
+			pdata->usbc_en2_gpio = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 	if (!gpio_is_valid(pdata->usbc_en2_gpio)) {
 		dev_err(card->dev, "%s, property %s not in node %s\n",
 			__func__, "qcom,usbc-analog-en2-gpio",
@@ -5178,7 +5189,7 @@ static int msm_wsa881x_init(struct snd_soc_component *component)
 	unsigned int ch_mask[WSA881X_MAX_SWR_PORTS] = {0x1, 0xF, 0x3, 0x3};
 	struct msm_asoc_mach_data *pdata;
 	struct snd_soc_dapm_context *dapm =
-			snd_soc_component_get_dapm(component);
+			snd_soc_component_to_dapm(component);
 
 	if (!component) {
 		pr_err("%s codec is NULL\n", __func__);
@@ -5550,8 +5561,18 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	 * entry is not found in DT file as some targets do not support
 	 * US-Euro detection
 	 */
-	pdata->us_euro_gpio = of_get_named_gpio(pdev->dev.of_node,
-				"qcom,us-euro-gpios", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(pdev->dev.of_node),
+			"qcom,us-euro", 0, GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			pdata->us_euro_gpio = PTR_ERR(desc);
+		} else {
+			pdata->us_euro_gpio = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 	if (!gpio_is_valid(pdata->us_euro_gpio))
 		pdata->us_euro_gpio_p = of_parse_phandle(pdev->dev.of_node,
 					"qcom,us-euro-gpios", 0);

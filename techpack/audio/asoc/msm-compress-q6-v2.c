@@ -5557,7 +5557,7 @@ static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
 	.probe		= msm_compr_probe,
 	.compress_ops	= &msm_compr_ops,
-	.pcm_construct	= msm_compr_new,
+	.pcm_new	= msm_compr_new,
 };
 
 static int msm_compr_dev_probe(struct platform_device *pdev)

@@ -4,7 +4,8 @@
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/slab.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio.h>
+#include <linux/gpio/driver.h>
 #include <linux/platform_device.h>
 #include <linux/device.h>
 #include <linux/printk.h>
@@ -1828,7 +1829,30 @@ static int wcd_mbhc_init_gpio(struct wcd_mbhc *mbhc,
 	*gpio_dn = of_parse_phandle(card->dev->of_node, gpio_dt_str, 0);
 
 	if (!(*gpio_dn)) {
-		*gpio = of_get_named_gpio(card->dev->of_node, gpio_dt_str, 0);
+		struct of_phandle_args args;
+		struct gpio_device *gdev;
+		struct gpio_chip *gc;
+		int ret, offset;
+
+		ret = of_parse_phandle_with_args(card->dev->of_node,
+						 gpio_dt_str, "#gpio-cells",
+						 0, &args);
+		if (ret) {
+			*gpio = ret;
+		} else {
+			gdev = gpio_device_find_by_fwnode(of_fwnode_handle(args.np));
+			if (!gdev) {
+				*gpio = -EPROBE_DEFER;
+			} else {
+				gc = gpio_device_get_chip(gdev);
+				offset = gc->of_xlate ?
+					gc->of_xlate(gc, &args, NULL) :
+					args.args[0];
+				*gpio = offset < 0 ? offset : gc->base + offset;
+				gpio_device_put(gdev);
+			}
+			of_node_put(args.np);
+		}
 		if (!gpio_is_valid(*gpio)) {
 			dev_err(card->dev, "%s, property %s not in node %s",
 				__func__, gpio_dt_str,

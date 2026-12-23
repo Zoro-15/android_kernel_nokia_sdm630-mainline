@@ -50,7 +50,7 @@
 #include <linux/firmware.h>
 #include <linux/regmap.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/slab.h>
 #include <linux/syscalls.h>
 #include <linux/unistd.h>
@@ -2248,7 +2248,18 @@ int tas2557_parse_dt(struct device *dev, struct tas2557_priv *pTAS2557)
   }
   dev_err(pTAS2557->dev, "tas2557_fw_bin=%s\n", tas2557_fw_bin);
 
-	pTAS2557->mnResetGPIO = of_get_named_gpio(np, "ti,cdc-reset-gpio", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(np), "ti,cdc-reset", 0,
+			GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			pTAS2557->mnResetGPIO = PTR_ERR(desc);
+		} else {
+			pTAS2557->mnResetGPIO = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 	if (!gpio_is_valid(pTAS2557->mnResetGPIO)) {
 		dev_err(pTAS2557->dev, "Looking up %s property in node %s failed %d\n",
 			"ti,cdc-reset-gpio", np->full_name,
@@ -2258,7 +2269,18 @@ int tas2557_parse_dt(struct device *dev, struct tas2557_priv *pTAS2557)
 	} else
 		dev_dbg(pTAS2557->dev, "ti,cdc-reset-gpio=%d\n", pTAS2557->mnResetGPIO);
 
-	pTAS2557->mnGpioINT = of_get_named_gpio(np, "ti,irq-gpio", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(np), "ti,irq", 0,
+			GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			pTAS2557->mnGpioINT = PTR_ERR(desc);
+		} else {
+			pTAS2557->mnGpioINT = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 	if (!gpio_is_valid(pTAS2557->mnGpioINT))
 		dev_err(pTAS2557->dev, "Looking up %s property in node %s failed %d\n",
 			"ti,irq-gpio", np->full_name,

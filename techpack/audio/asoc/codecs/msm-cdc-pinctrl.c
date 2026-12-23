@@ -11,7 +11,7 @@
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/gpio.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of_platform.h>
 #include <linux/pinctrl/consumer.h>
 #include <asoc/msm-cdc-pinctrl.h>
@@ -331,8 +331,18 @@ cdc_tlmm_gpio:
 	}
 
 cdc_rst:
-	gpio_data->gpio = of_get_named_gpio(pdev->dev.of_node,
-					    "qcom,cdc-rst-n-gpio", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(pdev->dev.of_node),
+			"qcom,cdc-rst-n", 0, GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			gpio_data->gpio = PTR_ERR(desc);
+		} else {
+			gpio_data->gpio = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 	if (gpio_is_valid(gpio_data->gpio)) {
 		ret = gpio_request(gpio_data->gpio, "MSM_CDC_RESET");
 		if (ret) {
