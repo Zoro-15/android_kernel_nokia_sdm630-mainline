@@ -37,7 +37,6 @@
 #include <linux/regulator/consumer.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/clk.h>
-#include <linux/of_gpio.h>
 /*
  * API includes
  */

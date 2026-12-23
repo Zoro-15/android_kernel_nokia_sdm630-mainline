@@ -15,7 +15,7 @@
 #include <linux/gpio.h>
 #include <linux/spinlock.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/driver.h>
 #include <linux/of_device.h>
 #include <linux/uaccess.h>
 #include "nq-nci.h"
@@ -1685,23 +1685,23 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 	int r = 0;
 	struct device_node *np = dev->of_node;
 
-	pdata->en_gpio = of_get_named_gpio(np, "qcom,nq-ven", 0);
+	pdata->en_gpio = nfc_of_get_gpio(np, "qcom,nq-ven");
 	if ((!gpio_is_valid(pdata->en_gpio)))
 		return -EINVAL;
 	disable_ctrl = pdata->en_gpio;
 
-	pdata->irq_gpio = of_get_named_gpio(np, "qcom,nq-irq", 0);
+	pdata->irq_gpio = nfc_of_get_gpio(np, "qcom,nq-irq");
 	if ((!gpio_is_valid(pdata->irq_gpio)))
 		return -EINVAL;
 
-	pdata->firm_gpio = of_get_named_gpio(np, "qcom,nq-firm", 0);
+	pdata->firm_gpio = nfc_of_get_gpio(np, "qcom,nq-firm");
 	if (!gpio_is_valid(pdata->firm_gpio)) {
 		dev_warn(dev,
 			"FIRM GPIO <OPTIONAL> error getting from OF node\n");
 		pdata->firm_gpio = -EINVAL;
 	}
 
-	pdata->ese_gpio = of_get_named_gpio(np, "qcom,nq-esepwr", 0);
+	pdata->ese_gpio = nfc_of_get_gpio(np, "qcom,nq-esepwr");
 	if (!gpio_is_valid(pdata->ese_gpio)) {
 		dev_warn(dev,
 			"ese GPIO <OPTIONAL> error getting from OF node\n");
@@ -1732,12 +1732,37 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 		pdata->max_current = NFC_CURRENT_MAX;
 	}
 
-	pdata->clkreq_gpio = of_get_named_gpio(np, "qcom,nq-clkreq", 0);
+	pdata->clkreq_gpio = nfc_of_get_gpio(np, "qcom,nq-clkreq");
 
 	// return success as above properties are optional
 	return 0;
 }
 #endif
+
+static int nfc_of_get_gpio(const struct device_node *np, const char *propname)
+{
+	struct of_phandle_args args;
+	struct gpio_device *gdev;
+	struct gpio_chip *gc;
+	int ret, offset;
+
+	ret = of_parse_phandle_with_args(np, propname, "#gpio-cells", 0, &args);
+	if (ret)
+		return ret;
+
+	gdev = gpio_device_find_by_fwnode(of_fwnode_handle(args.np));
+	if (!gdev) {
+		of_node_put(args.np);
+		return -EPROBE_DEFER;
+	}
+
+	gc = gpio_device_get_chip(gdev);
+	offset = gc->of_xlate ? gc->of_xlate(gc, &args, NULL) : args.args[0];
+	ret = offset < 0 ? offset : gc->base + offset;
+	gpio_device_put(gdev);
+	of_node_put(args.np);
+	return ret;
+}
 
 static inline int gpio_input_init(const struct device * const dev,
 			const int gpio, const char * const gpio_name)
@@ -1799,17 +1824,17 @@ static int nqx_probe(struct i2c_client *client)
 			goto err_free_data;
 		}
 
-		platform_data->irq_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-irq", 0);
+		platform_data->irq_gpio = nfc_of_get_gpio(client->dev.of_node, "qcom,nq-irq");
 		if ((int)platform_data->irq_gpio == -EPROBE_DEFER) {
 			r = -EPROBE_DEFER;
 			goto err_free_data;
 		}
-		platform_data->en_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-ven", 0);
+		platform_data->en_gpio = nfc_of_get_gpio(client->dev.of_node, "qcom,nq-ven");
 		if ((int)platform_data->en_gpio == -EPROBE_DEFER) {
 			r = -EPROBE_DEFER;
 			goto err_free_data;
 		}
-		platform_data->firm_gpio = of_get_named_gpio(client->dev.of_node, "qcom,nq-firm", 0);
+		platform_data->firm_gpio = nfc_of_get_gpio(client->dev.of_node, "qcom,nq-firm");
 		if ((int)platform_data->firm_gpio == -EPROBE_DEFER) {
 			r = -EPROBE_DEFER;
 			goto err_free_data;

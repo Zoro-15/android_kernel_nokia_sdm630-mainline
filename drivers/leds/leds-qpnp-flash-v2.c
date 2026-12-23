@@ -13,7 +13,7 @@
 #include <linux/slab.h>
 #include <linux/of.h>
 #include <linux/of_irq.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/gpio.h>
 #include <linux/regmap.h>
 #include <linux/power_supply.h>
@@ -2081,8 +2081,18 @@ static int qpnp_flash_led_parse_hw_strobe_dt(struct flash_node_data *fnode)
 	struct device_node *node = fnode->cdev.dev->of_node;
 
 	if (of_find_property(node, "qcom,hw-strobe-gpio", NULL)) {
-		fnode->hw_strobe_gpio = of_get_named_gpio(node,
-					"qcom,hw-strobe-gpio", 0);
+		{
+			struct gpio_desc *desc = fwnode_gpiod_get_index(
+				of_fwnode_handle(node), "qcom,hw-strobe", 0,
+				GPIOD_ASIS, NULL);
+
+			if (IS_ERR(desc)) {
+				fnode->hw_strobe_gpio = PTR_ERR(desc);
+			} else {
+				fnode->hw_strobe_gpio = desc_to_gpio(desc);
+				gpiod_put(desc);
+			}
+		}
 		if (fnode->hw_strobe_gpio < 0) {
 			pr_err("Invalid gpio specified\n");
 			return fnode->hw_strobe_gpio;

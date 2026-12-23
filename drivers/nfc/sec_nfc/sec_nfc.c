@@ -46,7 +46,7 @@
 #include <linux/interrupt.h>
 #endif
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/clk.h>
 #include <linux/pinctrl/consumer.h>
 
@@ -712,6 +712,21 @@ static SIMPLE_DEV_PM_OPS(sec_nfc_pm_ops, sec_nfc_suspend, sec_nfc_resume);
 
 #ifdef CONFIG_OF
 /*device tree parsing*/
+static int sec_nfc_of_get_gpio(struct device_node *np, const char *con_id)
+{
+	struct gpio_desc *desc;
+	int gpio;
+
+	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), con_id, 0,
+				      GPIOD_ASIS, NULL);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+
+	gpio = desc_to_gpio(desc);
+	gpiod_put(desc);
+	return gpio;
+}
+
 static int sec_nfc_parse_dt(struct device *dev,
 	struct sec_nfc_platform_data *pdata)
 {
@@ -723,25 +738,25 @@ static int sec_nfc_parse_dt(struct device *dev,
 	if (IS_ERR(pinctrl) && PTR_ERR(pinctrl) == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
 
-	pdata->ven = of_get_named_gpio(np, "sec-nfc,ven-gpio", 0);
+	pdata->ven = sec_nfc_of_get_gpio(np, "sec-nfc,ven");
 	if (pdata->ven == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
 	if (!gpio_is_valid(pdata->ven))
 		return -EINVAL;
 
-	pdata->firm = of_get_named_gpio(np, "sec-nfc,firm-gpio", 0);
+	pdata->firm = sec_nfc_of_get_gpio(np, "sec-nfc,firm");
 	if (pdata->firm == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
 	pdata->wake = pdata->firm;
 #ifdef CONFIG_SEC_NFC_IF_I2C
-	pdata->irq = of_get_named_gpio(np, "sec-nfc,irq-gpio", 0);
+	pdata->irq = sec_nfc_of_get_gpio(np, "sec-nfc,irq");
 	if (pdata->irq == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
 	if (!gpio_is_valid(pdata->irq))
 		return -EINVAL;
 #endif
 #ifdef CONFIG_SEC_NFC_CLK_REQ
-	pdata->clk_req = of_get_named_gpio(np, "sec-nfc,clk_req-gpio", 0);
+	pdata->clk_req = sec_nfc_of_get_gpio(np, "sec-nfc,clk_req");
 	if (pdata->clk_req == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
 

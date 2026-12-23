@@ -37,7 +37,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/clk.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 /*
  * API includes
  */
@@ -311,8 +311,18 @@ static int32_t stmvl53l0_platform_probe(struct platform_device *pdev)
 		kfree(vl53l0_data);
 		return rc;
 	}
-	vl53l0_data->irq_gpio = of_get_named_gpio(pdev->dev.of_node,
-		"stm,irq-gpio", 0);
+	{
+		struct gpio_desc *desc = fwnode_gpiod_get_index(
+			of_fwnode_handle(pdev->dev.of_node), "stm,irq", 0,
+			GPIOD_ASIS, NULL);
+
+		if (IS_ERR(desc)) {
+			vl53l0_data->irq_gpio = PTR_ERR(desc);
+		} else {
+			vl53l0_data->irq_gpio = desc_to_gpio(desc);
+			gpiod_put(desc);
+		}
+	}
 
 	if (!gpio_is_valid(vl53l0_data->irq_gpio)) {
 		vl53l0_errmsg("%d failed get irq gpio", __LINE__);

@@ -28,7 +28,7 @@
 #include <linux/mount.h>
 #include <linux/poll.h>
 #include <linux/of.h>
-#include <linux/of_gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/regulator/consumer.h>	//add by Win for regulator
 #include "elan_fp_qcom_tee.h"
 
@@ -401,16 +401,31 @@ static int elan_gpio_config(struct elan_data *fp)
 	return 0;
 }
 
+static int elan_of_get_gpio(struct device_node *np, const char *con_id)
+{
+	struct gpio_desc *desc;
+	int gpio;
+
+	desc = fwnode_gpiod_get_index(of_fwnode_handle(np), con_id, 0,
+				      GPIOD_ASIS, NULL);
+	if (IS_ERR(desc))
+		return PTR_ERR(desc);
+
+	gpio = desc_to_gpio(desc);
+	gpiod_put(desc);
+	return gpio;
+}
+
 static int elan_dts_init(struct elan_data *fp, struct device_node *np)
 {
 	int rc = 0;
 
-	fp->rst_gpio = of_get_named_gpio(np, "elan,rst-gpio", 0);
+	fp->rst_gpio = elan_of_get_gpio(np, "elan,rst");
 	ELAN_DEBUG("rst_gpio = %d\n", fp->rst_gpio);
 	if (fp->rst_gpio < 0)
 		return fp->rst_gpio;
 
-	fp->int_gpio = of_get_named_gpio(np, "elan,irq-gpio", 0);
+	fp->int_gpio = elan_of_get_gpio(np, "elan,irq");
 	ELAN_DEBUG("int_gpio = %d\n", fp->int_gpio);
 	if (fp->int_gpio < 0)
 		return fp->int_gpio;
