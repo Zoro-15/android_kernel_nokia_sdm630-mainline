@@ -6,8 +6,10 @@
 
 #include <linux/module.h>
 #include <linux/err.h>
+#include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/of.h>
+#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/of_regulator.h>
@@ -19,6 +21,8 @@
 #define OTG_CURRENT_LIMIT_MASK		GENMASK(2, 0)
 #define OTG_CFG				0x53
 #define OTG_EN_SRC_CFG			BIT(1)
+#define OTG_ENG_OTG_CFG			0xC0
+#define ENG_BUCKBOOST_HALT1_8_MODE	BIT(0)
 
 #define PM4125_VBOOST_EN		0x50
 #define PM4125_VBOOST_SEL		0x52
@@ -45,13 +49,56 @@ static const unsigned int curr_table[] = {
 	500000, 1000000, 1500000, 2000000, 2500000, 3000000,
 };
 
+static const unsigned int pm660_curr_table[] = {
+	250000, 500000, 750000, 1000000, 1250000, 1500000, 1750000, 2000000,
+};
+
 static const unsigned int pm4125_vboost_table[] = {
 	4250000, 4500000, 4750000, 5000000,
 };
 
+static int qcom_pm660_usb_vbus_enable(struct regulator_dev *rdev)
+{
+	u32 base = rdev->desc->enable_reg - CMD_OTG;
+	int ret;
+
+	ret = regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
+				 ENG_BUCKBOOST_HALT1_8_MODE,
+				 ENG_BUCKBOOST_HALT1_8_MODE);
+	if (ret < 0)
+		return ret;
+
+	ret = regulator_enable_regmap(rdev);
+	if (ret < 0)
+		regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
+				   ENG_BUCKBOOST_HALT1_8_MODE, 0);
+
+	return ret;
+}
+
+static int qcom_pm660_usb_vbus_disable(struct regulator_dev *rdev)
+{
+	u32 base = rdev->desc->enable_reg - CMD_OTG;
+	int ret;
+
+	ret = regulator_disable_regmap(rdev);
+	if (ret < 0)
+		return ret;
+
+	return regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
+				  ENG_BUCKBOOST_HALT1_8_MODE, 0);
+}
 static const struct regulator_ops qcom_usb_vbus_reg_ops = {
 	.enable = regulator_enable_regmap,
 	.disable = regulator_disable_regmap,
+	.is_enabled = regulator_is_enabled_regmap,
+	.get_current_limit = regulator_get_current_limit_regmap,
+	.set_current_limit = regulator_set_current_limit_regmap,
+};
+
+static const struct regulator_ops qcom_pm660_usb_vbus_reg_ops = {
+	.enable = qcom_pm660_usb_vbus_enable,
+	.disable = qcom_pm660_usb_vbus_disable,
 	.is_enabled = regulator_is_enabled_regmap,
 	.get_current_limit = regulator_get_current_limit_regmap,
 	.set_current_limit = regulator_set_current_limit_regmap,
@@ -66,6 +113,17 @@ static const struct qcom_usb_vbus_reg_data pm8150b_data = {
 	.curr_table = curr_table,
 	.n_current_limits = ARRAY_SIZE(curr_table),
 	.ops = &qcom_usb_vbus_reg_ops,
+};
+
+static const struct qcom_usb_vbus_reg_data pm660_data = {
+	.cmd_otg = CMD_OTG,
+	.otg_cfg = OTG_CFG,
+	.otg_en_src_cfg = OTG_EN_SRC_CFG,
+	.csel_reg = OTG_CURRENT_LIMIT_CFG,
+	.csel_mask = OTG_CURRENT_LIMIT_MASK,
+	.curr_table = pm660_curr_table,
+	.n_current_limits = ARRAY_SIZE(pm660_curr_table),
+	.ops = &qcom_pm660_usb_vbus_reg_ops,
 };
 
 static const struct regulator_ops qcom_usb_vbus_pm4125_reg_ops = {
@@ -88,6 +146,15 @@ static const struct qcom_usb_vbus_reg_data pm4125_data = {
 	.ops = &qcom_usb_vbus_pm4125_reg_ops,
 };
 
+static irqreturn_t qcom_usb_vbus_oc_isr(int irq, void *data)
+{
+	struct regulator_dev *rdev = data;
+
+	dev_err(rdev_get_dev(rdev), "USB OTG VBUS overcurrent/fault detected\n");
+	regulator_notifier_call_chain(rdev, REGULATOR_EVENT_OVER_CURRENT, NULL);
+	return IRQ_HANDLED;
+}
+
 static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -99,6 +166,10 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 	struct regulator_init_data *init_data;
 	int ret;
 	u32 base;
+
+	data = of_device_get_match_data(dev);
+	if (!data)
+		return -ENODEV;
 
 	ret = of_property_read_u32(dev->of_node, "reg", &base);
 	if (ret < 0) {
@@ -160,11 +231,32 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 	/* Disable HW logic for VBUS enable */
 	regmap_update_bits(regmap, base + data->otg_cfg, data->otg_en_src_cfg, 0);
 
+	ret = platform_get_irq_byname_optional(pdev, "otg-overcurrent");
+	if (ret >= 0) {
+		ret = devm_request_threaded_irq(dev, ret, NULL,
+						qcom_usb_vbus_oc_isr,
+						IRQF_ONESHOT,
+						"otg-overcurrent", rdev);
+		if (ret < 0)
+			return ret;
+	}
+
+	ret = platform_get_irq_byname_optional(pdev, "otg-fail");
+	if (ret >= 0) {
+		ret = devm_request_threaded_irq(dev, ret, NULL,
+						qcom_usb_vbus_oc_isr,
+						IRQF_ONESHOT,
+						"otg-fail", rdev);
+		if (ret < 0)
+			return ret;
+	}
+
 	return 0;
 }
 
 static const struct of_device_id qcom_usb_vbus_regulator_match[] = {
 	{ .compatible = "qcom,pm8150b-vbus-reg", .data = &pm8150b_data },
+	{ .compatible = "qcom,pm660-vbus-reg",   .data = &pm660_data },
 	{ .compatible = "qcom,pm4125-vbus-reg",  .data = &pm4125_data },
 	{ }
 };
