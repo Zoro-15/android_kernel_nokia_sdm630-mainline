@@ -16,6 +16,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - qcom,pm660-typec
           - qcom,pmi632-typec
           - qcom,pm8150b-typec
       - items:
@@ -40,43 +41,31 @@ properties:
 
   interrupts:
     minItems: 8
-    items:
-      - description: Type-C CC attach notification, VBUS error, tCCDebounce done
-      - description: Type-C VCONN powered
-      - description: Type-C CC state change
-      - description: Type-C VCONN over-current
-      - description: Type-C VBUS state change
-      - description: Type-C Attach/detach notification
-      - description: Type-C Legacy cable detect
-      - description: Type-C Try.Src Try.Snk state change
-      - description: Power Domain Signal TX - HardReset or CableReset signal TX
-      - description: Power Domain Signal RX - HardReset or CableReset signal RX
-      - description: Power Domain TX complete
-      - description: Power Domain RX complete
-      - description: Power Domain TX fail
-      - description: Power Domain TX message discard
-      - description: Power Domain RX message discard
-      - description: Power Domain Fast Role Swap event
+    maxItems: 16
 
   interrupt-names:
     minItems: 8
+    maxItems: 16
     items:
-      - const: or-rid-detect-change
-      - const: vpd-detect
-      - const: cc-state-change
-      - const: vconn-oc
-      - const: vbus-change
-      - const: attach-detach
-      - const: legacy-cable-detect
-      - const: try-snk-src-detect
-      - const: sig-tx
-      - const: sig-rx
-      - const: msg-tx
-      - const: msg-rx
-      - const: msg-tx-failed
-      - const: msg-tx-discarded
-      - const: msg-rx-discarded
-      - const: fr-swap
+      enum:
+        - usbin-plugin
+        - type-c-change
+        - or-rid-detect-change
+        - vpd-detect
+        - cc-state-change
+        - vconn-oc
+        - vbus-change
+        - attach-detach
+        - legacy-cable-detect
+        - try-snk-src-detect
+        - sig-tx
+        - sig-rx
+        - msg-tx
+        - msg-rx
+        - msg-tx-failed
+        - msg-tx-discarded
+        - msg-rx-discarded
+        - fr-swap
 
   vdd-vbus-supply:
     deprecated: true
@@ -107,9 +96,39 @@ allOf:
         interrupt-names:
           maxItems: 8
         vdd-pdphy-supply: false
-    else:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,pm660-typec
+    then:
       properties:
         reg:
+          minItems: 2
+          maxItems: 2
+        interrupts:
+          minItems: 9
+          maxItems: 9
+        interrupt-names:
+          items:
+            - const: usbin-plugin
+            - const: type-c-change
+            - const: sig-tx
+            - const: sig-rx
+            - const: msg-tx
+            - const: msg-rx
+            - const: msg-tx-failed
+            - const: msg-tx-discarded
+            - const: msg-rx-discarded
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,pm8150b-typec
+    then:
+      properties:
+        reg:
+          minItems: 2
           maxItems: 2
         interrupts:
           minItems: 16

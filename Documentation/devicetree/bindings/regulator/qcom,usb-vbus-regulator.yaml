@@ -25,6 +25,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - qcom,pm660-vbus-reg
           - qcom,pm8150b-vbus-reg
           - qcom,pm4125-vbus-reg
       - items:
@@ -38,6 +39,18 @@ properties:
     maxItems: 1
     description: VBUS output base address
 
+  interrupts:
+    minItems: 1
+    maxItems: 2
+
+  interrupt-names:
+    minItems: 1
+    maxItems: 2
+    items:
+      enum:
+        - otg-fail
+        - otg-overcurrent
+
 allOf:
   - $ref: regulator.yaml#
   - if:
@@ -45,6 +58,7 @@ allOf:
         compatible:
           contains:
             enum:
+              - qcom,pm660-vbus-reg
               - qcom,pm8150b-vbus-reg
               - qcom,pm6150-vbus-reg
               - qcom,pm7250b-vbus-reg

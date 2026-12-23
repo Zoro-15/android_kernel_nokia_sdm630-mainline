@@ -20,16 +20,31 @@ properties:
 
   interrupts:
     minItems: 4
-    maxItems: 5
+    maxItems: 8
 
   interrupt-names:
     minItems: 4
+    maxItems: 8
     items:
-      - const: usb-plugin
-      - const: bat-ov
-      - const: wdog-bark
-      - const: usbin-icl-change
-      - const: chg-state-change
+      enum:
+        - usb-plugin
+        - bat-ov
+        - wdog-bark
+        - usbin-icl-change
+        - chg-state-change
+        - usbin-src-change
+        - usbin-ov
+        - usbin-uv
+
+  qcom,jeita-fv-comp-uv:
+    description:
+      JEITA warm float voltage compensation step in microvolts applied when
+      the battery enters the soft-hot temperature band.
+
+  qcom,jeita-cc-comp-ua:
+    description:
+      JEITA fast charge current compensation step in microamps applied when
+      the battery enters the soft-cold or soft-hot temperature band.
 
   io-channels:
     items:
