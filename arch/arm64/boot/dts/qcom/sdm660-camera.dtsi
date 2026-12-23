@@ -823,6 +823,7 @@
 		qcom,vdd-names = "smmu-vdd", "camss-vdd";
 		interconnects = <&mnoc 1 &bimc 5>;
 		interconnect-names = "mem";
+		qcom,bus-bw-kbps = <0 0>, <1200000 1200000>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,
@@ -864,6 +865,7 @@
 		qcom,vdd-names = "smmu-vdd", "camss-vdd";
 		interconnects = <&mnoc 1 &bimc 5>;
 		interconnect-names = "mem";
+		qcom,bus-bw-kbps = <0 0>, <1200000 1200000>;
 		clocks = <&rpmcc RPM_SMD_MMSSNOC_AXI_CLK>,
 			 <&mmcc MNOC_AHB_CLK>,
 			 <&mmcc BIMC_SMMU_AHB_CLK>,

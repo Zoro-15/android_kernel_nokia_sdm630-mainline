@@ -29,20 +29,6 @@ enum msm_camera_device_type_t {
 	MSM_CAMERA_SPI_DEVICE,
 };
 
-enum msm_bus_perf_setting {
-	S_INIT,
-	S_PREVIEW,
-	S_VIDEO,
-	S_CAPTURE,
-	S_ZSL,
-	S_STEREO_VIDEO,
-	S_STEREO_CAPTURE,
-	S_DEFAULT,
-	S_LIVESHOT,
-	S_DUAL,
-	S_EXIT
-};
-
 struct msm_camera_slave_info {
 	uint16_t sensor_slave_addr;
 	uint16_t sensor_id_reg_addr;
