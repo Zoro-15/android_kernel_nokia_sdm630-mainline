@@ -3820,38 +3820,32 @@ error_pan_node:
 static int mdss_dsi_bus_scale_init(struct platform_device *pdev,
 			    struct dsi_shared_data  *sdata)
 {
-	int rc = 0;
+	struct icc_path *path;
 
-	sdata->bus_scale_table = msm_bus_cl_get_pdata(pdev);
-	if (IS_ERR_OR_NULL(sdata->bus_scale_table)) {
-		rc = PTR_ERR(sdata->bus_scale_table);
-		pr_err("%s: msm_bus_cl_get_pdata() failed, rc=%d\n", __func__,
-								     rc);
-		return rc;
-		sdata->bus_scale_table = NULL;
+	path = devm_of_icc_get(&pdev->dev, "mdp-ddr");
+	if (IS_ERR(path)) {
+		if (PTR_ERR(path) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		pr_err("%s: devm_of_icc_get(mdp-ddr) failed, rc=%ld\n",
+		       __func__, PTR_ERR(path));
+		return PTR_ERR(path);
 	}
 
-	sdata->bus_handle =
-		msm_bus_scale_register_client(sdata->bus_scale_table);
-
-	if (!sdata->bus_handle) {
-		rc = -EINVAL;
-		pr_err("%sbus_client register failed\n", __func__);
-	}
-
-	return rc;
+	sdata->icc_path = path;
+	of_property_read_u32_array(pdev->dev.of_node, "qcom,bus-bw-kbps",
+				   sdata->bus_bw_kbps,
+				   ARRAY_SIZE(sdata->bus_bw_kbps));
+	return 0;
 }
 
 static void mdss_dsi_bus_scale_deinit(struct dsi_shared_data *sdata)
 {
-	if (sdata->bus_handle) {
+	if (sdata->icc_path) {
 		if (sdata->bus_refcount)
-			msm_bus_scale_client_update_request(sdata->bus_handle,
-									0);
+			icc_set_bw(sdata->icc_path, 0, 0);
 
 		sdata->bus_refcount = 0;
-		msm_bus_scale_unregister_client(sdata->bus_handle);
-		sdata->bus_handle = 0;
+		sdata->icc_path = NULL;
 	}
 }
 
