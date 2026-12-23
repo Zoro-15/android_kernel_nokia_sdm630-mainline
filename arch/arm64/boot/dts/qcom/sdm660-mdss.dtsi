@@ -25,14 +25,6 @@
 		#interrupt-cells = <1>;
 		power-domains = <&mmcc MDSS_GDSC>;
 
-		qcom,msm-bus,name = "mdss_mdp";
-		qcom,msm-bus,num-cases = <3>;
-		qcom,msm-bus,num-paths = <2>;
-		qcom,msm-bus,vectors-KBps =
-			<22 512 0 0>, <23 512 0 0>,
-			<22 512 0 6400000>, <23 512 0 6400000>,
-			<22 512 0 6400000>, <23 512 0 6400000>;
-
 		interconnects = <&mnoc MASTER_MDP_P0
 				 &bimc SLAVE_EBI>,
 				<&mnoc MASTER_MDP_P1
@@ -40,6 +32,7 @@
 				<&gnoc MASTER_APSS_PROC
 				 &mnoc SLAVE_DISPLAY_CFG>;
 		interconnect-names = "mdp-ddr", "mdp1-ddr", "display-cfg";
+		qcom,reg-bus-bw-kbps = <0 76800 160000 320000>;
 
 		qcom,mdss-pref-prim-intf = "dsi";
 		qcom,mdss-ab-factor = <1 1>;
@@ -148,18 +141,6 @@
 		qcom,mdss-prefill-post-scaler-buffer-pixels = <2560>;
 		qcom,mdss-prefill-pingpong-buffer-pixels = <5120>;
 
-		qcom,mdss-reg-bus {
-			qcom,msm-bus,name = "mdss_reg";
-			qcom,msm-bus,num-cases = <4>;
-			qcom,msm-bus,num-paths = <1>;
-			qcom,msm-bus,active-only;
-			qcom,msm-bus,vectors-KBps =
-				<1 590 0 0>,
-				<1 590 0 76800>,
-				<1 590 0 160000>,
-				<1 590 0 320000>;
-		};
-
 		qcom,mdss-pp-offsets {
 			qcom,mdss-sspp-mdss-igc-lut-off = <0x2000>;
 			qcom,mdss-sspp-vig-pcc-off = <0x1b00>;
@@ -206,16 +187,10 @@
 		#size-cells = <1>;
 		power-domains = <&mmcc MDSS_GDSC>;
 
-		qcom,msm-bus,name = "mdss_dsi";
-		qcom,msm-bus,num-cases = <2>;
-		qcom,msm-bus,num-paths = <1>;
-		qcom,msm-bus,vectors-KBps =
-			<22 512 0 0>,
-			<22 512 0 6400000>;
-
 		interconnects = <&mnoc MASTER_MDP_P0
 				 &bimc SLAVE_EBI>;
 		interconnect-names = "mdp-ddr";
+		qcom,bus-bw-kbps = <0 6400000>;
 
 		ranges = <0x0c994000 0x0c994000 0x400>,
 			 <0x0c994400 0x0c994400 0x588>,
