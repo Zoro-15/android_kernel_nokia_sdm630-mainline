@@ -74,7 +74,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, unsigned long align,
 
 	attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
-	table = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+	table = dma_buf_map_attachment_unlocked(attach, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(table)) {
 		rc = IS_ERR(table) ? PTR_ERR(table) : -ENOMEM;
 		dprintk(VIDC_ERR, "Failed to map dmabuf attachment: %d\n", rc);
@@ -100,7 +100,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, unsigned long align,
 	return 0;
 
 mem_map_sg_failed:
-	dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
+	dma_buf_unmap_attachment_unlocked(attach, table, DMA_BIDIRECTIONAL);
 mem_map_table_failed:
 	dma_buf_detach(dbuf, attach);
 	return rc;
@@ -116,7 +116,7 @@ static int msm_dma_put_device_address(u32 flags,
 		return -EINVAL;
 	}
 
-	dma_buf_unmap_attachment(mapping_info->attach,
+	dma_buf_unmap_attachment_unlocked(mapping_info->attach,
 		mapping_info->table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(mapping_info->buf, mapping_info->attach);
 

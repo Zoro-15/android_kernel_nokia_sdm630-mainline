@@ -2499,7 +2499,7 @@ static int sde_hw_rotator_swts_create(struct sde_hw_rotator *rot)
 		goto err_put;
 	}
 
-	data->srcp_table = dma_buf_map_attachment(data->srcp_attachment,
+	data->srcp_table = dma_buf_map_attachment_unlocked(data->srcp_attachment,
 			DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(data->srcp_table)) {
 		SDEROT_ERR("dma_buf_map_attachment error\n");
@@ -2523,8 +2523,8 @@ static int sde_hw_rotator_swts_create(struct sde_hw_rotator *rot)
 
 	return rc;
 err_unmap:
-	dma_buf_unmap_attachment(data->srcp_attachment, data->srcp_table,
-			DMA_FROM_DEVICE);
+	dma_buf_unmap_attachment_unlocked(data->srcp_attachment,
+			data->srcp_table, DMA_BIDIRECTIONAL);
 err_detach:
 	dma_buf_detach(data->srcp_dma_buf, data->srcp_attachment);
 err_put:
@@ -2545,9 +2545,9 @@ static void sde_hw_rotator_swts_destroy(struct sde_hw_rotator *rot)
 	data = &rot->swts_buf;
 
 	sde_smmu_unmap_dma_buf(data->srcp_table, SDE_IOMMU_DOMAIN_ROT_UNSECURE,
-			DMA_FROM_DEVICE, data->srcp_dma_buf);
-	dma_buf_unmap_attachment(data->srcp_attachment, data->srcp_table,
-			DMA_FROM_DEVICE);
+			DMA_BIDIRECTIONAL, data->srcp_dma_buf);
+	dma_buf_unmap_attachment_unlocked(data->srcp_attachment,
+			data->srcp_table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(data->srcp_dma_buf, data->srcp_attachment);
 	dma_buf_put(data->srcp_dma_buf);
 	data->addr = 0;
