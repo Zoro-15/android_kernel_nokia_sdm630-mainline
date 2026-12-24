@@ -826,9 +826,13 @@ static void smb_apply_pd_or_typec_limits(struct smb_chip *chip)
 	}
 	mutex_unlock(&chip->lock);
 
-	/* Keep HVDCP disabled while USB-PD owns VBUS negotiation */
-	regmap_update_bits(chip->regmap, chip->base + USBIN_OPTIONS_1_CFG,
-			   HVDCP_EN_BIT, pd_active ? 0 : HVDCP_EN_BIT);
+	/* Keep HVDCP disabled while USB-PD owns VBUS negotiation; do not force
+	 * HVDCP back on during non-PD Type-C events.
+	 */
+	if (pd_active)
+		regmap_update_bits(chip->regmap,
+				   chip->base + USBIN_OPTIONS_1_CFG,
+				   HVDCP_EN_BIT, 0);
 	regmap_update_bits(chip->regmap, chip->base + USBIN_ADAPTER_ALLOW_CFG,
 			   USBIN_ADAPTER_ALLOW_MASK, allow_cfg);
 
@@ -1009,7 +1013,7 @@ static void smb_status_change_work(struct work_struct *work)
 			     HVDCP_CURRENT_UA : DCP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_C:
-		current_ua = typec_current_ua ? : DCP_CURRENT_UA;
+		current_ua = typec_current_ua ? : SDP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_SDP:
 	default:
@@ -1223,6 +1227,7 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 {
 	struct power_supply *psy = dev_get_drvdata(dev);
 	struct smb_chip *chip = power_supply_get_drvdata(psy);
+	unsigned int qc_bits = 0;
 	int usb_online = 0;
 	int rc = 0;
 
@@ -1232,6 +1237,10 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 	if (!usb_online)
 		return -ENODEV;
 
+	rc = smb_get_hvdcp_type(chip, &qc_bits);
+	if (rc < 0)
+		return rc;
+
 	mutex_lock(&chip->lock);
 	if (chip->pd_active) {
 		mutex_unlock(&chip->lock);
@@ -1239,7 +1248,9 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 	}
 
 	if (sysfs_streq(buf, "dp_pulse")) {
-		if (chip->hvdcp_pulse_cnt >= SMB2_HVDCP3_MAX_PULSES) {
+		if (!(qc_bits & QC_3P0_BIT)) {
+			rc = -EOPNOTSUPP;
+		} else if (chip->hvdcp_pulse_cnt >= SMB2_HVDCP3_MAX_PULSES) {
 			rc = -ERANGE;
 		} else {
 			rc = regmap_update_bits(chip->regmap,
@@ -1250,7 +1261,9 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 				chip->hvdcp_pulse_cnt++;
 		}
 	} else if (sysfs_streq(buf, "dm_pulse")) {
-		if (chip->hvdcp_pulse_cnt <= 0) {
+		if (!(qc_bits & QC_3P0_BIT)) {
+			rc = -EOPNOTSUPP;
+		} else if (chip->hvdcp_pulse_cnt <= 0) {
 			rc = -ERANGE;
 		} else {
 			rc = regmap_update_bits(chip->regmap,
@@ -1266,10 +1279,15 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 		if (!rc)
 			chip->hvdcp_pulse_cnt = 0;
 	} else if (sysfs_streq(buf, "force_9v")) {
-		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
-					FORCE_9V_BIT, FORCE_9V_BIT);
-		if (!rc)
-			chip->hvdcp_pulse_cnt = SMB2_HVDCP3_MAX_PULSES;
+		if (!(qc_bits & (QC_2P0_BIT | QC_3P0_BIT))) {
+			rc = -EOPNOTSUPP;
+		} else {
+			rc = regmap_update_bits(chip->regmap,
+						chip->base + CMD_HVDCP_2,
+						FORCE_9V_BIT, FORCE_9V_BIT);
+			if (!rc)
+				chip->hvdcp_pulse_cnt = SMB2_HVDCP3_MAX_PULSES;
+		}
 	} else if (sysfs_streq(buf, "aicl_rerun")) {
 		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
 					RESTART_AICL_BIT, RESTART_AICL_BIT);
