@@ -451,7 +451,7 @@ struct smb_chip {
 	struct delayed_work status_change_work;
 	struct work_struct tcpm_work;
 	struct notifier_block tcpm_nb;
-	struct power_supply *tcpm_psy;
+	char tcpm_psy_name[64];
 	int cable_irq;
 	int wdog_irq;
 	bool wakeup_enabled;
@@ -839,7 +839,7 @@ static void smb_update_extcon(struct smb_chip *chip)
 
 static void smb_apply_pd_or_typec_limits(struct smb_chip *chip)
 {
-	unsigned int allow_cfg = USBIN_ADAPTER_ALLOW_5V_TO_9V;
+	unsigned int allow_cfg = USBIN_ADAPTER_ALLOW_5V;
 	unsigned int icl_ua = 0;
 	bool pd_active;
 
@@ -859,16 +859,14 @@ static void smb_apply_pd_or_typec_limits(struct smb_chip *chip)
 	regmap_update_bits(chip->regmap, chip->base + USBIN_ADAPTER_ALLOW_CFG,
 			   USBIN_ADAPTER_ALLOW_MASK, allow_cfg);
 
-	if (pd_active && icl_ua) {
+	if (pd_active && icl_ua)
 		smb_set_current_limit(chip, icl_ua);
-		smb_set_fast_charge_current(chip,
-			chip->batt_info->constant_charge_current_max_ua);
-	}
 }
 
 static void smb_tcpm_work(struct work_struct *work)
 {
 	struct smb_chip *chip = container_of(work, struct smb_chip, tcpm_work);
+	char tcpm_psy_name[64];
 	struct power_supply *tcpm_psy;
 	union power_supply_propval online = { 0 };
 	union power_supply_propval usb_type = { 0 };
@@ -879,15 +877,21 @@ static void smb_tcpm_work(struct work_struct *work)
 	bool pd_active;
 
 	mutex_lock(&chip->lock);
-	tcpm_psy = chip->tcpm_psy;
+	strscpy(tcpm_psy_name, chip->tcpm_psy_name, sizeof(tcpm_psy_name));
 	mutex_unlock(&chip->lock);
 
+	if (!tcpm_psy_name[0])
+		return;
+
+	tcpm_psy = power_supply_get_by_name(tcpm_psy_name);
 	if (!tcpm_psy)
 		return;
 
 	if (power_supply_get_property(tcpm_psy, POWER_SUPPLY_PROP_ONLINE,
-				      &online) < 0)
+				      &online) < 0) {
+		power_supply_put(tcpm_psy);
 		return;
+	}
 
 	if (online.intval) {
 		power_supply_get_property(tcpm_psy, POWER_SUPPLY_PROP_USB_TYPE,
@@ -900,6 +904,7 @@ static void smb_tcpm_work(struct work_struct *work)
 					      &volt_now) < 0)
 			volt_now.intval = 5000000;
 	}
+	power_supply_put(tcpm_psy);
 
 	mutex_lock(&chip->lock);
 	if (online.intval &&
@@ -951,7 +956,8 @@ static int smb_tcpm_notifier_call(struct notifier_block *nb,
 		return NOTIFY_OK;
 
 	mutex_lock(&chip->lock);
-	chip->tcpm_psy = psy;
+	strscpy(chip->tcpm_psy_name, psy->desc->name,
+		sizeof(chip->tcpm_psy_name));
 	mutex_unlock(&chip->lock);
 
 	schedule_work(&chip->tcpm_work);
@@ -960,7 +966,7 @@ static int smb_tcpm_notifier_call(struct notifier_block *nb,
 
 static void smb_status_change_work(struct work_struct *work)
 {
-	unsigned int charger_type, current_ua, qc_bits = 0;
+	unsigned int charger_type, current_ua, typec_current_ua, qc_bits = 0;
 	int usb_online = 0;
 	int count, rc;
 	struct smb_chip *chip;
@@ -1017,17 +1023,20 @@ static void smb_status_change_work(struct work_struct *work)
 
 	smb_get_hvdcp_type(chip, &qc_bits);
 
+	mutex_lock(&chip->lock);
+	typec_current_ua = chip->typec_current_ua;
+	mutex_unlock(&chip->lock);
+
 	switch (charger_type) {
 	case POWER_SUPPLY_USB_TYPE_CDP:
 		current_ua = CDP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_DCP:
 		current_ua = (qc_bits & (QC_3P0_BIT | QC_2P0_BIT)) ?
-			     HVDCP_CURRENT_UA :
-			     chip->batt_info->constant_charge_current_max_ua;
+			     HVDCP_CURRENT_UA : DCP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_C:
-		current_ua = chip->typec_current_ua ? : DCP_CURRENT_UA;
+		current_ua = typec_current_ua ? : DCP_CURRENT_UA;
 		break;
 	case POWER_SUPPLY_USB_TYPE_SDP:
 	default:
@@ -1035,9 +1044,9 @@ static void smb_status_change_work(struct work_struct *work)
 		break;
 	}
 
-	if (chip->typec_current_ua > current_ua &&
+	if (typec_current_ua > current_ua &&
 	    charger_type != POWER_SUPPLY_USB_TYPE_SDP)
-		current_ua = chip->typec_current_ua;
+		current_ua = typec_current_ua;
 
 	current_ua = min(current_ua, (unsigned int)SMB2_ICL_MAX_UA);
 	smb_set_current_limit(chip, current_ua);
@@ -1201,8 +1210,20 @@ static int smb_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
-		return regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
-					  USBIN_SUSPEND_BIT, !val->intval);
+		switch (val->intval) {
+		case POWER_SUPPLY_STATUS_CHARGING:
+			return regmap_update_bits(chip->regmap,
+						  chip->base + USBIN_CMD_IL,
+						  USBIN_SUSPEND_BIT, 0);
+		case POWER_SUPPLY_STATUS_DISCHARGING:
+		case POWER_SUPPLY_STATUS_NOT_CHARGING:
+			return regmap_update_bits(chip->regmap,
+						  chip->base + USBIN_CMD_IL,
+						  USBIN_SUSPEND_BIT,
+						  USBIN_SUSPEND_BIT);
+		default:
+			return -EINVAL;
+		}
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 		return smb_set_current_limit(chip, val->intval);
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
@@ -1325,6 +1346,8 @@ static ssize_t hvdcp_cmd_store(struct device *dev,
 	} else if (sysfs_streq(buf, "force_9v")) {
 		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
 					FORCE_9V_BIT, FORCE_9V_BIT);
+		if (!rc)
+			chip->hvdcp_pulse_cnt = SMB2_HVDCP3_MAX_PULSES;
 	} else if (sysfs_streq(buf, "aicl_rerun")) {
 		rc = regmap_update_bits(chip->regmap, chip->base + CMD_HVDCP_2,
 					RESTART_AICL_BIT, RESTART_AICL_BIT);
@@ -1507,13 +1530,12 @@ static const struct smb_init_register smb_init_seq[] = {
 		  VBT_LT_CHG_RECHARGE_THRESH_SEL_BIT,
 	  .val = VBT_LT_CHG_RECHARGE_THRESH_SEL_BIT },
 	/*
-	 * Enable HVDCP2/3 detection with hardware-capped 9V maximum, while
-	 * leaving autonomous QC3 stepping disabled so userspace controls
-	 * voltage ramps.
+	 * Default to 5V input and keep HVDCP disabled at init; USB-PD or
+	 * explicit HVDCP policy enables 9V negotiation once attached.
 	 */
 	{ .addr = USBIN_ADAPTER_ALLOW_CFG,
 	  .mask = USBIN_ADAPTER_ALLOW_MASK,
-	  .val = USBIN_ADAPTER_ALLOW_5V_TO_9V },
+	  .val = USBIN_ADAPTER_ALLOW_5V },
 	{ .addr = HVDCP_PULSE_COUNT_MAX,
 	  .mask = HVDCP_PULSE_COUNT_MAX_QC2_MASK |
 		  HVDCP_PULSE_COUNT_MAX_QC3_MASK,
@@ -1522,7 +1544,7 @@ static const struct smb_init_register smb_init_seq[] = {
 	{ .addr = USBIN_OPTIONS_1_CFG,
 	  .mask = HVDCP_EN_BIT | HVDCP_AUTH_ALG_EN_CFG_BIT |
 		  HVDCP_AUTONOMOUS_MODE_EN_CFG_BIT,
-	  .val = HVDCP_EN_BIT | HVDCP_AUTH_ALG_EN_CFG_BIT },
+	  .val = HVDCP_AUTH_ALG_EN_CFG_BIT },
 	/*
 	 * Match downstream defaults
 	 * CHG_EN_SRC_BIT - charger enable is controlled by software

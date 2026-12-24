@@ -327,7 +327,7 @@ static int pmi8998_fg_get_temp_threshold(struct pmi8998_fg_chip *chip,
 	}
 
 	/* Resolution is 0.5C. Base is -30C. */
-	*val = (((5 * temp) / 10) - 30) * 10;
+	*val = (5 * temp) - 300;
 	return 0;
 }
 
@@ -351,7 +351,8 @@ static int pmi8998_fg_get_health(struct pmi8998_fg_chip *chip, int *val)
 
 	if (chip->chg_psy &&
 	    power_supply_get_property(chip->chg_psy, POWER_SUPPLY_PROP_HEALTH,
-				      &pval) == 0) {
+				      &pval) == 0 &&
+	    pval.intval != POWER_SUPPLY_HEALTH_GOOD) {
 		*val = pval.intval;
 		return 0;
 	}
