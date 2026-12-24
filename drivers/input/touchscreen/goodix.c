@@ -566,7 +566,7 @@ static void goodix_handle_gesture(struct goodix_ts_data *ts)
 	error = goodix_i2c_read(ts->client, GOODIX_GT9X_REG_GESTURE,
 				buf, sizeof(buf));
 	if (error) {
-		if (error == -EIO || error == -ENXIO)
+		if (error == -EIO || error == -ENXIO || error == -EACCES)
 			msleep(50);
 		return;
 	}
@@ -591,7 +591,12 @@ static void goodix_handle_gesture(struct goodix_ts_data *ts)
 		dev_info(&ts->client->dev,
 			 "gesture irq: 0x814b=0x%02x 0x814c=0x%02x\n",
 			 buf[0], buf[1]);
-		goodix_i2c_write_u8(ts->client, reg, 0);
+		if (buf[0])
+			goodix_i2c_write_u8(ts->client,
+					    GOODIX_GT9X_REG_GESTURE, 0);
+		if (buf[1])
+			goodix_i2c_write_u8(ts->client,
+					    GOODIX_GT1X_REG_GESTURE, 0);
 	}
 }
 
@@ -1706,7 +1711,9 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 				fb->initial_unblank_synced = true;
 			}
 		} else if (!fb->initial_unblank_synced) {
+			mutex_lock(&fb->ts->pm_lock);
 			goodix_free_irq(fb->ts);
+			mutex_unlock(&fb->ts->pm_lock);
 			if (goodix_resume(&fb->ts->client->dev) == 0)
 				fb->initial_unblank_synced = true;
 			else
@@ -1735,7 +1742,9 @@ static int goodix_fb_notifier_cb(struct notifier_block *nb,
 			 * panel/touch IOVDD before FB_EVENT_BLANK fires, so
 			 * free the IRQ cleanly without requiring I2C writes.
 			 */
+			mutex_lock(&fb->ts->pm_lock);
 			goodix_free_irq(fb->ts);
+			mutex_unlock(&fb->ts->pm_lock);
 			fb->suspended = true;
 			fb->ts->fb_suspended = true;
 			fb->initial_unblank_synced = true;
