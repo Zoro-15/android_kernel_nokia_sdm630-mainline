@@ -128,15 +128,6 @@
 		};
 		*/
 
-		adsp_region {
-			size = <0x00 0x800000>;
-			reusable;
-			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
-			alignment = <0x00 0x400000>;
-			phandle = <0x10d>;
-			linux,phandle = <0x10d>;
-		};
-
 		dfps_data_mem@9f7ff000 {
 			reg = <0x00 0x9f7ff000 0x00 0x1000>;
 			label = "dfps_data_mem";
