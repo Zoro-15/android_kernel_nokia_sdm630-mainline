@@ -2754,7 +2754,7 @@ int mdss_mdp_pipe_queue_data(struct mdss_mdp_pipe *pipe,
 
 			if (vig_log > 0) {
 				vig_log--;
-				pr_emerg("pl2_diag: vig pipe=%d fmt=%d flags=0x%x\n",
+				pr_debug("pl2_diag: vig pipe=%d fmt=%d flags=0x%x\n",
 					pipe->num, pipe->src_fmt->format,
 					pipe->flags);
 			}

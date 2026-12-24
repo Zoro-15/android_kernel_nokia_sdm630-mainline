@@ -910,14 +910,14 @@ static int mdss_rotator_assign_queue(struct mdss_rot_mgr *mgr,
 
 		if (trace_alloc) {
 			rot_alloc_log--;
-			pr_emerg("pl2_diag: rot hw_alloc enter pipe=%u wb=%u\n",
+			pr_debug("pl2_diag: rot hw_alloc enter pipe=%u wb=%u\n",
 				pipe_idx, wb_idx);
 		}
 		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
 		hw = mdss_rotator_hw_alloc(mgr, pipe_idx, wb_idx);
 		mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
 		if (trace_alloc)
-			pr_emerg("pl2_diag: rot hw_alloc exit hw=%p\n", hw);
+			pr_debug("pl2_diag: rot hw_alloc exit hw=%p\n", hw);
 		if (IS_ERR_OR_NULL(hw)) {
 			pr_err("fail to allocate hw\n");
 			ret = PTR_ERR(hw);
@@ -1785,7 +1785,7 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 
 	if (trace) {
 		rot_commit_log--;
-		pr_emerg("pl2_diag: rot commit enter\n");
+		pr_debug("pl2_diag: rot commit enter\n");
 	}
 	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_ON);
 
@@ -1795,7 +1795,7 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 		goto out;
 	}
 	if (trace)
-		pr_emerg("pl2_diag: rot prepare ok\n");
+		pr_debug("pl2_diag: rot prepare ok\n");
 
 	ret = mdss_rotator_config_hw(hw, entry);
 	if (ret) {
@@ -1803,7 +1803,7 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 		goto out;
 	}
 	if (trace)
-		pr_emerg("pl2_diag: rot config ok\n");
+		pr_debug("pl2_diag: rot config ok\n");
 
 	ret = mdss_rotator_kickoff_entry(hw, entry);
 	if (ret) {
@@ -1811,7 +1811,7 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 		goto out;
 	}
 	if (trace)
-		pr_emerg("pl2_diag: rot kickoff ok\n");
+		pr_debug("pl2_diag: rot kickoff ok\n");
 
 	ret = mdss_rotator_wait_for_entry(hw, entry);
 	if (ret) {
@@ -1819,7 +1819,7 @@ static int mdss_rotator_commit_entry(struct mdss_rot_hw_resource *hw,
 		goto out;
 	}
 	if (trace)
-		pr_emerg("pl2_diag: rot wait ok\n");
+		pr_debug("pl2_diag: rot wait ok\n");
 
 out:
 	mdss_mdp_clk_ctrl(MDP_BLOCK_POWER_OFF);
