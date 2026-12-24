@@ -222,7 +222,7 @@ static int smb2_typec_get_cc(struct tcpc_dev *tcpc,
 	bool attached, orient;
 	int ret;
 
-	if (port->debouncing_cc)
+	if (READ_ONCE(port->debouncing_cc))
 		return -EBUSY;
 
 	ret = regmap_read(port->regmap, port->base + SMB2_TYPE_C_STATUS_4,
