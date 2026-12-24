@@ -792,7 +792,7 @@ static int sde_mdp_put_img(struct sde_mdp_img_data *data, bool rotator,
 					data->len, domain, data->flags);
 		}
 		if (!data->skip_detach) {
-			dma_buf_unmap_attachment(data->srcp_attachment,
+			dma_buf_unmap_attachment_unlocked(data->srcp_attachment,
 				data->srcp_table,
 				sde_smmu_set_dma_direction(dir));
 			dma_buf_detach(data->srcp_dma_buf,
@@ -892,14 +892,19 @@ static int sde_mdp_map_buffer(struct sde_mdp_img_data *data, bool rotator,
 	}
 
 	if (!IS_ERR_OR_NULL(data->srcp_dma_buf)) {
-		sgt = dma_buf_map_attachment(
+		sgt = dma_buf_map_attachment_unlocked(
 				data->srcp_attachment,
 				sde_smmu_set_dma_direction(dir));
-		if (IS_ERR_OR_NULL(sgt) ||
-				IS_ERR_OR_NULL(sgt->sgl)) {
+		if (IS_ERR_OR_NULL(sgt)) {
 			SDEROT_ERR("Failed to map attachment\n");
-			ret = PTR_ERR(sgt);
+			ret = IS_ERR(sgt) ? PTR_ERR(sgt) : -ENOMEM;
 			goto err_detach;
+		}
+		if (IS_ERR_OR_NULL(sgt->sgl)) {
+			SDEROT_ERR("Mapped sg_table has invalid sgl\n");
+			data->srcp_table = sgt;
+			ret = IS_ERR(sgt->sgl) ? PTR_ERR(sgt->sgl) : -ENOMEM;
+			goto err_unmap;
 		}
 		data->srcp_table = sgt;
 
@@ -957,8 +962,8 @@ static int sde_mdp_map_buffer(struct sde_mdp_img_data *data, bool rotator,
 	return ret;
 
 err_unmap:
-	dma_buf_unmap_attachment(data->srcp_attachment, data->srcp_table,
-			sde_smmu_set_dma_direction(dir));
+	dma_buf_unmap_attachment_unlocked(data->srcp_attachment,
+			data->srcp_table, sde_smmu_set_dma_direction(dir));
 err_detach:
 	dma_buf_detach(data->srcp_dma_buf, data->srcp_attachment);
 	if (!(data->flags & SDE_ROT_EXT_DMA_BUF)) {
