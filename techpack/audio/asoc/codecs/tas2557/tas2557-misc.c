@@ -102,11 +102,17 @@ static ssize_t tas2557_file_read(struct file *file, char *buf, size_t count, lof
 				dev_err(pTAS2557->dev, "copy to user fail %d\n", ret);
 			}
 		} else if (count > 1) {
+			if (count > PAGE_SIZE) {
+				ret = -EINVAL;
+				break;
+			}
 			p_kBuf = kzalloc(count, GFP_KERNEL);
 			if (p_kBuf != NULL) {
 				ret = pTAS2557->bulk_read(pTAS2557, pTAS2557->mnCurrentReg, p_kBuf, count);
-				if (ret < 0)
+				if (ret < 0) {
+					kfree(p_kBuf);
 					break;
+				}
 				ret = copy_to_user(buf, p_kBuf, count);
 				if (ret != 0) {
 					/* Failed to copy all the data, exit */
@@ -306,6 +312,11 @@ static ssize_t tas2557_file_write(struct file *file, const char *buf, size_t cou
 	unsigned int len = 0;
 
 	mutex_lock(&pTAS2557->file_lock);
+
+	if (count == 0 || count > PAGE_SIZE) {
+		ret = -EINVAL;
+		goto err;
+	}
 
 	p_kBuf = kzalloc(count, GFP_KERNEL);
 	if (p_kBuf == NULL) {

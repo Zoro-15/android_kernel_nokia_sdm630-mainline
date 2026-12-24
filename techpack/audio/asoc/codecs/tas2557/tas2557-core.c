@@ -1610,7 +1610,7 @@ void tas2557_clear_firmware(struct TFirmware *pFirmware)
 #define SNS_REG_MAGIC_TAIL    0xA5A5
 
 static char fih_e2p_file[255]= FIH_E2P_PARTITION_DEVI;
-	unsigned char pfwBuffer[2048]={0};
+static unsigned char pfwBuffer[2048]={0};
 
 struct fih_sns_reg_info{
     uint16_t Magic;
@@ -1689,9 +1689,10 @@ end:
   {
 	//fp = filp_open(fih_e2p_file, O_RDWR |O_NONBLOCK, 0);
 	fp = filp_open(fih_e2p_file, O_RDONLY |O_NONBLOCK, 0);
-	msleep(50);
+	if (IS_ERR(fp))
+		msleep(20);
 	retry++;
-  }while(IS_ERR(fp)&&(retry<40));
+  }while(IS_ERR(fp)&&(retry<5));
 	dev_info(pTAS2557->dev, "%s:retry(%d)\n", __func__,retry);
 	if (IS_ERR(fp)) {
 		dev_err(pTAS2557->dev, "Open file %s Error\r\n", fih_e2p_file);
@@ -1700,15 +1701,33 @@ end:
 
   pos = E2P_OFFSET_DEVI;
   len = kernel_read(fp, &reginfo, sizeof(reginfo), &pos);
+  if (len != sizeof(reginfo)) {
+	  dev_err(pTAS2557->dev, "Open E2P file fail: short header read (%d)\r\n", len);
+	  filp_close(fp, NULL);
+	  goto end;
+  }
 
   //printf("Magic=%x,Cal_Info=%x,Len=%d\r\n",reginfo.Magic,reginfo.Cal_Info,reginfo.len);
   dev_info(pTAS2557->dev, "Magic=0x%x,Cal_Info=0x%x,Len=%d\r\n",reginfo.Magic,reginfo.Cal_Info,reginfo.len);
+
+  if (reginfo.Magic != SNS_REG_MAGIC_V01) {
+	  dev_err(pTAS2557->dev, "Open E2P file fail: wrong header Magic:0x%x\r\n", reginfo.Magic);
+	  filp_close(fp, NULL);
+	  goto end;
+  }
+
+  if (reginfo.len > sizeof(pfwBuffer)) {
+	  dev_err(pTAS2557->dev, "Open E2P file fail: length %u exceeds buffer %zu\r\n",
+		  reginfo.len, sizeof(pfwBuffer));
+	  filp_close(fp, NULL);
+	  goto end;
+  }
 
   pos = E2P_OFFSET_DEVI + 64;
 
   if (reginfo.len > 0)
   {
-      nSize = kernel_read(fp, &pfwBuffer, reginfo.len, &pos);
+      nSize = kernel_read(fp, pfwBuffer, reginfo.len, &pos);
       if (nSize != reginfo.len)
       {
 	  dev_err(pTAS2557->dev, "Open E2P file length:%d, only read data length:%d\r\n", reginfo.len, nSize);
@@ -1740,10 +1759,9 @@ end:
 
   filp_close(fp, NULL);
 
-  if (reginfo.Magic!=SNS_REG_MAGIC_V01)
-  {
-	  dev_err(pTAS2557->dev, "Open E2P file fail: wrong tail Magic:0x%x \r\n", reginfo.Magic);
-      goto end;
+  if (len != sizeof(reginfo_tail)) {
+	  dev_err(pTAS2557->dev, "Open E2P file fail: short tail read (%d)\r\n", len);
+	  goto end;
   }
 
   if (reginfo_tail.Magic!=SNS_REG_MAGIC_TAIL)
