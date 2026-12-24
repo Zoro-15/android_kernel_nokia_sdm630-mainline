@@ -7,6 +7,7 @@
 #include <linux/input.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
+#include <linux/mutex.h>
 #include <linux/regulator/consumer.h>
 
 /* Register defines */
@@ -29,6 +30,7 @@
 
 #define GOODIX_REG_COMMAND			0x8040
 #define GOODIX_CMD_SCREEN_OFF			0x05
+#define GOODIX_CMD_GESTURE			0x08
 
 #define GOODIX_REG_SW_WDT			0x8041
 
@@ -46,10 +48,14 @@
 #define GOODIX_RQST_IDLE			0xFF
 
 #define GOODIX_REG_STATUS			0x8044
+#define GOODIX_REG_COMMAND_CHECK		0x8046
 
 #define GOODIX_GT1X_REG_CONFIG_DATA		0x8050
 #define GOODIX_GT9X_REG_CONFIG_DATA		0x8047
 #define GOODIX_REG_ID				0x8140
+#define GOODIX_GT9X_REG_GESTURE			0x814B
+#define GOODIX_GT1X_REG_GESTURE			0x814C
+#define GOODIX_GESTURE_DOUBLE_TAP		0xCC
 #define GOODIX_READ_COOR_ADDR			0x814E
 #define GOODIX_REG_BAK_REF			0x99D0
 
@@ -68,6 +74,7 @@ struct goodix_ts_data;
 
 struct goodix_chip_data {
 	u16 config_addr;
+	u16 gesture_reg;
 	int config_len;
 	int (*check_config)(struct goodix_ts_data *ts, const u8 *cfg, int len);
 	void (*calc_config_checksum)(struct goodix_ts_data *ts);
@@ -94,6 +101,9 @@ struct goodix_ts_data {
 	bool reset_controller_at_probe;
 	bool load_cfg_from_disk;
 	bool fb_suspended;
+	bool gesture_mode;
+	bool irq_wake_enabled;
+	struct mutex pm_lock;
 	int pen_input_registered;
 	struct completion firmware_loading_complete;
 	unsigned long irq_flags;
