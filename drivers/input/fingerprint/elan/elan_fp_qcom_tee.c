@@ -51,7 +51,7 @@ do { \
 static int factory_status = 0;
 static DEFINE_MUTEX(elan_factory_mutex);
 static DECLARE_WAIT_QUEUE_HEAD(elan_poll_wq);
-static int elan_work_flag = 0;
+static atomic_t elan_work_flag = ATOMIC_INIT(0);
 
 struct elan_data  {
 	int 					int_gpio;
@@ -150,12 +150,12 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			break;
 
 		case ID_IOCTL_POLL_INIT: //20
-            elan_work_flag = 0;
+            atomic_set(&elan_work_flag, 0);
 			//ELAN_DEBUG("[IOCTL] POLL INIT\n");
 			break;
 
 		case ID_IOCTL_POLL_EXIT: //23
-            elan_work_flag = 1;
+            atomic_set(&elan_work_flag, 1);
             wake_up(&elan_poll_wq);
 			//ELAN_DEBUG("[IOCTL] POLL EXIT\n");
 			break;
@@ -163,9 +163,9 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
         case ID_IOCTL_INPUT_KEYCODE: //22
 			keycode =(int __user)arg;
 			//ELAN_DEBUG("[IOCTL] KEYCODE DOWN & UP, keycode = %d \n", keycode);
-			if (!keycode) {
-				ELAN_DEBUG("Keycode %d not defined, ignored\n", (int __user)arg);
-				break ;
+			if (keycode <= 0 || keycode > KEY_MAX) {
+				ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
+				return -EINVAL;
 			}
 			input_report_key(fp->input_dev, keycode, 1); // Added for KEY Event
 			input_sync(fp->input_dev);
@@ -176,20 +176,19 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		case ID_IOCTL_SET_KEYCODE: //24
 			keycode =(int __user)arg;
 			//ELAN_DEBUG("[IOCTL] SET KEYCODE, keycode = %d \n", keycode);
-			if (!keycode) {
-				ELAN_DEBUG("Keycode %d not defined, ignored\n", (int __user)arg);
-				break ;
+			if (keycode <= 0 || keycode > KEY_MAX) {
+				ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
+				return -EINVAL;
 			}
-			input_set_capability(fp->input_dev, EV_KEY, keycode); 
-			set_bit(keycode, fp->input_dev->keybit);	
+			input_set_capability(fp->input_dev, EV_KEY, keycode);
 			break;
 
         case ID_IOCTL_INPUT_KEYCODE_DOWN: //28
             keycode =(int __user)arg;
             //ELAN_DEBUG("[IOCTL] KEYCODE DOWN, keycode = %d \n", keycode);
-            if(!keycode) {
-                ELAN_DEBUG("Keycode %d not defined, ignored\n", (int __user)arg);
-				break ;
+            if (keycode <= 0 || keycode > KEY_MAX) {
+                ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
+                return -EINVAL;
             }
             input_report_key(fp->input_dev, keycode, 1);
 			input_sync(fp->input_dev);
@@ -198,9 +197,9 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
         case ID_IOCTL_INPUT_KEYCODE_UP: //29
             keycode =(int __user)arg;
             //ELAN_DEBUG("[IOCTL] KEYCODE UP, keycode = %d \n", keycode);
-            if(!keycode) {
-                ELAN_DEBUG("Keycode %d not defined, ignored\n", (int __user)arg);
-				break ;
+            if (keycode <= 0 || keycode > KEY_MAX) {
+                ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
+                return -EINVAL;
             }
             input_report_key(fp->input_dev, keycode, 0);
 			input_sync(fp->input_dev);
@@ -268,9 +267,8 @@ static __poll_t elan_poll(struct file *file, poll_table *wait)
 	ELAN_DEBUG("%s()\n", __func__);
 
 	poll_wait(file, &elan_poll_wq, wait);
-	if (elan_work_flag > 0)
+	if (atomic_xchg(&elan_work_flag, 0) > 0)
 		mask = EPOLLIN | EPOLLRDNORM;
-	elan_work_flag = 0;
 	ELAN_DEBUG("[DEBUG] Return Mask = 0x%x\n", (__force unsigned int)mask);
 	return mask;
 }
@@ -329,8 +327,8 @@ static irqreturn_t elan_irq_handler(int irq, void *dev_id)
 	if (!fp)
 		return IRQ_NONE;
 	if (fp->wake_lock)
-		__pm_wakeup_event(fp->wake_lock, msecs_to_jiffies(1000));
-	elan_work_flag = 1;
+		__pm_wakeup_event(fp->wake_lock, 1000);
+	atomic_set(&elan_work_flag, 1);
 	wake_up(&elan_poll_wq);
 
 	return IRQ_HANDLED;
@@ -341,7 +339,7 @@ static int elan_setup_cdev(struct elan_data *fp)
 	fp->elan_dev.minor = MISC_DYNAMIC_MINOR;
 	fp->elan_dev.name = "elan_fp";
 	fp->elan_dev.fops = &elan_fops;
-	fp->elan_dev.mode = 0666;
+	fp->elan_dev.mode = 0660;
 	if (misc_register(&fp->elan_dev) < 0) {
 		ELAN_DEBUG("misc_register failed\n");
 		return -ENODEV;
