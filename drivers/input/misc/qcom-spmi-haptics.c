@@ -958,6 +958,20 @@ static int spmi_haptics_probe(struct platform_device *pdev)
 		haptics->brake_pat[i] = brake_pat[i];
 
 	haptics->current_limit = HAP_ILIM_400_MA;
+	ret = of_property_read_u32(node, "qcom,ilim-ma", &val);
+	if (!ret) {
+		if (val == 400)
+			haptics->current_limit = HAP_ILIM_400_MA;
+		else if (val == 800)
+			haptics->current_limit = HAP_ILIM_800_MA;
+		else
+			return dev_err_probe(dev, -EINVAL,
+					     "qcom,ilim-ma (%u) isn't supported\n",
+					     val);
+	} else if (ret != -EINVAL) {
+		return dev_err_probe(dev, ret,
+				     "Unable to read qcom,ilim-ma\n");
+	}
 
 	for (i = 0; i < HAP_WAVE_SAMP_LEN; i++)
 		haptics->wave_samp[i] = HAP_WF_SAMP_MAX;
