@@ -3160,6 +3160,8 @@ static int qpnp_flash_led_probe(struct platform_device *pdev)
 	if (!led->snode)
 		return -ENOMEM;
 
+	dev_set_drvdata(&pdev->dev, led);
+
 	temp = NULL;
 	i = 0;
 	j = 0;
@@ -3221,8 +3223,6 @@ static int qpnp_flash_led_probe(struct platform_device *pdev)
 		pr_err("Failed to register flash_led_prepare, rc=%d\n", rc);
 		goto sysfs_fail;
 	}
-
-	dev_set_drvdata(&pdev->dev, led);
 
 	return 0;
 
