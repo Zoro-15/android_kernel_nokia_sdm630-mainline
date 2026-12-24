@@ -343,8 +343,8 @@ static void qcom_sns_reg_get_group_req_handler(
 	} else {
 		/* bounds check */
 		if (!__qcom_sns_reg_data->fw
-			|| group->offset >= __qcom_sns_reg_data->fw->size
-			|| (group->offset + group->size) >= __qcom_sns_reg_data->fw->size)
+			|| group->offset > __qcom_sns_reg_data->fw->size
+			|| group->size > __qcom_sns_reg_data->fw->size - group->offset)
 		{
 			sns_reg_err("no firmware or it is buggy!\n");
 		} else {
