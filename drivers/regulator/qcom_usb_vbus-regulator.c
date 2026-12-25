@@ -23,6 +23,8 @@
 #define OTG_EN_SRC_CFG			BIT(1)
 #define OTG_ENG_OTG_CFG			0xC0
 #define ENG_BUCKBOOST_HALT1_8_MODE	BIT(0)
+#define SEC_ACCESS_OFFSET		0xD0
+#define SEC_ACCESS_MAGIC		0xA5
 
 struct qcom_usb_vbus_data {
 	const unsigned int *curr_table;
@@ -38,21 +40,33 @@ static const unsigned int pm660_curr_table[] = {
 	250000, 500000, 750000, 1000000, 1250000, 1500000, 1750000, 2000000,
 };
 
+static int qcom_pm660_otg_eng_update(struct regulator_dev *rdev,
+				     u32 base, unsigned int val)
+{
+	int ret;
+
+	ret = regmap_write(rdev->regmap, base + SEC_ACCESS_OFFSET,
+			   SEC_ACCESS_MAGIC);
+	if (ret < 0)
+		return ret;
+
+	return regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
+				  ENG_BUCKBOOST_HALT1_8_MODE, val);
+}
+
 static int qcom_pm660_usb_vbus_enable(struct regulator_dev *rdev)
 {
 	u32 base = rdev->desc->enable_reg - CMD_OTG;
 	int ret;
 
-	ret = regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
-				 ENG_BUCKBOOST_HALT1_8_MODE,
-				 ENG_BUCKBOOST_HALT1_8_MODE);
+	ret = qcom_pm660_otg_eng_update(rdev, base,
+					ENG_BUCKBOOST_HALT1_8_MODE);
 	if (ret < 0)
 		return ret;
 
 	ret = regulator_enable_regmap(rdev);
 	if (ret < 0)
-		regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
-				   ENG_BUCKBOOST_HALT1_8_MODE, 0);
+		qcom_pm660_otg_eng_update(rdev, base, 0);
 
 	return ret;
 }
@@ -66,8 +80,7 @@ static int qcom_pm660_usb_vbus_disable(struct regulator_dev *rdev)
 	if (ret < 0)
 		return ret;
 
-	return regmap_update_bits(rdev->regmap, base + OTG_ENG_OTG_CFG,
-				  ENG_BUCKBOOST_HALT1_8_MODE, 0);
+	return qcom_pm660_otg_eng_update(rdev, base, 0);
 }
 
 static const struct regulator_ops qcom_usb_vbus_reg_ops = {
