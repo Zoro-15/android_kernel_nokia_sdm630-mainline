@@ -1657,7 +1657,8 @@ static void a5xx_start(struct adreno_device *adreno_dev)
 
 	kgsl_regwrite(device, A5XX_TPL1_MODE_CNTL, bit << 7);
 	kgsl_regwrite(device, A5XX_RB_MODE_CNTL, bit << 1);
-	if (adreno_is_a540(adreno_dev) || adreno_is_a512(adreno_dev) || adreno_is_a509(adreno_dev))
+	if (adreno_is_a540(adreno_dev) || adreno_is_a512(adreno_dev) ||
+	    adreno_is_a509(adreno_dev) || adreno_is_a508(adreno_dev))
 		kgsl_regwrite(device, A5XX_UCHE_DBG_ECO_CNTL_2, bit);
 
 	/* Disable All flat shading optimization */
