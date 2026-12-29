@@ -27,6 +27,7 @@
 #include <linux/rwsem.h>
 
 #include "qcom-fg-common.h"
+#include "qcom-smb-common.h"
 #include "qcom-jeita-common.h"
 
 /* Active FG chip for cross-driver Qnovo hooks (cleared via devm on unbind) */
@@ -49,6 +50,8 @@ static int qcom_fg_awake_vote_cb(struct qcom_power_voter *voter, void *data,
 static void qcom_fg_stay_awake(struct qcom_fg_chip *chip, const char *client,
 			 bool stay)
 {
+	if (stay && READ_ONCE(chip->suspending))
+		return;
 	if (chip->awake_voter.registered)
 		qcom_voter_vote(&chip->awake_voter, client, stay, 1);
 }
@@ -2308,7 +2311,7 @@ static int qcom_fg_esr_filter_config(struct qcom_fg_chip *chip, int batt_temp,
 	if (!ret) {
 		chip->esr_flt_sts = target;
 		if (target == ESR_FLT_RELAX_TEMP && !READ_ONCE(chip->removing))
-			mod_delayed_work(system_wq, &chip->esr_filter_work,
+			mod_delayed_work(system_percpu_wq, &chip->esr_filter_work,
 					 msecs_to_jiffies(ESR_FILTER_ALARM_TIME_MS));
 	}
 	return ret;
@@ -2328,14 +2331,14 @@ static void qcom_fg_esr_filter_work(struct work_struct *work)
 	ret = qcom_fg_get_temperature(chip, &batt_temp);
 	if (ret) {
 		if (!READ_ONCE(chip->removing))
-			mod_delayed_work(system_wq, &chip->esr_filter_work,
+			mod_delayed_work(system_percpu_wq, &chip->esr_filter_work,
 					 msecs_to_jiffies(FG_ESR_FILTER_RESTART_MS));
 		goto out;
 	}
 
 	ret = qcom_fg_esr_filter_config(chip, batt_temp, true);
 	if (ret && !READ_ONCE(chip->removing))
-		mod_delayed_work(system_wq, &chip->esr_filter_work,
+		mod_delayed_work(system_percpu_wq, &chip->esr_filter_work,
 				 msecs_to_jiffies(FG_ESR_FILTER_RESTART_MS));
 
 out:
@@ -3866,14 +3869,6 @@ static irqreturn_t qcom_fg_esr_delta_irq_handler(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static irqreturn_t qcom_fg_mem_attn_irq_handler(int irq, void *data)
-{
-	struct qcom_fg_chip *chip = data;
-
-	complete_all(&chip->mem_attn);
-	return IRQ_HANDLED;
-}
-
 static irqreturn_t qcom_fg_batt_id_irq_handler(int irq, void *data)
 {
 	struct qcom_fg_chip *chip = data;
@@ -4374,7 +4369,14 @@ static int qcom_fg_suspend(struct device *dev)
 {
 	struct qcom_fg_chip *chip = dev_get_drvdata(dev);
 
+	/*
+	 * Prevent suspend-path SRAM writes from calling pm_stay_awake() and
+	 * aborting suspend with -EBUSY (matches QTI FG_IMA_NO_WLOCK).
+	 */
+	WRITE_ONCE(chip->suspending, true);
 	qcom_fg_exit_soc_scale(chip);
+	cancel_work_sync(&chip->esr_calib_work);
+	cancel_delayed_work_sync(&chip->esr_filter_work);
 	/* Widen delta_msoc threshold to 5% in suspend to reduce wakeups */
 	qcom_fg_set_delta_msoc_thr(chip, 5);
 	if (chip->has_esr_timer_asleep)
@@ -4397,6 +4399,7 @@ static int qcom_fg_resume(struct device *dev)
 			qcom_fg_set_esr_timer(chip, chip->esr_timer_dischg_slow[0],
 					 chip->esr_timer_dischg_slow[1], false);
 	}
+	WRITE_ONCE(chip->suspending, false);
 	return 0;
 }
 
@@ -4422,6 +4425,11 @@ static void qcom_fg_shutdown(struct platform_device *pdev)
 }
 
 static DEFINE_SIMPLE_DEV_PM_OPS(qcom_fg_pm_ops, qcom_fg_suspend, qcom_fg_resume);
+
+static void qcom_fg_unregister_telemetry(void *data)
+{
+	qcom_smb_register_fg_telemetry(NULL);
+}
 
 static int qcom_fg_probe(struct platform_device *pdev)
 {
@@ -4819,27 +4827,23 @@ static int qcom_fg_probe(struct platform_device *pdev)
 	} opt_irqs[] = {
 		{ "soc-delta", true },
 		{ "msoc-delta", true },
-		{ "bsoc-delta", true },
 		{ "msoc-empty", true },
 		{ "msoc-full", false },
 		{ "msoc-high", true },
 		{ "msoc-low", true },
-		{ "soc-ready", true },
-		{ "soc-update", false },
+		{ "soc-ready", false },
 		{ "vbatt-low", true },
-		{ "vbatt-pred-delta", false },
-		{ "esr-delta", true },
+		{ "esr-delta", false },
 		{ "batt-id", false },
 		{ "batt-missing", true },
 		{ "batt-temp-delta", true },
 		{ "batt-temp-cold", false },
 		{ "batt-temp-hot", false },
-		{ "dma-grant", true },
+		{ "dma-grant", false },
 		{ "dma-xcp", false },
 		{ "ima-rdy", false },
 		{ "mem-xcp", false },
 		{ "ima-xcp", false },
-		{ "mem-attn", true },
 	};
 	int i;
 
@@ -4868,9 +4872,6 @@ static int qcom_fg_probe(struct platform_device *pdev)
 			thread_fn = qcom_fg_batt_missing_irq_handler;
 		} else if (!strcmp(opt_irqs[i].name, "esr-delta")) {
 			thread_fn = qcom_fg_esr_delta_irq_handler;
-		} else if (!strcmp(opt_irqs[i].name, "mem-attn")) {
-			thread_fn = qcom_fg_mem_attn_irq_handler;
-			chip->has_mem_attn_irq = true;
 		} else if (!strcmp(opt_irqs[i].name, "batt-id")) {
 			thread_fn = qcom_fg_batt_id_irq_handler;
 		} else if (!strcmp(opt_irqs[i].name, "vbatt-low")) {
@@ -4895,6 +4896,11 @@ static int qcom_fg_probe(struct platform_device *pdev)
 				return ret;
 		}
 	}
+
+	qcom_smb_register_fg_telemetry(qcom_fg_get_telemetry);
+	ret = devm_add_action_or_reset(dev, qcom_fg_unregister_telemetry, NULL);
+	if (ret)
+		return ret;
 
 	dev_info(dev, "Initialized %s (gen%d, soc=0x%x info=0x%x mem=0x%x)\n",
 		 chip->gen->name, chip->gen->gen,

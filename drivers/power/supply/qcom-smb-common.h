@@ -629,6 +629,7 @@ struct qcom_smb_chip {
 	struct mutex otg_lock;
 	struct mutex fcc_step_lock;
 	bool otg_en;
+	bool suspending;
 	int otg_oc_attempts;
 	struct work_struct otg_oc_work;
 	struct work_struct moisture_protection_work;
@@ -657,6 +658,13 @@ int qcom_smb_get_die_health(struct qcom_smb_chip *chip, int *health);
 int qcom_smb_rerun_aicl(struct qcom_smb_chip *chip);
 int qcom_smb_rerun_apsd(struct qcom_smb_chip *chip);
 int qcom_smb_force_recharge(struct qcom_smb_chip *chip);
+
+struct qcom_fg_telemetry;
+
+typedef int (*qcom_fg_telemetry_fn)(struct power_supply *psy,
+				    struct qcom_fg_telemetry *out);
+
+void qcom_smb_register_fg_telemetry(qcom_fg_telemetry_fn fn);
 
 /* Dormant-by-default Qnovo hooks */
 int qcom_smb_qnovo_set_pt_enable(bool enable);

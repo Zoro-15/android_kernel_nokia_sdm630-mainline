@@ -49,7 +49,7 @@ static const struct qcom_smb_gen_data qcom_smb2_pmi8998_data = {
 	.name = "qcom-smb2-pmi8998",
 	.gen = QCOM_SMB_GEN2,
 	.wa_flags = SMB_WA_OTG_SOFTSTART | SMB_WA_OTG_HALT_1_8 |
-		 SMB_WA_BOOST_BACK | SMB_WA_OV_IRQ,
+		 SMB_WA_BOOST_BACK | SMB_WA_OV_IRQ | SMB_WA_TYPEC_PBS,
 	.fcc = { "fcc", SMB_FAST_CHARGE_CURRENT_CFG, 0, 4500000, 25000 },
 	.fv = { "fv", SMB_FLOAT_VOLTAGE_CFG, 3487500, 4920000, 7500 },
 	.usb_icl = { "usb_icl", SMB_USBIN_CURRENT_LIMIT_CFG, 0, 4800000, 25000 },
@@ -76,7 +76,7 @@ static const struct qcom_smb_gen_data qcom_smb2_pm660_data = {
 	.name = "qcom-smb2-pm660",
 	.gen = QCOM_SMB_GEN2,
 	.wa_flags = SMB_WA_OTG_SOFTSTART | SMB_WA_OTG_HALT_1_8 |
-		 SMB_WA_BOOST_BACK | SMB_WA_OV_IRQ,
+		 SMB_WA_BOOST_BACK | SMB_WA_OV_IRQ | SMB_WA_TYPEC_PBS,
 	.fcc = { "fcc", SMB_FAST_CHARGE_CURRENT_CFG, 0, 4500000, 25000 },
 	.fv = { "fv", SMB_FLOAT_VOLTAGE_CFG, 3487500, 4920000, 7500 },
 	.usb_icl = { "usb_icl", SMB_USBIN_CURRENT_LIMIT_CFG, 0, 4800000, 25000 },
@@ -234,9 +234,8 @@ int qcom_smb_gen2_set_pbs_wa(struct qcom_smb_chip *chip, bool ufp_mode)
 	 !(chip->gen->wa_flags & SMB_WA_TYPEC_PBS))
 		return 0;
 
-	return regmap_write(chip->regmap,
-			 chip->base + SMB_TM_IO_DTEST4_SEL_GEN2,
-			 ufp_mode ? 0x0 : 0xA5);
+	return qcom_smb_sec_update_bits(chip, SMB_TM_IO_DTEST4_SEL_GEN2,
+					0xff, ufp_mode ? 0x0 : 0xA5);
 }
 
 /*
@@ -387,7 +386,7 @@ static int qcom_smb_fcc_main_vote_cb(struct qcom_power_voter *voter, void *data,
 	chip->fcc_target_ua = capped;
 	if (chip->fcc_stepper_enable && capped > chip->fcc_current_ua &&
 	 chip->fcc_current_ua > 0) {
-		mod_delayed_work(system_wq, &chip->fcc_stepper_work,
+		mod_delayed_work(system_percpu_wq, &chip->fcc_stepper_work,
 				 msecs_to_jiffies(chip->fcc_step_delay_ms));
 		return 0;
 	}
@@ -714,6 +713,9 @@ static int qcom_smb_awake_vote_cb(struct qcom_power_voter *voter, void *data,
 				 int awake, const char *client)
 {
 	struct qcom_smb_chip *chip = data;
+
+	if (awake && READ_ONCE(chip->suspending))
+		return 0;
 
 	if (awake)
 		pm_stay_awake(chip->dev);
@@ -1241,10 +1243,15 @@ static int qcom_smb_vbus_enable(struct regulator_dev *rdev)
 static int qcom_smb_vbus_disable(struct regulator_dev *rdev)
 {
 	struct qcom_smb_chip *chip = rdev_get_drvdata(rdev);
+	unsigned int val = 0;
 
 	guard(mutex)(&chip->otg_lock);
-	if (!chip->otg_en)
-		return 0;
+	if (!chip->otg_en) {
+		if (regmap_read(chip->regmap,
+				chip->base + chip->gen->otg_cmd_reg, &val) ||
+		    !(val & SMB_OTG_EN_BIT))
+			return 0;
+	}
 
 	return qcom_smb_vbus_disable_locked(chip);
 }
@@ -1307,7 +1314,7 @@ static void qcom_smb_otg_oc_work(struct work_struct *work)
 			 SMB_QUICKSTART_OTG_FRS_BIT,
 			 SMB_QUICKSTART_OTG_FRS_BIT);
 
-	mod_delayed_work(system_wq, &chip->otg_ss_done_work,
+	mod_delayed_work(system_percpu_wq, &chip->otg_ss_done_work,
 			 msecs_to_jiffies(SMB_OTG_SS_DONE_DELAY_MS));
 
 	qcom_smb_vbus_disable_locked(chip);
@@ -1418,6 +1425,25 @@ static void qcom_smb_sw_therm_reg_work(struct work_struct *work)
 			 msecs_to_jiffies(delay_ms));
 }
 
+static qcom_fg_telemetry_fn qcom_smb_fg_telemetry_cb;
+
+void qcom_smb_register_fg_telemetry(qcom_fg_telemetry_fn fn)
+{
+	WRITE_ONCE(qcom_smb_fg_telemetry_cb, fn);
+}
+EXPORT_SYMBOL_GPL(qcom_smb_register_fg_telemetry);
+
+static int qcom_smb_read_fg_telemetry(struct power_supply *fg_psy,
+				      struct qcom_fg_telemetry *tel)
+{
+	qcom_fg_telemetry_fn fn = READ_ONCE(qcom_smb_fg_telemetry_cb);
+
+	if (!fg_psy || !fn)
+		return -EPROBE_DEFER;
+
+	return fn(fg_psy, tel);
+}
+
 static void qcom_smb_chg_term_work(struct work_struct *work)
 {
 	struct qcom_smb_chip *chip = container_of(work, struct qcom_smb_chip,
@@ -1446,7 +1472,7 @@ static void qcom_smb_chg_term_work(struct work_struct *work)
 
 	chg_stat = st & SMB_CHG_STATUS_MASK;
 	fg_psy = qcom_smb_get_fg_psy(chip);
-	if (fg_psy && !qcom_fg_get_telemetry(fg_psy, &tel))
+	if (fg_psy && !qcom_smb_read_fg_telemetry(fg_psy, &tel))
 		has_tel = true;
 
 	/*
@@ -2229,11 +2255,11 @@ static void qcom_smb_status_work(struct work_struct *work)
 	qcom_smb_sync_tcpm_pd(chip);
 
 	if (chip->jeita.cfg.step_chg_en || chip->jeita.cfg.sw_jeita_en)
-		mod_delayed_work(system_wq, &chip->jeita_work, 0);
+		mod_delayed_work(system_percpu_wq, &chip->jeita_work, 0);
 
 	if ((chip->gen->wa_flags & SMB_WA_SW_THERM_REG) &&
 	 !chip->disable_sw_therm_reg)
-		mod_delayed_work(system_wq, &chip->sw_therm_reg_work, 0);
+		mod_delayed_work(system_percpu_wq, &chip->sw_therm_reg_work, 0);
 
 	if (chip->usb_psy)
 		power_supply_changed(chip->usb_psy);
@@ -2252,7 +2278,7 @@ static void qcom_smb_jeita_work(struct work_struct *work)
 
 	fg_psy = qcom_smb_get_fg_psy(chip);
 	if (fg_psy) {
-		if (!qcom_fg_get_telemetry(fg_psy, &tel)) {
+		if (!qcom_smb_read_fg_telemetry(fg_psy, &tel)) {
 			qcom_jeita_evaluate_all(&chip->jeita, tel.vbatt_uv,
 						tel.ocv_uv, tel.soc_pct,
 						tel.temp_decidegc,
@@ -2634,7 +2660,7 @@ static irqreturn_t qcom_smb_plugin_irq(int irq, void *data)
 {
 	struct qcom_smb_chip *chip = data;
 
-	mod_delayed_work(system_wq, &chip->status_work, msecs_to_jiffies(100));
+	mod_delayed_work(system_percpu_wq, &chip->status_work, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
 }
 
@@ -2648,7 +2674,7 @@ static irqreturn_t qcom_smb_dcin_plugin_irq(int irq, void *data)
 	 !(st & SMB_DCIN_PLUGIN_RT_STS_BIT))
 		qcom_smb_gen5_dcin_pon_reset(chip);
 
-	mod_delayed_work(system_wq, &chip->status_work, msecs_to_jiffies(100));
+	mod_delayed_work(system_percpu_wq, &chip->status_work, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
 }
 
@@ -2662,11 +2688,11 @@ static irqreturn_t qcom_smb_source_change_irq(int irq, void *data)
 			 "Boost-back storm detected, pausing USBIN\n");
 		qcom_voter_vote(&chip->awake_voter, "BOOST_BACK", true, 1);
 		qcom_voter_vote(&chip->icl_voter, "BOOST_BACK", true, 0);
-		mod_delayed_work(system_wq, &chip->boost_back_work,
+		mod_delayed_work(system_percpu_wq, &chip->boost_back_work,
 				 msecs_to_jiffies(SMB_BOOST_BACK_UNVOTE_MS));
 	}
 
-	mod_delayed_work(system_wq, &chip->status_work, msecs_to_jiffies(50));
+	mod_delayed_work(system_percpu_wq, &chip->status_work, msecs_to_jiffies(50));
 	return IRQ_HANDLED;
 }
 
@@ -2711,7 +2737,7 @@ static irqreturn_t qcom_smb_usbin_ov_irq(int irq, void *data)
 	 (rt_sts & SMB_USBIN_OV_RT_STS_BIT)) {
 		chip->dbc_usbov = true;
 		qcom_voter_vote(&chip->awake_voter, "USBOV_DBC", true, 1);
-		mod_delayed_work(system_wq, &chip->usbov_dbc_work,
+		mod_delayed_work(system_percpu_wq, &chip->usbov_dbc_work,
 				 msecs_to_jiffies(SMB_USB_OV_DBC_PERIOD_MS));
 	}
 
@@ -2817,7 +2843,7 @@ static irqreturn_t qcom_smb_usbin_uv_irq(int irq, void *data)
 
 	qcom_storm_watch_reset(&chip->boost_back_storm);
 	qcom_smb_handle_qc2_non_compliant(chip);
-	mod_delayed_work(system_wq, &chip->status_work, msecs_to_jiffies(100));
+	mod_delayed_work(system_percpu_wq, &chip->status_work, msecs_to_jiffies(100));
 	return IRQ_HANDLED;
 }
 
@@ -2860,10 +2886,10 @@ static irqreturn_t qcom_smb_chg_notify_irq(int irq, void *data)
 	struct qcom_smb_chip *chip = data;
 
 	if (chip->gen->wa_flags & SMB_WA_CHG_TERMINATION)
-		mod_delayed_work(system_wq, &chip->chg_term_work,
+		mod_delayed_work(system_percpu_wq, &chip->chg_term_work,
 				 msecs_to_jiffies(250));
 	if (chip->jeita.cfg.step_chg_en || chip->jeita.cfg.sw_jeita_en)
-		mod_delayed_work(system_wq, &chip->jeita_work, 0);
+		mod_delayed_work(system_percpu_wq, &chip->jeita_work, 0);
 	if (chip->usb_psy)
 		power_supply_changed(chip->usb_psy);
 	return IRQ_HANDLED;
@@ -2886,7 +2912,7 @@ static irqreturn_t qcom_smb_bat_temp_irq(int irq, void *data)
 
 	qcom_smb5_handle_hw_jeita(chip);
 	if (chip->jeita.cfg.step_chg_en || chip->jeita.cfg.sw_jeita_en)
-		mod_delayed_work(system_wq, &chip->jeita_work, 0);
+		mod_delayed_work(system_percpu_wq, &chip->jeita_work, 0);
 	if (chip->usb_psy)
 		power_supply_changed(chip->usb_psy);
 	return IRQ_HANDLED;
@@ -2908,7 +2934,7 @@ static irqreturn_t qcom_smb_input_limit_irq(int irq, void *data)
 		chip->is_hdc = true;
 	dev_dbg(chip->dev, "Input limit / high duty cycle IRQ %d triggered\n",
 		irq);
-	mod_delayed_work(system_wq, &chip->status_work, msecs_to_jiffies(50));
+	mod_delayed_work(system_percpu_wq, &chip->status_work, msecs_to_jiffies(50));
 	if (chip->usb_psy)
 		power_supply_changed(chip->usb_psy);
 	return IRQ_HANDLED;
@@ -2925,7 +2951,7 @@ static irqreturn_t qcom_smb_switcher_power_ok_irq(int irq, void *data)
 			 "Switcher power-ok boost-back storm, pausing USBIN\n");
 		qcom_voter_vote(&chip->awake_voter, "BOOST_BACK", true, 1);
 		qcom_voter_vote(&chip->icl_voter, "BOOST_BACK", true, 0);
-		mod_delayed_work(system_wq, &chip->boost_back_work,
+		mod_delayed_work(system_percpu_wq, &chip->boost_back_work,
 				 msecs_to_jiffies(SMB_BOOST_BACK_UNVOTE_MS));
 	}
 
@@ -3012,26 +3038,12 @@ static irqreturn_t qcom_smb5_flash_state_irq(int irq, void *data)
 
 static int qcom_smb_init_hw(struct qcom_smb_chip *chip)
 {
-	unsigned int apsd_st = 0;
+	unsigned int apsd_st = 0, otg_cmd = 0, otg_st = 0;
+	bool otg_was_active;
 	int online = 0, ret;
 	u8 val;
 
-	/* Configure software OTG control */
-	ret = regmap_update_bits(chip->regmap,
-				 chip->base + chip->gen->otg_cfg_reg,
-				 SMB_OTG_EN_SRC_CFG_BIT, 0);
-	if (ret)
-		return ret;
-
-	/* Clear any stale USBIN_SUSPEND left by bootloader */
-	ret = regmap_update_bits(chip->regmap, chip->base + SMB_USBIN_CMD_IL,
-				 SMB_USBIN_SUSPEND_BIT, 0);
-	if (ret)
-		return ret;
-
-	/* Clear bootloader-latched ICL_OVERRIDE so voted ICL takes effect */
-	qcom_smb_icl_override(chip, false);
-
+	/* Apply OTG/DCDC stability workarounds before changing OTG/USBIN state */
 	if (chip->gen->gen == QCOM_SMB_GEN2) {
 		/* Gen2 OTG slow soft-start */
 		qcom_smb_sec_update_bits(chip, SMB_DC_ENG_SSUPPLY_CFG2_GEN2,
@@ -3042,6 +3054,48 @@ static int qcom_smb_init_hw(struct qcom_smb_chip *chip)
 					 SMB_ENG_SDCDC_BAT_HPWR_MASK,
 					 SMB_BOOST_MODE_THRESH_3P6_V);
 	}
+
+	/* Detect if bootloader/HW-autonomous OTG boost is active at probe */
+	regmap_read(chip->regmap, chip->base + chip->gen->otg_cmd_reg, &otg_cmd);
+	regmap_read(chip->regmap, chip->base + chip->gen->otg_status_reg, &otg_st);
+	otg_was_active = !!(otg_cmd & SMB_OTG_EN_BIT) || !!(otg_st & GENMASK(3, 0));
+
+	/* Configure software OTG control and ensure OTG boost is cleanly off */
+	ret = regmap_update_bits(chip->regmap,
+				 chip->base + chip->gen->otg_cfg_reg,
+				 SMB_OTG_EN_SRC_CFG_BIT, 0);
+	if (ret)
+		return ret;
+
+	qcom_smb_set_otg_cl(chip, chip->gen->otg_cl.min_u);
+	regmap_write(chip->regmap, chip->base + chip->gen->otg_cmd_reg, 0);
+	if (chip->gen->wa_flags & SMB_WA_OTG_HALT_1_8)
+		qcom_smb_sec_update_bits(chip, chip->gen->otg_eng_cfg_reg,
+					 SMB_ENG_BUCKBOOST_HALT1_8_BIT, 0);
+	chip->otg_en = false;
+
+	/*
+	 * If OTG boost was active before probe, wait for self-generated VBUS
+	 * to discharge before unsuspending USBIN to avoid boost-back faults.
+	 */
+	if (otg_was_active) {
+		int i;
+
+		for (i = 0; i < 10; i++) {
+			usleep_range(10000, 12000);
+			if (!qcom_smb_get_usb_online(chip, &online) && !online)
+				break;
+		}
+	}
+
+	/* Clear any stale USBIN_SUSPEND left by bootloader */
+	ret = regmap_update_bits(chip->regmap, chip->base + SMB_USBIN_CMD_IL,
+				 SMB_USBIN_SUSPEND_BIT, 0);
+	if (ret)
+		return ret;
+
+	/* Clear bootloader-latched ICL_OVERRIDE so voted ICL takes effect */
+	qcom_smb_icl_override(chip, false);
 
 	/*
 	 * PM6150 SW thermal regulation WA: disable HW
@@ -3252,9 +3306,16 @@ static int qcom_smb_init_hw(struct qcom_smb_chip *chip)
 		}
 	}
 
-	/* Configure HVDCP enable/disable & autonomous HW INOV via HVDCP voters */
-	qcom_voter_vote(&chip->hvdcp_disable_indirect_voter, "DT",
-			chip->hvdcp_disable, chip->hvdcp_disable ? 1 : 0);
+	/*
+	 * Configure HVDCP enable/disable & autonomous HW INOV via HVDCP voters.
+	 * Avoid forcing 5V-only adapter allowance if USBIN is already online at
+	 * probe (a live 9V/12V USB-PD contract would OV-fault).
+	 */
+	online = 0;
+	qcom_smb_get_usb_online(chip, &online);
+	if (!online)
+		qcom_voter_vote(&chip->hvdcp_disable_indirect_voter, "DT",
+				chip->hvdcp_disable, chip->hvdcp_disable ? 1 : 0);
 	if (chip->gen->gen == QCOM_SMB_GEN5)
 		qcom_voter_vote(&chip->hvdcp_hw_inov_dis_voter, "DT",
 				!chip->hvdcp_autonomous &&
@@ -4160,6 +4221,32 @@ static int qcom_smb_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static int qcom_smb_suspend(struct device *dev)
+{
+	struct qcom_smb_chip *chip = dev_get_drvdata(dev);
+
+	WRITE_ONCE(chip->suspending, true);
+	cancel_delayed_work_sync(&chip->status_work);
+	cancel_delayed_work_sync(&chip->jeita_work);
+	cancel_delayed_work_sync(&chip->sw_therm_reg_work);
+	cancel_delayed_work_sync(&chip->chg_term_work);
+	cancel_delayed_work_sync(&chip->fcc_stepper_work);
+	return 0;
+}
+
+static int qcom_smb_resume(struct device *dev)
+{
+	struct qcom_smb_chip *chip = dev_get_drvdata(dev);
+	int online = 0;
+
+	WRITE_ONCE(chip->suspending, false);
+	if (!qcom_smb_get_usb_online(chip, &online) && online)
+		schedule_delayed_work(&chip->status_work, 0);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(qcom_smb_pm_ops, qcom_smb_suspend, qcom_smb_resume);
+
 static void qcom_smb_shutdown(struct platform_device *pdev)
 {
 	struct qcom_smb_chip *chip = platform_get_drvdata(pdev);
@@ -4192,6 +4279,7 @@ static struct platform_driver qcom_smb_driver = {
 		.name = "qcom-smb-common",
 		.of_match_table = qcom_smb_match_table,
 		.dev_groups = qcom_smb_sysfs_groups,
+		.pm = pm_sleep_ptr(&qcom_smb_pm_ops),
 	},
 };
 module_platform_driver(qcom_smb_driver);

@@ -148,7 +148,7 @@ static ssize_t rerun_apsd_store(struct device *dev,
 
 	ret = qcom_smb_rerun_apsd(chip);
 	if (!ret)
-		mod_delayed_work(system_wq, &chip->status_work,
+		mod_delayed_work(system_percpu_wq, &chip->status_work,
 				 msecs_to_jiffies(250));
 	return ret ? ret : count;
 }

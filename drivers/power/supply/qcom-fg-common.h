@@ -479,6 +479,7 @@ struct qcom_fg_chip {
 	bool has_soc_ready_irq;
 	bool has_mem_attn_irq;
 	bool removing;
+	bool suspending;
 	bool fg_restarting;
 	bool battery_missing;
 	bool batt_empty;
