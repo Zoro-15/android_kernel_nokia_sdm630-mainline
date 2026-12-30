@@ -162,20 +162,6 @@
 			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
 		};
 
-		venus_fw_region {
-			size = <0x00 0x800000>;
-			reusable;
-			alloc-ranges = <0x00 0x80000000 0x00 0x20000000>;
-			alignment = <0x00 0x400000>;
-		};
-
-		secure_region {
-			size = <0x00 0x5c00000>;
-			reusable;
-			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
-			alignment = <0x00 0x400000>;
-		};
-
 		cont_splash_mem: splash_region@9d400000 {
 			reg = <0x00 0x9d400000 0x00 0x2300000>;
 			label = "cont_splash_mem";
