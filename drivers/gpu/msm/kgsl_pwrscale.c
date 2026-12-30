@@ -25,7 +25,7 @@
 #define MIN_SLEEP_PERCENT	5
 
 static struct devfreq_simple_ondemand_data kgsl_ondemand_data = {
-	.upthreshold = 75,
+	.upthreshold = 60,
 	.downdifferential = 25,
 };
 
@@ -991,7 +991,7 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 	profile->initial_freq =
 		pwr->pwrlevels[pwr->default_pwrlevel].gpu_freq;
 	/* Poll past one 60 Hz frame with a non-deferrable timer while active */
-	profile->polling_ms = 20;
+	profile->polling_ms = 10;
 	profile->timer = DEVFREQ_TIMER_DELAYED;
 
 	/* do not include the 'off' level or duplicate freq. levels */
