@@ -4851,17 +4851,6 @@ int dsi_panel_device_register(struct platform_device *ctrl_pdev,
 		ctrl_pdata->mdss_util->panel_intf_status(pinfo->pdest,
 		MDSS_PANEL_INTF_DSI) ? true : false;
 
-	if (pinfo->cont_splash_enabled &&
-	    pinfo->panel_id == FIH_R69338_1080P_VIDEO_PANEL_PL2) {
-		/*
-		 * LK leaves the R69338 DSI PLL and MDP timegen running at
-		 * ~57.0 Hz (17.545 ms vsync), which breaks SurfaceFlinger's
-		 * 60 Hz VSyncPredictor until the first sleep/wake cycle.
-		 * Force a clean init so boot runs at 60.00 Hz immediately.
-		 */
-		pinfo->cont_splash_enabled = false;
-	}
-
 	pr_info("%s: Continuous splash %s\n", __func__,
 		pinfo->cont_splash_enabled ? "enabled" : "disabled");
 
