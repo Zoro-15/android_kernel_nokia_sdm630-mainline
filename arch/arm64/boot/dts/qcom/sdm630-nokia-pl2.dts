@@ -137,9 +137,9 @@
 			reg = <0x00 0xacb00000 0x00 0x200000>;
 			compatible = "ramoops";
 			record-size = <0x20000>;
-			console-size = <262144>;
+			console-size = <524288>;
 			ftrace-size = <4096>;
-			pmsg-size = <4096>;
+			pmsg-size = <524288>;
 			ecc-size = <0>;
 			status = "okay";
 		};
