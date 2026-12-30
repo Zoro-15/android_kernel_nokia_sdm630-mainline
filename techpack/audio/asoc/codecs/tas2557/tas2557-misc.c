@@ -80,6 +80,9 @@ static ssize_t tas2557_file_read(struct file *file, char *buf, size_t count, lof
 	unsigned char value = 0;
 	unsigned char *p_kBuf = NULL;
 
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_lock(&pTAS2557->codec_lock);
+#endif
 	mutex_lock(&pTAS2557->file_lock);
 
 	switch (pTAS2557->mnDBGCmd) {
@@ -299,6 +302,9 @@ static ssize_t tas2557_file_read(struct file *file, char *buf, size_t count, lof
 	pTAS2557->mnDBGCmd = 0;
 
 	mutex_unlock(&pTAS2557->file_lock);
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_unlock(&pTAS2557->codec_lock);
+#endif
 	return count;
 }
 
@@ -310,6 +316,9 @@ static ssize_t tas2557_file_write(struct file *file, const char *buf, size_t cou
 	unsigned int reg = 0;
 	unsigned int len = 0;
 
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_lock(&pTAS2557->codec_lock);
+#endif
 	mutex_lock(&pTAS2557->file_lock);
 
 	if (count == 0 || count > PAGE_SIZE) {
@@ -491,6 +500,9 @@ err:
 		kfree(p_kBuf);
 
 	mutex_unlock(&pTAS2557->file_lock);
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_unlock(&pTAS2557->codec_lock);
+#endif
 
 	return count;
 }
@@ -500,6 +512,9 @@ static long tas2557_file_unlocked_ioctl(struct file *file, unsigned int cmd, uns
 	struct tas2557_priv *pTAS2557 = file->private_data;
 	int ret = 0;
 
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_lock(&pTAS2557->codec_lock);
+#endif
 	mutex_lock(&pTAS2557->file_lock);
 
 	switch (cmd) {
@@ -558,6 +573,9 @@ static long tas2557_file_unlocked_ioctl(struct file *file, unsigned int cmd, uns
 	}
 
 	mutex_unlock(&pTAS2557->file_lock);
+#ifdef CONFIG_TAS2557_CODEC
+	mutex_unlock(&pTAS2557->codec_lock);
+#endif
 	return ret;
 }
 

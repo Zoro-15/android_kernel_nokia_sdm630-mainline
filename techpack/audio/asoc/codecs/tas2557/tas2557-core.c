@@ -1899,6 +1899,7 @@ static void tas2557_fw_ready_locked(struct tas2557_priv *pTAS2557,
 		dev_err(pTAS2557->dev, "%s firmware is not loaded.\n",
 			tas2557_fw_bin);
 			//TAS2557_FW_NAME);
+		release_firmware(pFW);
 		return;
 	}
 
