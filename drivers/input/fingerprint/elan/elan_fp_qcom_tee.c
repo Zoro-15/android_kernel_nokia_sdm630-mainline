@@ -128,9 +128,9 @@ static void elan_reset(struct elan_data *fp)
 {
 	/* Developement platform */
 	gpio_set_value(fp->rst_gpio, 0);
-	mdelay(5);
+	msleep(5);
 	gpio_set_value(fp->rst_gpio, 1);
-	mdelay(50);
+	msleep(50);
 }
 
 static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
@@ -138,6 +138,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	struct elan_data *fp = filp->private_data;
     int keycode;
     int wake_lock_arg;
+    int status;
 
 	ELAN_DEBUG("%s() : cmd = [%04X]\n", __func__, cmd);
 
@@ -161,7 +162,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			break;
 
         case ID_IOCTL_INPUT_KEYCODE: //22
-			keycode =(int __user)arg;
+			keycode = (int)arg;
 			//ELAN_DEBUG("[IOCTL] KEYCODE DOWN & UP, keycode = %d \n", keycode);
 			if (keycode <= 0 || keycode > KEY_MAX) {
 				ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
@@ -174,7 +175,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			break;	
 			
 		case ID_IOCTL_SET_KEYCODE: //24
-			keycode =(int __user)arg;
+			keycode = (int)arg;
 			//ELAN_DEBUG("[IOCTL] SET KEYCODE, keycode = %d \n", keycode);
 			if (keycode <= 0 || keycode > KEY_MAX) {
 				ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
@@ -184,7 +185,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			break;
 
         case ID_IOCTL_INPUT_KEYCODE_DOWN: //28
-            keycode =(int __user)arg;
+            keycode = (int)arg;
             //ELAN_DEBUG("[IOCTL] KEYCODE DOWN, keycode = %d \n", keycode);
             if (keycode <= 0 || keycode > KEY_MAX) {
                 ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
@@ -195,7 +196,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
             break;
 
         case ID_IOCTL_INPUT_KEYCODE_UP: //29
-            keycode =(int __user)arg;
+            keycode = (int)arg;
             //ELAN_DEBUG("[IOCTL] KEYCODE UP, keycode = %d \n", keycode);
             if (keycode <= 0 || keycode > KEY_MAX) {
                 ELAN_DEBUG("Keycode %d invalid, ignored\n", keycode);
@@ -207,14 +208,14 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
         case ID_IOCTL_READ_FACTORY_STATUS: //26
             mutex_lock(&elan_factory_mutex);
-            //ELAN_DEBUG("[IOCTL] READ factory_status = %d", factory_status);
+            status = factory_status;
+            //ELAN_DEBUG("[IOCTL] READ factory_status = %d", status);
             mutex_unlock(&elan_factory_mutex);
-            return factory_status;
-            break;
+            return status;
 
         case ID_IOCTL_WRITE_FACTORY_STATUS: //27
             mutex_lock(&elan_factory_mutex);
-            factory_status = (int __user)arg;
+            factory_status = (int)arg;
             //ELAN_DEBUG("[IOCTL] WRITE factory_status = %d\n", factory_status);
             mutex_unlock(&elan_factory_mutex);
             break;
@@ -223,7 +224,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
             return gpio_get_value(fp->int_gpio);
 
         case ID_IOCTL_WAKE_LOCK_UNLOCK: //41
-            wake_lock_arg = (int __user)arg;
+            wake_lock_arg = (int)arg;
             if (!wake_lock_arg)
             {
                 if (fp->hal_wake_lock)
@@ -255,7 +256,7 @@ static long elan_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 		default:
 			ELAN_DEBUG("INVALID COMMAND\n");
-			break;
+			return -ENOTTY;
 	}
 	return 0;
 }
