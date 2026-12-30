@@ -151,7 +151,11 @@ static void diag_sink_drain(struct work_struct *work)
 			    ctrl_id == DIAG_CTRL_MSG_FEATURE)
 				diag_sink_reply_feature_mask(sink, &sq);
 		} else if (ret == -ENETRESET) {
-			diag_sink_announce(sink);
+			int ann_ret = diag_sink_announce(sink);
+
+			if (ann_ret < 0)
+				pr_err("diag_qrtr_sink: re-announce instance %u failed: %d\n",
+				       sink->instance, ann_ret);
 		}
 	} while (ret > 0 || ret == -ENETRESET);
 	mutex_unlock(&diag_sink_buf_lock);
@@ -180,7 +184,11 @@ static int diag_sink_open(struct diag_sink *sink)
 	if (ret)
 		return ret;
 
-	/* Zero port lets the kernel pick a free ephemeral port */
+	/* Query our local node ID; qrtr_bind() rejects sq_node = 0 */
+	ret = kernel_getsockname(sink->sock, (struct sockaddr *)&sq);
+	if (ret < 0)
+		goto release;
+	sq.sq_port = 0;
 	ret = kernel_bind(sink->sock, (struct sockaddr *)&sq, sizeof(sq));
 	if (ret)
 		goto release;
@@ -221,7 +229,7 @@ static void diag_sink_close(struct diag_sink *sink)
 
 static int __init diag_sink_init(void)
 {
-	int i, ret;
+	int i, ret, opened = 0;
 
 	diag_sink_buf = kmalloc(DIAG_SINK_BUF_SIZE, GFP_KERNEL);
 	if (!diag_sink_buf)
@@ -239,9 +247,16 @@ static int __init diag_sink_init(void)
 		if (ret)
 			pr_err("diag_qrtr_sink: instance %u: %d\n",
 			       diag_sinks[i].instance, ret);
+		else
+			opened++;
 	}
 
-	pr_info("diag_qrtr_sink: draining the remote diag channels\n");
+	if (!opened) {
+		pr_err("diag_qrtr_sink: failed to open any diag channels\n");
+		return 0;
+	}
+
+	pr_info("diag_qrtr_sink: draining %d remote diag channels\n", opened);
 	return 0;
 }
 
