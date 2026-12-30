@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Static Analysis (W=1 + sparse) & Test Harness Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - staging/main
+    paths:
+      - "drivers/gpu/msm/**"
+      - "drivers/video/fbdev/msm/**"
+      - "drivers/platform/msm/ipa/**"
+      - "drivers/media/platform/msm/**"
+      - "drivers/power/supply/**"
+      - "scripts/pl2_tests/**"
+      - ".github/workflows/static_analysis.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  static-analysis:
+    name: W=1 + sparse on forward-ported drivers
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Build & Static Analysis Tools
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft*.sources || true
+          sudo apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=30
+          sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+            bc bison flex libssl-dev libelf-dev python3 gcc-aarch64-linux-gnu sparse
+
+      - name: Prepare Kernel Config & Headers
+        run: |
+          set -e -o pipefail
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- sdm660_defconfig
+          make -j"$(nproc --all)" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare
+
+      - name: Run W=1 + sparse on Forward-Ported Directories (non-blocking)
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          : > artifacts/static_analysis.log
+          : > artifacts/summary.txt
+
+          DIRS="drivers/gpu/msm drivers/video/fbdev/msm drivers/platform/msm/ipa drivers/media/platform/msm drivers/power/supply"
+
+          {
+            echo "## Static Analysis Summary (W=1 + sparse)"
+            echo ""
+            echo "| Directory | Warnings | Errors |"
+            echo "|---|---:|---:|"
+          } >> artifacts/summary.txt
+
+          for dir in $DIRS; do
+            log="artifacts/$(echo "$dir" | tr '/' '_').log"
+            echo "=== Analyzing $dir/ ===" | tee -a artifacts/static_analysis.log
+            make -k -j"$(nproc --all)" O=out \
+              ARCH=arm64 \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              KCFLAGS="-Wno-error" \
+              W=1 C=1 CHECK="sparse" \
+              "${dir}/" > "$log" 2>&1 || true
+            cat "$log" >> artifacts/static_analysis.log
+            warns=$(grep -cE 'warning:' "$log" || true)
+            errs=$(grep -cE 'error:' "$log" || true)
+            echo "| \`$dir/\` | $warns | $errs |" >> artifacts/summary.txt
+          done
+
+          cat artifacts/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/summary.txt
+
+      - name: Build PL2 IOCTL Boundary Smoke Tester
+        run: |
+          set -e -o pipefail
+          mkdir -p artifacts
+          aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror \
+            scripts/pl2_tests/pl2_ioctl_smoke.c -o artifacts/pl2_ioctl_smoke
+          aarch64-linux-gnu-strip artifacts/pl2_ioctl_smoke
+          cp scripts/pl2_tests/run_pl2_tests.sh artifacts/run_pl2_tests.sh
+          ls -lh artifacts/pl2_ioctl_smoke artifacts/run_pl2_tests.sh
+
+      - name: Upload Static Analysis Reports & Smoke Tester
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pl2-static-analysis-and-tests
+          path: |
+            artifacts/static_analysis.log
+            artifacts/summary.txt
+            artifacts/drivers_*.log
+            artifacts/pl2_ioctl_smoke
+            artifacts/run_pl2_tests.sh
+          retention-days: 14
