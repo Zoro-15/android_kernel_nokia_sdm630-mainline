@@ -179,6 +179,7 @@
 		};
 
 		linux,cma {
+			compatible = "shared-dma-pool";
 			size = <0x00 0x2000000>;
 			reusable;
 			alloc-ranges = <0x00 0x00 0x00 0xffffffff>;
