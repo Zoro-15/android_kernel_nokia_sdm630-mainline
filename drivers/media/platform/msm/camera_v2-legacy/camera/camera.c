@@ -910,6 +910,8 @@ int camera_init_v4l2(struct device *dev, unsigned int *session)
 		goto mdev_fail;
 	}
 	media_device_init(v4l2_dev->mdev);
+	/* Match msm_config (media0) consecutive entity id numbering */
+	v4l2_dev->mdev->legacy_entity_ids = true;
 	strlcpy(v4l2_dev->mdev->model, MSM_CAMERA_NAME,
 			sizeof(v4l2_dev->mdev->model));
 
