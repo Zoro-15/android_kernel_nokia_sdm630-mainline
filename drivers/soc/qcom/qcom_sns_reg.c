@@ -411,8 +411,11 @@ static int qcom_sns_reg_load_firmware(struct auxiliary_device *auxdev)
 		fwname[1] = NULL;
 	}
 
-	if (!fwname[0] || !fwname[1])
+	if (!fwname[0] || (ret == 0 && !fwname[1])) {
+		kfree(fwname[1]);
+		kfree(fwname[0]);
 		return -ENOMEM;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(fwname); i++) {
 		if (!fwname[i])
