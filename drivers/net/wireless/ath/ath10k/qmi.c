@@ -300,7 +300,7 @@ static int ath10k_qmi_bdf_dnld_send_sync(struct ath10k_qmi *qmi)
 		 */
 		if (resp.resp.result != QMI_RESULT_SUCCESS_V01 &&
 		    !(req->end == 1 &&
-		      resp.resp.result == QMI_ERR_MALFORMED_MSG_V01)) {
+		      resp.resp.error == QMI_ERR_MALFORMED_MSG_V01)) {
 			ath10k_err(ar, "failed to download board data file: %d\n",
 				   resp.resp.error);
 			ret = -EINVAL;
