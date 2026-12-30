@@ -4,6 +4,7 @@
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
+#include <linux/devfreq.h>
 #include <linux/devfreq_cooling.h>
 #include <linux/slab.h>
 #include <linux/msm_kgsl.h>
@@ -22,6 +23,11 @@
  */
 #define MIN_SLEEP_PERIODS	3
 #define MIN_SLEEP_PERCENT	5
+
+static struct devfreq_simple_ondemand_data kgsl_ondemand_data = {
+	.upthreshold = 75,
+	.downdifferential = 25,
+};
 
 static struct kgsl_popp popp_param[POPP_MAX] = {
 	{0, 0},
@@ -963,6 +969,7 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 	struct msm_adreno_extended_profile *gpu_profile;
 	struct devfreq_dev_profile *profile;
 	struct devfreq_msm_adreno_tz_data *data;
+	void *gov_data = NULL;
 	int i, out = 0;
 	int ret;
 
@@ -983,8 +990,9 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 
 	profile->initial_freq =
 		pwr->pwrlevels[pwr->default_pwrlevel].gpu_freq;
-	/* Let's start with 10 ms and tune in later */
-	profile->polling_ms = 10;
+	/* Poll past one 60 Hz frame with a non-deferrable timer while active */
+	profile->polling_ms = 20;
+	profile->timer = DEVFREQ_TIMER_DELAYED;
 
 	/* do not include the 'off' level or duplicate freq. levels */
 	for (i = 0; i < (pwr->num_pwrlevels - 1); i++)
@@ -1059,10 +1067,13 @@ int kgsl_pwrscale_init(struct device *dev, const char *governor)
 		return -ENOMEM;
 	}
 
+	if (governor && !strcmp(governor, "msm-adreno-tz"))
+		gov_data = pwrscale->gpu_profile.private_data;
+	else if (governor && !strcmp(governor, DEVFREQ_GOV_SIMPLE_ONDEMAND))
+		gov_data = &kgsl_ondemand_data;
+
 	devfreq = devfreq_add_device(dev, &pwrscale->gpu_profile.profile,
-			governor,
-			(!governor || strcmp(governor, "msm-adreno-tz")) ?
-				NULL : pwrscale->gpu_profile.private_data);
+			governor, gov_data);
 	if (IS_ERR(devfreq)) {
 		device->pwrscale.enabled = false;
 		return PTR_ERR(devfreq);
