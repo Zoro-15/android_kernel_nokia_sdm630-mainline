@@ -4,10 +4,14 @@
  * Copyright (c) 2013, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/list.h>
 #include <linux/module.h>
 #include <linux/skbuff.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/rpmsg.h>
 #include <linux/soc/qcom/qrtr.h>
+#include <linux/workqueue.h>
 
 #include "qrtr.h"
 
@@ -15,23 +19,18 @@ struct qrtr_smd_dev {
 	struct qrtr_endpoint ep;
 	struct rpmsg_endpoint *channel;
 	struct device *dev;
+	spinlock_t event_lock;
+	struct list_head event_list;
+	struct work_struct event_work;
 };
 
-struct qrtr_new_server {
-	struct qrtr_smd_dev *parent;
+struct qrtr_smd_event {
+	struct list_head list;
+	bool is_add;
 	unsigned int node;
 	unsigned int port;
 	u16 service;
 	u16 instance;
-
-	struct work_struct work;
-};
-
-struct qrtr_del_server {
-	struct qrtr_smd_dev *parent;
-	unsigned int port;
-
-	struct work_struct work;
 };
 
 static int qcom_smd_qrtr_device_match(struct device *dev, const struct device_driver *drv)
@@ -116,10 +115,9 @@ static int qcom_smd_qrtr_match_device_by_port(struct device *dev, const void *da
 	return qdev->port == port;
 }
 
-static void qcom_smd_qrtr_add_device_worker(struct work_struct *work)
+static void qcom_smd_qrtr_add_device_one(struct qrtr_smd_dev *qsdev,
+					 const struct qrtr_smd_event *ev)
 {
-	struct qrtr_new_server *new_server = container_of(work, struct qrtr_new_server, work);
-	struct qrtr_smd_dev *qsdev = new_server->parent;
 	struct qrtr_device *qdev;
 	int ret;
 
@@ -127,12 +125,10 @@ static void qcom_smd_qrtr_add_device_worker(struct work_struct *work)
 	if (!qdev)
 		return;
 
-	qdev->node = new_server->node;
-	qdev->port = new_server->port;
-	qdev->service = new_server->service;
-	qdev->instance = new_server->instance;
-
-	devm_kfree(qsdev->dev, new_server);
+	qdev->node = ev->node;
+	qdev->port = ev->port;
+	qdev->service = ev->service;
+	qdev->instance = ev->instance;
 
 	dev_set_name(&qdev->dev, "%d-%d", qdev->node, qdev->port);
 
@@ -148,37 +144,70 @@ static void qcom_smd_qrtr_add_device_worker(struct work_struct *work)
 	}
 }
 
-static void qcom_smd_qrtr_del_device_worker(struct work_struct *work)
+static void qcom_smd_qrtr_del_device_one(struct qrtr_smd_dev *qsdev,
+					 const struct qrtr_smd_event *ev)
 {
-	struct qrtr_del_server *del_server = container_of(work, struct qrtr_del_server, work);
-	struct qrtr_smd_dev *qsdev = del_server->parent;
-	struct device *dev = device_find_child(qsdev->dev, &del_server->port,
+	unsigned int port = ev->port;
+	struct device *dev = device_find_child(qsdev->dev, &port,
 					       qcom_smd_qrtr_match_device_by_port);
 
-	devm_kfree(qsdev->dev, del_server);
-
-	if (dev)
+	if (dev) {
 		device_unregister(dev);
+		put_device(dev);
+	}
+}
+
+static void qcom_smd_qrtr_event_worker(struct work_struct *work)
+{
+	struct qrtr_smd_dev *qsdev = container_of(work, struct qrtr_smd_dev, event_work);
+	struct qrtr_smd_event *ev, *tmp;
+	unsigned long flags;
+	LIST_HEAD(events);
+
+	spin_lock_irqsave(&qsdev->event_lock, flags);
+	list_splice_tail_init(&qsdev->event_list, &events);
+	spin_unlock_irqrestore(&qsdev->event_lock, flags);
+
+	list_for_each_entry_safe(ev, tmp, &events, list) {
+		list_del(&ev->list);
+		if (ev->is_add)
+			qcom_smd_qrtr_add_device_one(qsdev, ev);
+		else
+			qcom_smd_qrtr_del_device_one(qsdev, ev);
+		kfree(ev);
+	}
+}
+
+static void qcom_smd_qrtr_queue_event(struct qrtr_smd_dev *qsdev,
+				      struct qrtr_smd_event *ev)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&qsdev->event_lock, flags);
+	list_add_tail(&ev->list, &qsdev->event_list);
+	spin_unlock_irqrestore(&qsdev->event_lock, flags);
+
+	schedule_work(&qsdev->event_work);
 }
 
 static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int node,
 				    unsigned int port, u16 service, u16 instance)
 {
 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
-	struct qrtr_new_server *new_server;
+	struct qrtr_smd_event *ev;
 
-	new_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_new_server), GFP_KERNEL);
-	if (!new_server)
+	/* Called from glink hard IRQ context; avoid sleeping devm allocations. */
+	ev = kzalloc(sizeof(*ev), GFP_ATOMIC);
+	if (!ev)
 		return -ENOMEM;
 
-	new_server->parent = qsdev;
-	new_server->node = node;
-	new_server->port = port;
-	new_server->service = service;
-	new_server->instance = instance;
+	ev->is_add = true;
+	ev->node = node;
+	ev->port = port;
+	ev->service = service;
+	ev->instance = instance;
 
-	INIT_WORK(&new_server->work, qcom_smd_qrtr_add_device_worker);
-	schedule_work(&new_server->work);
+	qcom_smd_qrtr_queue_event(qsdev, ev);
 
 	return 0;
 }
@@ -186,17 +215,16 @@ static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int n
 static int qcom_smd_qrtr_del_device(struct qrtr_endpoint *parent, unsigned int port)
 {
 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
-	struct qrtr_del_server *del_server;
+	struct qrtr_smd_event *ev;
 
-	del_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_del_server), GFP_KERNEL);
-	if (!del_server)
+	ev = kzalloc(sizeof(*ev), GFP_ATOMIC);
+	if (!ev)
 		return -ENOMEM;
 
-	del_server->parent = qsdev;
-	del_server->port = port;
+	ev->is_add = false;
+	ev->port = port;
 
-	INIT_WORK(&del_server->work, qcom_smd_qrtr_del_device_worker);
-	schedule_work(&del_server->work);
+	qcom_smd_qrtr_queue_event(qsdev, ev);
 
 	return 0;
 }
@@ -259,6 +287,9 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 
 	qsdev->channel = rpdev->ept;
 	qsdev->dev = &rpdev->dev;
+	spin_lock_init(&qsdev->event_lock);
+	INIT_LIST_HEAD(&qsdev->event_list);
+	INIT_WORK(&qsdev->event_work, qcom_smd_qrtr_event_worker);
 	qsdev->ep.xmit = qcom_smd_qrtr_send;
 	qsdev->ep.add_device = qcom_smd_qrtr_add_device;
 	qsdev->ep.del_device = qcom_smd_qrtr_del_device;
@@ -277,12 +308,26 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 static void qcom_smd_qrtr_remove(struct rpmsg_device *rpdev)
 {
 	struct qrtr_smd_dev *qsdev = dev_get_drvdata(&rpdev->dev);
+	struct qrtr_smd_event *ev, *tmp;
+	unsigned long flags;
+	LIST_HEAD(events);
 
-	device_for_each_child(qsdev->dev, NULL, qcom_smd_qrtr_device_unregister);
+	dev_set_drvdata(&rpdev->dev, NULL);
 
 	qrtr_endpoint_unregister(&qsdev->ep);
 
-	dev_set_drvdata(&rpdev->dev, NULL);
+	cancel_work_sync(&qsdev->event_work);
+
+	spin_lock_irqsave(&qsdev->event_lock, flags);
+	list_splice_init(&qsdev->event_list, &events);
+	spin_unlock_irqrestore(&qsdev->event_lock, flags);
+
+	list_for_each_entry_safe(ev, tmp, &events, list) {
+		list_del(&ev->list);
+		kfree(ev);
+	}
+
+	device_for_each_child(qsdev->dev, NULL, qcom_smd_qrtr_device_unregister);
 }
 
 static const struct rpmsg_device_id qcom_smd_qrtr_smd_match[] = {
