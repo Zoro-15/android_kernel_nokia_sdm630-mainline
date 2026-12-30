@@ -936,6 +936,24 @@ static void run_diag_worker(int kmsg_meta_fd, int sync_write_fd)
 						    "1000\n") == 0) {
 						kmsg_diag_print("set schedutil rate_limit_us=1000");
 					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "proc/sys/vm/page-cluster",
+						    "0\n") == 0) {
+						kmsg_diag_print("set vm.page-cluster=0");
+					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "sys/kernel/mm/lru_gen/min_ttl_ms",
+						    "1000\n") == 0) {
+						kmsg_diag_print("set lru_gen min_ttl_ms=1000");
+					}
+					if (write_pid1_rel_str(
+						    pid1_root_fd,
+						    "proc/sys/kernel/sched_util_clamp_min_rt_default",
+						    "512\n") == 0) {
+						kmsg_diag_print("set sched_util_clamp_min_rt_default=512");
+					}
 					perf_tuned = 1;
 				}
 			}
