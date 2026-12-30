@@ -262,6 +262,8 @@ static int ath10k_qmi_bdf_dnld_send_sync(struct ath10k_qmi *qmi)
 		req->seg_id_valid = 1;
 		req->data_valid = 1;
 		req->end_valid = 1;
+		req->bdf_type_valid = 1;
+		req->bdf_type = 0;
 
 		if (remaining > QMI_WLFW_MAX_DATA_SIZE_V01) {
 			req->data_len = QMI_WLFW_MAX_DATA_SIZE_V01;
