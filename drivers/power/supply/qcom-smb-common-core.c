@@ -2415,9 +2415,21 @@ static int qcom_smb_get_property(struct power_supply *psy,
 		else
 			val->intval = 5000000;
 		return 0;
-	case POWER_SUPPLY_PROP_CURRENT_MAX:
-		val->intval = chip->usb_icl_max_ua;
-		return 0;
+	case POWER_SUPPLY_PROP_CURRENT_MAX: {
+		int online = 0;
+
+		ret = qcom_smb_get_usb_online(chip, &online);
+		if (ret)
+			return ret;
+		if (!online) {
+			val->intval = 0;
+			return 0;
+		}
+		ret = qcom_smb_get_param(chip, &chip->gen->usb_icl, &uval);
+		if (!ret)
+			val->intval = uval;
+		return ret;
+	}
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 		ret = qcom_smb_get_param(chip, &chip->gen->fcc, &uval);
 		if (!ret)
