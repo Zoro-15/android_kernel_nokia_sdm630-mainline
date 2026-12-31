@@ -4911,6 +4911,9 @@ static int qcom_fg_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	/* Sync initial status if the supplier's status_work ran before probe */
+	qcom_fg_external_power_changed(chip->batt_psy);
+
 	dev_info(dev, "Initialized %s (gen%d, soc=0x%x info=0x%x mem=0x%x)\n",
 		 chip->gen->name, chip->gen->gen,
 		 chip->batt_soc_base, chip->batt_info_base, chip->mem_if_base);

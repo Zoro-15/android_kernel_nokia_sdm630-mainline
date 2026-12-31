@@ -649,7 +649,9 @@ struct qcom_smb_chip {
 	enum power_supply_usb_type usb_type;
 	int suspended_online;
 	bool status_valid;
+	bool chg_status_valid;
 	int last_online;
+	int last_chg_status;
 	enum power_supply_usb_type last_usb_type;
 	u32 last_icl_ua;
 	int pd_max_ua;
