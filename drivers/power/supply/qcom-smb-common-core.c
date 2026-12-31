@@ -2133,7 +2133,8 @@ static void qcom_smb_status_work(struct work_struct *work)
 {
 	struct qcom_smb_chip *chip = container_of(work, struct qcom_smb_chip,
 						 status_work.work);
-	int online = 0;
+	int online = 0, chg_status = POWER_SUPPLY_STATUS_UNKNOWN;
+	bool have_status, status_changed;
 	u32 icl_ua = 500000;
 
 	if (qcom_smb_get_usb_online(chip, &online))
@@ -2193,15 +2194,23 @@ static void qcom_smb_status_work(struct work_struct *work)
 					min_t(u32, SMB_FCC_STEPPER_INIT_UA,
 					 chip->fcc_max_ua));
 		cancel_delayed_work(&chip->jeita_work);
+		chg_status = (chip->fake_chg_status_on_debug_batt &&
+			      chip->debug_battery) ?
+			     POWER_SUPPLY_STATUS_UNKNOWN :
+			     POWER_SUPPLY_STATUS_DISCHARGING;
+		status_changed = !chip->chg_status_valid ||
+				 chip->last_chg_status != chg_status;
 		if (chip->usb_psy &&
 		    (!chip->status_valid || chip->last_online != 0 ||
 		     chip->last_usb_type != chip->usb_type ||
-		     chip->last_icl_ua != 0))
+		     chip->last_icl_ua != 0 || status_changed))
 			power_supply_changed(chip->usb_psy);
 		chip->status_valid = true;
 		chip->last_online = 0;
 		chip->last_usb_type = chip->usb_type;
 		chip->last_icl_ua = 0;
+		chip->chg_status_valid = true;
+		chip->last_chg_status = chg_status;
 		return;
 	}
 
@@ -2268,15 +2277,23 @@ static void qcom_smb_status_work(struct work_struct *work)
 	 !chip->disable_sw_therm_reg)
 		mod_delayed_work(system_percpu_wq, &chip->sw_therm_reg_work, 0);
 
+	have_status = !qcom_smb_get_status(chip, &chg_status);
+	status_changed = have_status &&
+			 (!chip->chg_status_valid ||
+			  chip->last_chg_status != chg_status);
 	if (chip->usb_psy &&
 	    (!chip->status_valid || chip->last_online != online ||
 	     chip->last_usb_type != chip->usb_type ||
-	     chip->last_icl_ua != icl_ua))
+	     chip->last_icl_ua != icl_ua || status_changed))
 		power_supply_changed(chip->usb_psy);
 	chip->status_valid = true;
 	chip->last_online = online;
 	chip->last_usb_type = chip->usb_type;
 	chip->last_icl_ua = icl_ua;
+	if (have_status) {
+		chip->chg_status_valid = true;
+		chip->last_chg_status = chg_status;
+	}
 }
 
 static void qcom_smb_jeita_work(struct work_struct *work)
