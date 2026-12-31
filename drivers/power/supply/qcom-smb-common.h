@@ -543,6 +543,7 @@ struct qcom_smb_chip {
 	bool hvdcp_autonomous;
 	bool hvdcp3_standalone_config;
 	bool adc_based_aicl;
+	bool has_typec_driver;
 	bool auto_recharge_soc;
 	u32 jeita_hard_thlds[2];
 	u32 jeita_soft_thlds[2];

@@ -2122,7 +2122,7 @@ static void qcom_smb_sync_tcpm_pd(struct qcom_smb_chip *chip)
 	}
 
 	/* Gen2 SW/HW CC_OUT control on PD active/inactive */
-	if (chip->gen->gen == QCOM_SMB_GEN2)
+	if (chip->gen->gen == QCOM_SMB_GEN2 && !chip->has_typec_driver)
 		regmap_update_bits(chip->regmap,
 				 chip->base + SMB_TAPER_TIMER_SEL_CFG_GEN2,
 				 SMB_TYPEC_SPARE_CFG_BIT,
@@ -3132,13 +3132,15 @@ static int qcom_smb_init_hw(struct qcom_smb_chip *chip)
 		if (ret)
 			return ret;
 
-		/* Configure DRP.DFP time */
-		ret = regmap_update_bits(chip->regmap,
-					 chip->base + SMB_TAPER_TIMER_SEL_CFG_GEN2,
-					 SMB_TYPEC_DRP_DFP_TIME_CFG_BIT,
-					 SMB_TYPEC_DRP_DFP_TIME_CFG_BIT);
-		if (ret)
-			return ret;
+		/* Configure DRP.DFP time when no sibling Type-C driver owns it */
+		if (!chip->has_typec_driver) {
+			ret = regmap_update_bits(chip->regmap,
+						 chip->base + SMB_TAPER_TIMER_SEL_CFG_GEN2,
+						 SMB_TYPEC_DRP_DFP_TIME_CFG_BIT,
+						 SMB_TYPEC_DRP_DFP_TIME_CFG_BIT);
+			if (ret)
+				return ret;
+		}
 
 		/* Disable h/w autonomous parallel charging control */
 		ret = regmap_update_bits(chip->regmap,
@@ -3665,6 +3667,7 @@ static int qcom_smb_request_opt_irq(struct platform_device *pdev,
 				 const char *name, irq_handler_t handler,
 				 bool wake)
 {
+	unsigned long irq_flags = IRQF_ONESHOT;
 	int irq, ret;
 
 	irq = platform_get_irq_byname_optional(pdev, name);
@@ -3673,8 +3676,11 @@ static int qcom_smb_request_opt_irq(struct platform_device *pdev,
 	if (irq < 0)
 		return irq;
 
+	if (!strcmp(name, "usb-plugin") || !strcmp(name, "usbin-plugin"))
+		irq_flags |= IRQF_SHARED;
+
 	ret = devm_request_threaded_irq(chip->dev, irq, NULL, handler,
-					IRQF_ONESHOT, name, chip);
+					irq_flags, name, chip);
 	if (ret)
 		return dev_err_probe(chip->dev, ret,
 				 "Failed to request irq %s\n", name);
@@ -3754,6 +3760,25 @@ static const struct qcom_smb_irq_desc qcom_smb_irqs[] = {
 	{ "flash-state-change",		qcom_smb5_flash_state_irq,	false, true },
 };
 
+static bool qcom_smb_has_sibling_typec(struct device *dev)
+{
+	struct device_node *parent = dev->parent ? dev->parent->of_node : NULL;
+	struct device_node *child;
+
+	if (!parent)
+		return false;
+
+	for_each_available_child_of_node(parent, child) {
+		if (of_device_is_compatible(child, "qcom,pm660-typec") ||
+		    of_device_is_compatible(child, "qcom,pmi8998-typec")) {
+			of_node_put(child);
+			return true;
+		}
+	}
+
+	return false;
+}
+
 static int qcom_smb_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -3773,6 +3798,7 @@ static int qcom_smb_probe(struct platform_device *pdev)
 	chip->gen = of_device_get_match_data(dev);
 	if (!chip->gen)
 		return -ENODEV;
+	chip->has_typec_driver = qcom_smb_has_sibling_typec(dev);
 
 	chip->regmap = dev_get_regmap(dev->parent, NULL);
 	if (!chip->regmap)
