@@ -647,6 +647,11 @@ struct qcom_smb_chip {
 	struct delayed_work status_work;
 	struct delayed_work jeita_work;
 	enum power_supply_usb_type usb_type;
+	int suspended_online;
+	bool status_valid;
+	int last_online;
+	enum power_supply_usb_type last_usb_type;
+	u32 last_icl_ua;
 	int pd_max_ua;
 	int pd_max_uv;
 };

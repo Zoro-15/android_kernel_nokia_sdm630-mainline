@@ -532,6 +532,8 @@ struct qcom_fg_chip {
 	bool soc_scale_mode_en;
 	bool five_pin_battery;
 	int delta_soc_thr;
+	u8 last_delta_msoc_val;
+	bool delta_msoc_valid;
 	int jeita_hyst_degc;
 	int batt_temp_delta_k;
 	int rsense_sel;

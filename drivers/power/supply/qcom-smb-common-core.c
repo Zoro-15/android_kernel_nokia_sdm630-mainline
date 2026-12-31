@@ -2193,8 +2193,15 @@ static void qcom_smb_status_work(struct work_struct *work)
 					min_t(u32, SMB_FCC_STEPPER_INIT_UA,
 					 chip->fcc_max_ua));
 		cancel_delayed_work(&chip->jeita_work);
-		if (chip->usb_psy)
+		if (chip->usb_psy &&
+		    (!chip->status_valid || chip->last_online != 0 ||
+		     chip->last_usb_type != chip->usb_type ||
+		     chip->last_icl_ua != 0))
 			power_supply_changed(chip->usb_psy);
+		chip->status_valid = true;
+		chip->last_online = 0;
+		chip->last_usb_type = chip->usb_type;
+		chip->last_icl_ua = 0;
 		return;
 	}
 
@@ -2261,8 +2268,15 @@ static void qcom_smb_status_work(struct work_struct *work)
 	 !chip->disable_sw_therm_reg)
 		mod_delayed_work(system_percpu_wq, &chip->sw_therm_reg_work, 0);
 
-	if (chip->usb_psy)
+	if (chip->usb_psy &&
+	    (!chip->status_valid || chip->last_online != online ||
+	     chip->last_usb_type != chip->usb_type ||
+	     chip->last_icl_ua != icl_ua))
 		power_supply_changed(chip->usb_psy);
+	chip->status_valid = true;
+	chip->last_online = online;
+	chip->last_usb_type = chip->usb_type;
+	chip->last_icl_ua = icl_ua;
 }
 
 static void qcom_smb_jeita_work(struct work_struct *work)
@@ -3729,7 +3743,7 @@ static const struct qcom_smb_irq_desc qcom_smb_irqs[] = {
 	{ "otg-fail",			qcom_smb_otg_oc_irq,		true, false },
 	/* Watchdog */
 	{ "wdog-bark",			qcom_smb_wdog_bark_irq,		true, false },
-	{ "wdog-snarl",			qcom_smb_wdog_bark_irq,		true, false },
+	{ "wdog-snarl",			qcom_smb_wdog_bark_irq,		false, false },
 	/* Input voltage / AICL / switcher status */
 	{ "usbin-ov",			qcom_smb_usbin_ov_irq,		true, false },
 	{ "usbin-uv",			qcom_smb_usbin_uv_irq,		true, false },
@@ -4250,8 +4264,13 @@ static int qcom_smb_probe(struct platform_device *pdev)
 static int qcom_smb_suspend(struct device *dev)
 {
 	struct qcom_smb_chip *chip = dev_get_drvdata(dev);
+	int online = 0;
 
 	WRITE_ONCE(chip->suspending, true);
+	if (!qcom_smb_get_usb_online(chip, &online))
+		chip->suspended_online = online;
+	else
+		chip->suspended_online = -1;
 	cancel_delayed_work_sync(&chip->status_work);
 	cancel_delayed_work_sync(&chip->jeita_work);
 	cancel_delayed_work_sync(&chip->sw_therm_reg_work);
@@ -4266,7 +4285,8 @@ static int qcom_smb_resume(struct device *dev)
 	int online = 0;
 
 	WRITE_ONCE(chip->suspending, false);
-	if (!qcom_smb_get_usb_online(chip, &online) && online)
+	if (!qcom_smb_get_usb_online(chip, &online) &&
+	    online != chip->suspended_online)
 		schedule_delayed_work(&chip->status_work, 0);
 	return 0;
 }

@@ -3954,13 +3954,22 @@ static irqreturn_t qcom_fg_irq_handler(int irq, void *data)
 static int qcom_fg_set_delta_msoc_thr(struct qcom_fg_chip *chip, int pct)
 {
 	u8 val;
+	int ret;
 
 	if (!chip->gen->delta_msoc_thr.len)
 		return 0;
 
 	val = clamp_t(int, DIV_ROUND_CLOSEST(pct * 255, 100), 1, 255);
-	return qcom_fg_sram_write(chip, chip->gen->delta_msoc_thr.word,
+	if (chip->delta_msoc_valid && chip->last_delta_msoc_val == val)
+		return 0;
+
+	ret = qcom_fg_sram_write(chip, chip->gen->delta_msoc_thr.word,
 				 chip->gen->delta_msoc_thr.offset, &val, 1);
+	if (!ret) {
+		chip->last_delta_msoc_val = val;
+		chip->delta_msoc_valid = true;
+	}
+	return ret;
 }
 
 static int qcom_fg_write_ki_curr_thr(struct qcom_fg_chip *chip,
